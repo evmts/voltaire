@@ -91,6 +91,29 @@ pub const StateManager = struct {
         return try self.journaled_state.getStorage(address, slot);
     }
 
+    // Read-only state accessors (never pollute normal overlay caches on fork reads)
+    pub fn getAccountReadOnly(self: *StateManager, address: Address) !StateCache.AccountState {
+        return try self.journaled_state.getAccountReadOnly(address);
+    }
+
+    pub fn getBalanceReadOnly(self: *StateManager, address: Address) !u256 {
+        const account = try self.journaled_state.getAccountReadOnly(address);
+        return account.balance;
+    }
+
+    pub fn getNonceReadOnly(self: *StateManager, address: Address) !u64 {
+        const account = try self.journaled_state.getAccountReadOnly(address);
+        return account.nonce;
+    }
+
+    pub fn getCodeReadOnly(self: *StateManager, address: Address) ![]const u8 {
+        return try self.journaled_state.getCodeReadOnly(address);
+    }
+
+    pub fn getStorageReadOnly(self: *StateManager, address: Address, slot: u256) !u256 {
+        return try self.journaled_state.getStorageReadOnly(address, slot);
+    }
+
     /// Put a fresh account directly into the cache, bypassing fork backend reads.
     /// Use this for seeding dev accounts at init time where the local overlay
     /// should unconditionally override any remote state.
@@ -102,13 +125,13 @@ pub const StateManager = struct {
 
     // State mutators
     pub fn setBalance(self: *StateManager, address: Address, balance: u256) !void {
-        var account = try self.journaled_state.getAccount(address);
+        var account = try self.journaled_state.getAccountReadOnly(address);
         account.balance = balance;
         try self.journaled_state.putAccount(address, account);
     }
 
     pub fn setNonce(self: *StateManager, address: Address, nonce: u64) !void {
-        var account = try self.journaled_state.getAccount(address);
+        var account = try self.journaled_state.getAccountReadOnly(address);
         account.nonce = nonce;
         try self.journaled_state.putAccount(address, account);
     }
@@ -119,6 +142,17 @@ pub const StateManager = struct {
 
     pub fn setStorage(self: *StateManager, address: Address, slot: u256, value: u256) !void {
         try self.journaled_state.putStorage(address, slot, value);
+    }
+
+    /// Mark an account's storage as cleared and zero locally cached slots so
+    /// fork-mode reads return 0 instead of falling through to remote state.
+    pub fn markStorageCleared(self: *StateManager, address: Address) !void {
+        try self.journaled_state.markStorageCleared(address);
+    }
+
+    /// Return whether `address` has been marked as having cleared storage.
+    pub fn isStorageCleared(self: *const StateManager, address: Address) bool {
+        return self.journaled_state.isStorageCleared(address);
     }
 
     // Checkpoint operations
@@ -187,6 +221,23 @@ pub const StateManager = struct {
 
         // Remove this snapshot and all newer ones
         self.snapshots.shrinkRetainingCapacity(index);
+    }
+
+    /// Retire the oldest snapshot if it matches `snapshot_id` and sits at the
+    /// bottom of the checkpoint stack (`depth == 0`), discarding any undo-log
+    /// entries that are no longer reachable by remaining snapshots.
+    /// Returns `true` if retired, `false` otherwise.
+    pub fn retireOldestSnapshot(self: *StateManager, snapshot_id: u64) bool {
+        if (self.snapshots.items.len == 0 or self.getCheckpointDepth() == 0) return false;
+        const oldest = self.snapshots.items[0];
+        if (oldest.id != snapshot_id or oldest.depth != 0) return false;
+
+        self.journaled_state.retireOldestCheckpoint();
+        _ = self.snapshots.orderedRemove(0);
+        for (self.snapshots.items) |*entry| {
+            entry.depth -= 1;
+        }
+        return true;
     }
 
     /// Drop every snapshot whose checkpoint is no longer on the stack.
@@ -500,6 +551,7 @@ test "StateManager - snapshot is atomic under OOM" {
             try std.testing.expectEqual(depth, manager.getCheckpointDepth());
             try std.testing.expectEqual(depth, manager.journaled_state.storage_cache.checkpoints.items.len);
             try std.testing.expectEqual(depth, manager.journaled_state.contract_cache.checkpoints.items.len);
+            try std.testing.expectEqual(depth, manager.journaled_state.cleared_storage_accounts.checkpoints.items.len);
             try std.testing.expectEqual(counter, manager.snapshot_counter);
             try std.testing.expectEqual(live, manager.snapshots.items.len);
             try std.testing.expectEqual(@as(u256, 1000), try manager.getBalance(addr));
@@ -525,4 +577,174 @@ test "StateManager - snapshot is atomic under OOM" {
     try manager.revertToSnapshot(snap);
     try std.testing.expectEqual(@as(u256, 1000), try manager.getBalance(addr));
     try std.testing.expectEqual(@as(usize, 0), manager.getCheckpointDepth());
+}
+
+test "StateManager - retireOldestSnapshot bounds undo_log across >64 snapshots and restores every remaining snapshot" {
+    const allocator = std.testing.allocator;
+    var manager = try StateManager.init(allocator, null);
+    defer manager.deinit();
+
+    const addr = Address{ .bytes = [_]u8{0x44} ++ [_]u8{0} ** 19 };
+    const max_live: usize = 16;
+    const total_snaps: usize = 96;
+
+    var live_ids: [max_live]u64 = undefined;
+    var live_len: usize = 0;
+
+    // Seed initial state
+    try manager.setBalance(addr, 1000);
+    try manager.setNonce(addr, 0);
+    try manager.setStorage(addr, 0, 1000);
+    try manager.setCode(addr, &.{ 0x60, 0x00 });
+
+    var step: usize = 0;
+    while (step < total_snaps) : (step += 1) {
+        const snap_id = try manager.snapshot();
+        if (live_len == max_live) {
+            const evicted = live_ids[0];
+            try std.testing.expect(manager.retireOldestSnapshot(evicted));
+            std.mem.copyForwards(u64, live_ids[0 .. max_live - 1], live_ids[1..max_live]);
+            live_len -= 1;
+            // Evicted snapshot can no longer be reverted to or retired again
+            try std.testing.expect(!manager.retireOldestSnapshot(evicted));
+            try std.testing.expectError(error.InvalidSnapshot, manager.revertToSnapshot(evicted));
+        }
+        live_ids[live_len] = snap_id;
+        live_len += 1;
+
+        // Mutate accounts, storage, contract code, and cleared storage after each snapshot
+        const next_val: u64 = @intCast(step + 1);
+        try manager.setBalance(addr, 1000 + next_val);
+        try manager.setNonce(addr, next_val);
+        try manager.setStorage(addr, 0, 1000 + next_val);
+        try manager.setStorage(addr, @as(u256, next_val), next_val * 10);
+        const code = [_]u8{ 0x60, @truncate(next_val) };
+        try manager.setCode(addr, &code);
+        if (step == total_snaps - 5) {
+            try manager.markStorageCleared(addr);
+        }
+    }
+
+    // Undo logs must stay bounded to only the live window (not proportional to 96 snapshots)
+    try std.testing.expectEqual(max_live, manager.snapshots.items.len);
+    try std.testing.expectEqual(max_live, manager.getCheckpointDepth());
+    try std.testing.expect(manager.journaled_state.account_cache.undo_log.items.len <= max_live * 2);
+    try std.testing.expect(manager.journaled_state.contract_cache.undo_log.items.len <= max_live);
+    // Non-oldest snapshot cannot be retired
+    try std.testing.expect(!manager.retireOldestSnapshot(live_ids[1]));
+
+    // Revert every single remaining live snapshot from newest to oldest and verify exact state
+    var i: usize = live_len;
+    while (i > 0) {
+        i -= 1;
+        const expected_step = total_snaps - live_len + i;
+        try manager.revertToSnapshot(live_ids[i]);
+        try std.testing.expectEqual(@as(u256, 1000 + expected_step), try manager.getBalance(addr));
+        try std.testing.expectEqual(@as(u64, @intCast(expected_step)), try manager.getNonce(addr));
+        const expected_code = [_]u8{ 0x60, @truncate(expected_step) };
+        try std.testing.expectEqualSlices(u8, &expected_code, try manager.getCode(addr));
+        const expected_cleared = expected_step > total_snaps - 5;
+        try std.testing.expectEqual(expected_cleared, manager.isStorageCleared(addr));
+        if (!expected_cleared) {
+            try std.testing.expectEqual(@as(u256, 1000 + expected_step), try manager.getStorage(addr, 0));
+        }
+    }
+
+    try std.testing.expectEqual(@as(usize, 0), manager.getCheckpointDepth());
+    try std.testing.expectEqual(@as(usize, 0), manager.journaled_state.account_cache.undo_log.items.len);
+    try std.testing.expectEqual(@as(usize, 0), manager.journaled_state.storage_cache.undo_log.items.len);
+    try std.testing.expectEqual(@as(usize, 0), manager.journaled_state.contract_cache.undo_log.items.len);
+    try std.testing.expectEqual(@as(usize, 0), manager.journaled_state.cleared_storage_accounts.undo_log.items.len);
+}
+
+test "StateManager - retireOldestSnapshot refuses when a raw checkpoint sits at depth 0" {
+    const allocator = std.testing.allocator;
+    var manager = try StateManager.init(allocator, null);
+    defer manager.deinit();
+
+    const addr = Address{ .bytes = [_]u8{0x55} ++ [_]u8{0} ** 19 };
+    try manager.setBalance(addr, 100);
+
+    try manager.checkpoint();
+    try manager.setBalance(addr, 200);
+
+    const snap = try manager.snapshot();
+    try manager.setBalance(addr, 300);
+
+    // Snapshot is at depth 1 (behind the raw checkpoint at depth 0), so retiring it must fail safely
+    try std.testing.expect(!manager.retireOldestSnapshot(snap));
+    try std.testing.expectEqual(@as(usize, 2), manager.getCheckpointDepth());
+
+    try manager.revertToSnapshot(snap);
+    try std.testing.expectEqual(@as(u256, 200), try manager.getBalance(addr));
+
+    manager.revert();
+    try std.testing.expectEqual(@as(u256, 100), try manager.getBalance(addr));
+}
+
+test "StateManager - fork read-only accessors and markStorageCleared" {
+    const allocator = std.testing.allocator;
+    var backend = try ForkBackend.ForkBackend.init(allocator, "latest", .{});
+    defer backend.deinit();
+
+    const MockCtx = struct {
+        fork: *ForkBackend.ForkBackend,
+        rpc_calls: usize = 0,
+
+        fn resolve(context: ?*anyopaque) !void {
+            const ctx: *@This() = @ptrCast(@alignCast(context.?));
+            while (ctx.fork.nextRequest()) |req| {
+                ctx.rpc_calls += 1;
+                switch (req.kind) {
+                    .account_proof => {
+                        try ctx.fork.continueRequest(req.id, "{\"nonce\":\"0x3\",\"balance\":\"0x2710\"}");
+                    },
+                    .storage_proof => {
+                        try ctx.fork.continueRequest(
+                            req.id,
+                            "{\"nonce\":\"0x3\",\"balance\":\"0x2710\",\"storageProof\":[{\"key\":\"0x1\",\"value\":\"0xdead\"}]}",
+                        );
+                    },
+                    .code => {
+                        try ctx.fork.continueRequest(req.id, "\"0x60ff\"");
+                    },
+                }
+            }
+        }
+    };
+
+    var mock = MockCtx{ .fork = &backend };
+    backend.sync_resolver = .{ .context = &mock, .resolve = MockCtx.resolve };
+
+    var manager = try StateManager.init(allocator, &backend);
+    defer manager.deinit();
+
+    const addr = Address{ .bytes = [_]u8{0x77} ++ [_]u8{0} ** 19 };
+
+    // Read-only queries return remote fork state without polluting overlay caches
+    try std.testing.expectEqual(@as(u256, 0x2710), try manager.getBalanceReadOnly(addr));
+    try std.testing.expectEqual(@as(u64, 3), try manager.getNonceReadOnly(addr));
+    try std.testing.expectEqual(@as(u256, 0xdead), try manager.getStorageReadOnly(addr, 1));
+    try std.testing.expectEqualSlices(u8, &.{ 0x60, 0xff }, try manager.getCodeReadOnly(addr));
+    try std.testing.expectEqual(@as(usize, 0), manager.journaled_state.account_cache.count());
+    try std.testing.expectEqual(@as(usize, 0), manager.journaled_state.storage_cache.count());
+    try std.testing.expectEqual(@as(usize, 0), manager.journaled_state.contract_cache.count());
+
+    // Snapshot + markStorageCleared hides remote fork storage cleanly
+    const snap = try manager.snapshot();
+    try manager.markStorageCleared(addr);
+    try std.testing.expect(manager.isStorageCleared(addr));
+    try std.testing.expectEqual(@as(u256, 0), try manager.getStorageReadOnly(addr, 1));
+    try std.testing.expectEqual(@as(u256, 0), try manager.getStorage(addr, 1));
+
+    // Mutating balance logs only 1 undo entry and reverts back to clean uncached state
+    try manager.setBalance(addr, 0x9999);
+    try std.testing.expectEqual(@as(usize, 1), manager.journaled_state.account_cache.undo_log.items.len);
+    try std.testing.expectEqual(@as(u256, 0x9999), try manager.getBalanceReadOnly(addr));
+
+    try manager.revertToSnapshot(snap);
+    try std.testing.expect(!manager.isStorageCleared(addr));
+    try std.testing.expectEqual(@as(usize, 0), manager.journaled_state.account_cache.count());
+    try std.testing.expectEqual(@as(u256, 0x2710), try manager.getBalanceReadOnly(addr));
+    try std.testing.expectEqual(@as(u256, 0xdead), try manager.getStorageReadOnly(addr, 1));
 }

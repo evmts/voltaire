@@ -41,6 +41,7 @@ const std = @import("std");
 const crypto = std.crypto;
 const testing = std.testing;
 const constant_time = @import("constant_time.zig");
+const keccak_arm64 = @import("keccak_arm64.zig");
 
 // Hash types
 pub const Hash = [32]u8;
@@ -136,9 +137,7 @@ pub fn equal(a: Hash, b: Hash) bool {
 
 // Keccak256 hashing functions
 pub fn keccak256(data: []const u8) Hash {
-    var hash: Hash = undefined;
-    Keccak256.hash(data, &hash, .{});
-    return hash;
+    return keccak_arm64.digest(data);
 }
 
 pub fn keccak256Empty() Hash {

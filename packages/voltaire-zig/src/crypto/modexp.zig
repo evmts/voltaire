@@ -125,7 +125,17 @@ pub fn unauditedModexp(allocator: std.mem.Allocator, base_bytes: []const u8, exp
         return;
     }
 
-    // For larger numbers, use big integer implementation
+    // Fast Montgomery CIOS + 4-bit fixed-window path for odd moduli up to 4096 bits (zero heap allocs)
+    const mod_trimmed = trimLeadingZeros(mod_bytes);
+    if (mod_trimmed.len > 0 and (mod_trimmed[mod_trimmed.len - 1] & 1) == 1 and mod_trimmed.len <= MONT_MAX_LIMBS * 8) {
+        const exp_trimmed = trimLeadingZeros(exp_bytes);
+        const base_trimmed = trimLeadingZeros(base_bytes);
+        if (mod_trimmed.len == 1 and mod_trimmed[0] == 1) return; // anything mod 1 == 0
+        modexpMontgomeryOdd(base_trimmed, exp_trimmed, mod_trimmed, output);
+        return;
+    }
+
+    // For larger or even numbers, use big integer implementation
     const Managed = std.math.big.int.Managed;
 
     // Initialize big integers
@@ -191,6 +201,453 @@ pub fn unauditedModexp(allocator: std.mem.Allocator, base_bytes: []const u8, exp
 
 fn mulModU64(lhs: u64, rhs: u64, modulus: u64) u64 {
     return @intCast((@as(u128, lhs) * @as(u128, rhs)) % @as(u128, modulus));
+}
+
+const MONT_MAX_LIMBS: usize = 64; // Up to 4096-bit moduli on the stack (zero heap alloc)
+
+fn trimLeadingZeros(bytes: []const u8) []const u8 {
+    var i: usize = 0;
+    while (i < bytes.len and bytes[i] == 0) : (i += 1) {}
+    return bytes[i..];
+}
+
+fn loadLimbsBE(bytes: []const u8, out: []u64) void {
+    @memset(out, 0);
+    var limb_idx: usize = 0;
+    var pos: usize = bytes.len;
+    while (pos > 0 and limb_idx < out.len) : (limb_idx += 1) {
+        const chunk_len = @min(pos, 8);
+        const start = pos - chunk_len;
+        var val: u64 = 0;
+        for (bytes[start..pos]) |b| {
+            val = (val << 8) | b;
+        }
+        out[limb_idx] = val;
+        pos = start;
+    }
+}
+
+fn limbsGte(a: []const u64, b: []const u64) bool {
+    var i: usize = a.len;
+    while (i > 0) {
+        i -= 1;
+        if (a[i] != b[i]) return a[i] > b[i];
+    }
+    return true;
+}
+
+fn limbsSubInPlace(a: []u64, b: []const u64) void {
+    var borrow: u1 = 0;
+    for (0..a.len) |i| {
+        const s1 = @subWithOverflow(a[i], b[i]);
+        const s2 = @subWithOverflow(s1[0], borrow);
+        a[i] = s2[0];
+        borrow = s1[1] | s2[1];
+    }
+}
+
+fn limbsDoubleMod(a: []u64, m: []const u64) void {
+    var carry: u1 = 0;
+    for (0..a.len) |i| {
+        const next_carry: u1 = @truncate(a[i] >> 63);
+        a[i] = (a[i] << 1) | carry;
+        carry = next_carry;
+    }
+    if (carry != 0 or limbsGte(a, m)) {
+        limbsSubInPlace(a, m);
+    }
+}
+
+fn limbsAddMod(a: []u64, b: []const u64, m: []const u64) void {
+    var carry: u1 = 0;
+    for (0..a.len) |i| {
+        const s1 = @addWithOverflow(a[i], b[i]);
+        const s2 = @addWithOverflow(s1[0], carry);
+        a[i] = s2[0];
+        carry = s1[1] | s2[1];
+    }
+    if (carry != 0 or limbsGte(a, m)) {
+        limbsSubInPlace(a, m);
+    }
+}
+
+/// Symmetric 4-limb Montgomery squaring: out = a^2 * R^{-1} mod m (10 sq muls + 16 redc muls = 26 vs 32).
+inline fn montSqr4(out: *[4]u64, a: *const [4]u64, m: *const [4]u64, n0_prime: u64) void {
+    const a0: u128 = a[0];
+    const a1: u128 = a[1];
+    const a2: u128 = a[2];
+    const a3: u128 = a[3];
+
+    // Upper-triangle cross products (6 muls)
+    var p = a0 * a1;
+    var r1: u64 = @truncate(p);
+    var carry: u128 = p >> 64;
+
+    p = a0 * a2 + carry;
+    var r2: u64 = @truncate(p);
+    carry = p >> 64;
+
+    p = a0 * a3 + carry;
+    var r3: u64 = @truncate(p);
+    var r4: u64 = @truncate(p >> 64);
+
+    p = a1 * a2 + r3;
+    r3 = @truncate(p);
+    carry = p >> 64;
+
+    p = a1 * a3 + r4 + carry;
+    r4 = @truncate(p);
+    var r5: u64 = @truncate(p >> 64);
+
+    p = a2 * a3 + r5;
+    r5 = @truncate(p);
+    var r6: u64 = @truncate(p >> 64);
+
+    // Double cross products
+    const r7: u64 = r6 >> 63;
+    r6 = (r6 << 1) | (r5 >> 63);
+    r5 = (r5 << 1) | (r4 >> 63);
+    r4 = (r4 << 1) | (r3 >> 63);
+    r3 = (r3 << 1) | (r2 >> 63);
+    r2 = (r2 << 1) | (r1 >> 63);
+    r1 = r1 << 1;
+
+    // Add diagonal squares (4 muls)
+    var w: [9]u64 = undefined;
+    var s = a0 * a0;
+    w[0] = @truncate(s);
+    carry = s >> 64;
+
+    s = @as(u128, r1) + carry;
+    w[1] = @truncate(s);
+    carry = s >> 64;
+
+    s = a1 * a1 + r2 + carry;
+    w[2] = @truncate(s);
+    carry = s >> 64;
+
+    s = @as(u128, r3) + carry;
+    w[3] = @truncate(s);
+    carry = s >> 64;
+
+    s = a2 * a2 + r4 + carry;
+    w[4] = @truncate(s);
+    carry = s >> 64;
+
+    s = @as(u128, r5) + carry;
+    w[5] = @truncate(s);
+    carry = s >> 64;
+
+    s = a3 * a3 + r6 + carry;
+    w[6] = @truncate(s);
+    carry = s >> 64;
+
+    s = @as(u128, r7) + carry;
+    w[7] = @truncate(s);
+    w[8] = @truncate(s >> 64);
+
+    // 4-step Montgomery reduction on 9-limb product (branchless unrolled carry)
+    inline for (0..4) |i| {
+        const u: u128 = w[i] *% n0_prime;
+        var c: u128 = (@as(u128, w[i]) + u * @as(u128, m[0])) >> 64;
+        inline for (1..4) |j| {
+            const sum = @as(u128, w[i + j]) + u * @as(u128, m[j]) + c;
+            w[i + j] = @truncate(sum);
+            c = sum >> 64;
+        }
+        inline for (i + 4..9) |idx| {
+            const sum = @as(u128, w[idx]) + c;
+            w[idx] = @truncate(sum);
+            c = sum >> 64;
+        }
+    }
+
+    out.* = w[4..8].*;
+    if (w[8] != 0 or limbsGte(out, m)) {
+        limbsSubInPlace(out, m);
+    }
+}
+
+/// Register-resident comptime-unrolled Montgomery CIOS for fixed limb count N.
+fn montMulFixed(comptime N: usize, out: *[N]u64, a: *const [N]u64, b: *const [N]u64, m: *const [N]u64, n0_prime: u64) void {
+    var t: [N + 2]u64 = .{0} ** (N + 2);
+
+    inline for (0..N) |i| {
+        var carry: u128 = 0;
+        const ai: u128 = a[i];
+        inline for (0..N) |j| {
+            const prod = @as(u128, t[j]) + ai * @as(u128, b[j]) + carry;
+            t[j] = @truncate(prod);
+            carry = prod >> 64;
+        }
+        const sum1 = @as(u128, t[N]) + carry;
+        t[N] = @truncate(sum1);
+        t[N + 1] = @truncate(sum1 >> 64);
+
+        const u: u128 = t[0] *% n0_prime;
+        var carry2: u128 = (@as(u128, t[0]) + u * @as(u128, m[0])) >> 64;
+        inline for (1..N) |j| {
+            const prod = @as(u128, t[j]) + u * @as(u128, m[j]) + carry2;
+            t[j - 1] = @truncate(prod);
+            carry2 = prod >> 64;
+        }
+        const sum2 = @as(u128, t[N]) + carry2;
+        t[N - 1] = @truncate(sum2);
+        t[N] = t[N + 1] + @as(u64, @truncate(sum2 >> 64));
+    }
+
+    if (t[N] != 0 or limbsGte(t[0..N], m)) {
+        limbsSubInPlace(t[0..N], m);
+    }
+    out.* = t[0..N].*;
+}
+
+/// Montgomery CIOS multiplication: out = a * b * R^{-1} mod m, where n = m.len.
+/// Valid for any a < R = 2^(64*n) and b < m (produces canonical result in [0, m - 1]).
+fn montMul(out: []u64, a: []const u64, b: []const u64, m: []const u64, n0_prime: u64) void {
+    const n = m.len;
+    if (n == 4) {
+        montMulFixed(4, out[0..4], a[0..4], b[0..4], m[0..4], n0_prime);
+        return;
+    }
+    var t: [MONT_MAX_LIMBS + 2]u64 = undefined;
+    @memset(t[0 .. n + 2], 0);
+
+    for (0..n) |i| {
+        var carry: u128 = 0;
+        const ai: u128 = a[i];
+        for (0..n) |j| {
+            const prod = @as(u128, t[j]) + ai * @as(u128, b[j]) + carry;
+            t[j] = @truncate(prod);
+            carry = prod >> 64;
+        }
+        const sum1 = @as(u128, t[n]) + carry;
+        t[n] = @truncate(sum1);
+        t[n + 1] = @truncate(sum1 >> 64);
+
+        const u: u128 = t[0] *% n0_prime;
+        var carry2: u128 = (@as(u128, t[0]) + u * @as(u128, m[0])) >> 64;
+        for (1..n) |j| {
+            const prod = @as(u128, t[j]) + u * @as(u128, m[j]) + carry2;
+            t[j - 1] = @truncate(prod);
+            carry2 = prod >> 64;
+        }
+        const sum2 = @as(u128, t[n]) + carry2;
+        t[n - 1] = @truncate(sum2);
+        t[n] = t[n + 1] + @as(u64, @truncate(sum2 >> 64));
+    }
+
+    if (t[n] != 0 or limbsGte(t[0..n], m)) {
+        limbsSubInPlace(t[0..n], m);
+    }
+    @memcpy(out, t[0..n]);
+}
+
+/// Stack-only Montgomery CIOS + 4-bit fixed-window modular exponentiation for odd moduli <= 4096 bits.
+fn modexpMontgomeryOdd(
+    base_trimmed: []const u8,
+    exp_trimmed: []const u8,
+    mod_trimmed: []const u8,
+    output: []u8,
+) void {
+    const n: usize = (mod_trimmed.len + 7) / 8;
+    var m_buf: [MONT_MAX_LIMBS]u64 = undefined;
+    const m = m_buf[0..n];
+    loadLimbsBE(mod_trimmed, m);
+
+    // n0_prime = -m[0]^{-1} mod 2^64 (Newton-Raphson)
+    var inv: u64 = 1;
+    inline for (0..6) |_| {
+        inv *%= 2 -% m[0] *% inv;
+    }
+    const n0_prime: u64 = 0 -% inv;
+
+    // Step 1: Compute R mod m = 2^(64*n) mod m
+    // Start with (2^bitlen - m) < m, then double (64*n - bitlen) times (<= 63 doublings).
+    const leading_zeros: u6 = @intCast(@clz(m[n - 1]));
+    var r_mod_m_buf: [MONT_MAX_LIMBS]u64 = undefined;
+    const r_mod_m = r_mod_m_buf[0..n];
+    // Compute 2^(64*n - leading_zeros) - m
+    var borrow: u1 = 0;
+    for (0..n) |i| {
+        const s = @subWithOverflow(@as(u64, 0), m[i]);
+        const s2 = @subWithOverflow(s[0], borrow);
+        r_mod_m[i] = s2[0];
+        borrow = s[1] | s2[1];
+    }
+    if (leading_zeros > 0) {
+        const mask: u64 = (@as(u64, 1) << @intCast(@as(u7, 64) - leading_zeros)) - 1;
+        r_mod_m[n - 1] &= mask;
+        for (0..leading_zeros) |_| {
+            limbsDoubleMod(r_mod_m, m);
+        }
+    }
+
+    // Step 2: Compute R^2 mod m via Montgomery exponentiation of (2^64 * R mod m)^n
+    var step_buf: [MONT_MAX_LIMBS]u64 = undefined;
+    const step = step_buf[0..n];
+    @memcpy(step, r_mod_m);
+    for (0..64) |_| {
+        limbsDoubleMod(step, m);
+    }
+    var r2_buf: [MONT_MAX_LIMBS]u64 = undefined;
+    const r2 = r2_buf[0..n];
+    @memcpy(r2, r_mod_m);
+    var tmp_buf: [MONT_MAX_LIMBS]u64 = undefined;
+    const tmp = tmp_buf[0..n];
+    var rem_n = n;
+    while (rem_n > 0) {
+        if ((rem_n & 1) == 1) {
+            montMul(tmp, r2, step, m, n0_prime);
+            @memcpy(r2, tmp);
+        }
+        rem_n >>= 1;
+        if (rem_n > 0) {
+            montMul(tmp, step, step, m, n0_prime);
+            @memcpy(step, tmp);
+        }
+    }
+
+    // Step 3: Reduce base_trimmed mod m and convert to Montgomery form (base * R mod m).
+    // CIOS montMul(tmp, r2) accepts any tmp < R = 2^(64*n) because r2 < m, producing
+    // canonical (tmp * R mod m) in [0, m - 1] with zero pre-reduction loops.
+    var base_mont_buf: [MONT_MAX_LIMBS]u64 = undefined;
+    const base_mont = base_mont_buf[0..n];
+    const chunk_bytes = n * 8;
+    if (base_trimmed.len <= chunk_bytes) {
+        loadLimbsBE(base_trimmed, tmp);
+        montMul(base_mont, tmp, r2, m, n0_prime);
+    } else {
+        // Multi-chunk Horner reduction in base 2^(64*n) = R:
+        // base_mont holds (partial_base * R mod m); each chunk multiplies by R and adds chunk*R.
+        @memset(base_mont, 0);
+        const first_len = base_trimmed.len % chunk_bytes;
+        var off: usize = 0;
+        if (first_len > 0) {
+            loadLimbsBE(base_trimmed[0..first_len], tmp);
+            montMul(base_mont, tmp, r2, m, n0_prime);
+            off = first_len;
+        }
+        var chunk_mont_buf: [MONT_MAX_LIMBS]u64 = undefined;
+        const chunk_mont = chunk_mont_buf[0..n];
+        while (off < base_trimmed.len) : (off += chunk_bytes) {
+            // base_mont *= R mod m  <=>  montMul(base_mont, R^2 mod m)
+            montMul(tmp, base_mont, r2, m, n0_prime);
+            @memcpy(base_mont, tmp);
+
+            loadLimbsBE(base_trimmed[off .. off + chunk_bytes], tmp);
+            montMul(chunk_mont, tmp, r2, m, n0_prime);
+            limbsAddMod(base_mont, chunk_mont, m);
+        }
+    }
+
+    // Step 4: Exponentiation
+    var acc_buf: [MONT_MAX_LIMBS]u64 = undefined;
+    const acc = acc_buf[0..n];
+    if (n == 4 and exp_trimmed.len > 4) {
+        // Dedicated 4-limb 4-bit window path with pointer-passed symmetric montSqr4
+        const m4: *const [4]u64 = m[0..4];
+        const base4: *const [4]u64 = base_mont[0..4];
+        var tbl4: [16][4]u64 = undefined;
+        tbl4[0] = r_mod_m[0..4].*;
+        tbl4[1] = base4.*;
+        for (2..16) |k| {
+            montMulFixed(4, &tbl4[k], &tbl4[k - 1], base4, m4, n0_prime);
+        }
+
+        var acc4: [4]u64 = tbl4[0];
+        var tmp4: [4]u64 = undefined;
+        var started = false;
+        for (exp_trimmed) |byte| {
+            inline for (.{ @as(u4, @truncate(byte >> 4)), @as(u4, @truncate(byte & 0x0f)) }) |nib| {
+                if (!started) {
+                    if (nib != 0) {
+                        acc4 = tbl4[nib];
+                        started = true;
+                    }
+                } else {
+                    montSqr4(&tmp4, &acc4, m4, n0_prime);
+                    montSqr4(&acc4, &tmp4, m4, n0_prime);
+                    montSqr4(&tmp4, &acc4, m4, n0_prime);
+                    montSqr4(&acc4, &tmp4, m4, n0_prime);
+                    if (nib != 0) {
+                        montMulFixed(4, &tmp4, &acc4, &tbl4[nib], m4, n0_prime);
+                        acc4 = tmp4;
+                    }
+                }
+            }
+        }
+        acc[0..4].* = acc4;
+    } else if (exp_trimmed.len <= 4) {
+        var exp_u32: u32 = 0;
+        for (exp_trimmed) |b| exp_u32 = (exp_u32 << 8) | b;
+        const top_bit: u5 = @intCast(31 - @clz(exp_u32));
+        @memcpy(acc, base_mont);
+        var bit: u5 = top_bit;
+        while (bit > 0) {
+            bit -= 1;
+            if (n == 4) {
+                var tmp4: [4]u64 = undefined;
+                montSqr4(&tmp4, acc[0..4], m[0..4], n0_prime);
+                acc[0..4].* = tmp4;
+            } else {
+                montMul(tmp, acc, acc, m, n0_prime);
+                @memcpy(acc, tmp);
+            }
+            if (((exp_u32 >> bit) & 1) != 0) {
+                montMul(tmp, acc, base_mont, m, n0_prime);
+                @memcpy(acc, tmp);
+            }
+        }
+    } else {
+        var tbl: [16][MONT_MAX_LIMBS]u64 = undefined;
+        @memcpy(tbl[0][0..n], r_mod_m);
+        @memcpy(tbl[1][0..n], base_mont);
+        for (2..16) |k| {
+            montMul(tbl[k][0..n], tbl[k - 1][0..n], base_mont, m, n0_prime);
+        }
+
+        var started = false;
+        for (exp_trimmed) |byte| {
+            inline for (.{ @as(u4, @truncate(byte >> 4)), @as(u4, @truncate(byte & 0x0f)) }) |nib| {
+                if (!started) {
+                    if (nib != 0) {
+                        @memcpy(acc, tbl[nib][0..n]);
+                        started = true;
+                    }
+                } else {
+                    inline for (0..4) |_| {
+                        montMul(tmp, acc, acc, m, n0_prime);
+                        @memcpy(acc, tmp);
+                    }
+                    if (nib != 0) {
+                        montMul(tmp, acc, tbl[nib][0..n], m, n0_prime);
+                        @memcpy(acc, tmp);
+                    }
+                }
+            }
+        }
+    }
+
+    // Step 5: Convert out of Montgomery form (multiply by 1)
+    var one_buf: [MONT_MAX_LIMBS]u64 = undefined;
+    const one = one_buf[0..n];
+    @memset(one, 0);
+    one[0] = 1;
+    montMul(tmp, acc, one, m, n0_prime);
+
+    // Write big-endian into output (output already zeroed by caller)
+    var limb_idx: usize = 0;
+    var out_pos: usize = output.len;
+    while (out_pos > 0 and limb_idx < n) : (limb_idx += 1) {
+        var v = tmp[limb_idx];
+        var b: usize = 0;
+        while (b < 8 and out_pos > 0) : (b += 1) {
+            out_pos -= 1;
+            output[out_pos] = @truncate(v);
+            v >>= 8;
+        }
+    }
 }
 
 /// ⚠️ UNAUDITED - NOT SECURITY AUDITED ⚠️

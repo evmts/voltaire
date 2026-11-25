@@ -39,6 +39,7 @@ const crypto = std.crypto;
 const Secp256k1 = crypto.ecc.Secp256k1;
 const primitives = @import("primitives");
 const constant_time = @import("constant_time.zig");
+const modinv64 = @import("modinv64.zig");
 
 // secp256k1 curve parameters (exported for compatibility)
 pub const SECP256K1_P: u256 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F;
@@ -255,10 +256,8 @@ pub fn unauditedRecoverAddress(
     std.mem.writeInt(u256, pub_key_bytes[0..32], Q.x, .big);
     std.mem.writeInt(u256, pub_key_bytes[32..64], Q.y, .big);
 
-    var keccak = crypto.hash.sha3.Keccak256.init(.{});
-    keccak.update(&pub_key_bytes);
     var hash_out: [32]u8 = undefined;
-    keccak.final(&hash_out);
+    @import("keccak_arm64.zig").hash(&pub_key_bytes, &hash_out);
 
     var address: primitives.Address = undefined;
     @memcpy(&address.bytes, hash_out[12..32]);
@@ -298,46 +297,561 @@ fn computeStdPointFromX(x: u256, recoveryId: u8) !Secp256k1 {
     };
 }
 
+/// Fast 4x64-bit Solinas prime field for secp256k1: p = 2^256 - 2^32 - 977.
+/// Uses 16+4=20 64x64 muls for mul and 10+4=14 64x64 muls for sq, with
+/// 62-bit Bernstein-Yang safegcd inversion and batch-normalized affine GLV tables.
+const Fe = struct {
+    v: u256,
+
+    const K: u64 = 0x1000003D1; // 2^32 + 977 == 2^256 - p
+    const zero: Fe = .{ .v = 0 };
+    const one: Fe = .{ .v = 1 };
+
+    inline fn fromReduced(v: u256) Fe {
+        return .{ .v = v };
+    }
+
+    inline fn toU256(self: Fe) u256 {
+        return self.v;
+    }
+
+    inline fn isZero(self: Fe) bool {
+        return self.v == 0;
+    }
+
+    inline fn isOdd(self: Fe) bool {
+        return (self.v & 1) != 0;
+    }
+
+    inline fn neg(self: Fe) Fe {
+        return if (self.v == 0) zero else .{ .v = SECP256K1_P - self.v };
+    }
+
+    inline fn add(a: Fe, b: Fe) Fe {
+        const s = @addWithOverflow(a.v, b.v);
+        if (s[1] != 0) return .{ .v = s[0] +% K };
+        return .{ .v = if (s[0] >= SECP256K1_P) s[0] - SECP256K1_P else s[0] };
+    }
+
+    inline fn dbl(a: Fe) Fe {
+        return a.add(a);
+    }
+
+    inline fn sub(a: Fe, b: Fe) Fe {
+        const d = @subWithOverflow(a.v, b.v);
+        return .{ .v = if (d[1] != 0) d[0] -% K else d[0] };
+    }
+
+    inline fn reduce512(t: [8]u64) Fe {
+        var r: [4]u64 = undefined;
+        var c: u128 = 0;
+        inline for (0..4) |i| {
+            c += @as(u128, t[i]) + @as(u128, t[i + 4]) * @as(u128, K);
+            r[i] = @truncate(c);
+            c >>= 64;
+        }
+        var c2: u128 = c * @as(u128, K);
+        inline for (0..4) |i| {
+            c2 += r[i];
+            r[i] = @truncate(c2);
+            c2 >>= 64;
+        }
+        var v: u256 = @as(u256, r[0]) |
+            (@as(u256, r[1]) << 64) |
+            (@as(u256, r[2]) << 128) |
+            (@as(u256, r[3]) << 192);
+        if (c2 != 0 or v >= SECP256K1_P) {
+            v +%= K;
+        }
+        return .{ .v = v };
+    }
+
+    inline fn mul(a: Fe, b: Fe) Fe {
+        if (!@inComptime() and @import("builtin").mode == .ReleaseSmall) return mulNoInline(a, b);
+        return mulCore(a, b);
+    }
+
+    noinline fn mulNoInline(a: Fe, b: Fe) Fe {
+        return mulCore(a, b);
+    }
+
+    inline fn mulCore(a: Fe, b: Fe) Fe {
+        const al = [4]u64{
+            @truncate(a.v),
+            @truncate(a.v >> 64),
+            @truncate(a.v >> 128),
+            @truncate(a.v >> 192),
+        };
+        const bl = [4]u64{
+            @truncate(b.v),
+            @truncate(b.v >> 64),
+            @truncate(b.v >> 128),
+            @truncate(b.v >> 192),
+        };
+        var t: [8]u64 = .{ 0, 0, 0, 0, 0, 0, 0, 0 };
+        inline for (0..4) |i| {
+            var carry: u128 = 0;
+            const ai: u128 = al[i];
+            inline for (0..4) |j| {
+                const prod = @as(u128, t[i + j]) + ai * @as(u128, bl[j]) + carry;
+                t[i + j] = @truncate(prod);
+                carry = prod >> 64;
+            }
+            t[i + 4] = @truncate(carry);
+        }
+        return reduce512(t);
+    }
+
+    inline fn sq(a: Fe) Fe {
+        if (!@inComptime() and @import("builtin").mode == .ReleaseSmall) return sqNoInline(a);
+        return sqCore(a);
+    }
+
+    noinline fn sqNoInline(a: Fe) Fe {
+        return sqCore(a);
+    }
+
+    inline fn sqCore(a: Fe) Fe {
+        const a0: u128 = @as(u64, @truncate(a.v));
+        const a1: u128 = @as(u64, @truncate(a.v >> 64));
+        const a2: u128 = @as(u64, @truncate(a.v >> 128));
+        const a3: u128 = @as(u64, @truncate(a.v >> 192));
+
+        // Off-diagonal upper triangle (6 muls), then double
+        var t: [8]u64 = .{ 0, 0, 0, 0, 0, 0, 0, 0 };
+        var c: u128 = a0 * a1;
+        t[1] = @truncate(c);
+        c = (c >> 64) + a0 * a2;
+        t[2] = @truncate(c);
+        c = (c >> 64) + a0 * a3;
+        t[3] = @truncate(c);
+        t[4] = @truncate(c >> 64);
+
+        c = @as(u128, t[3]) + a1 * a2;
+        t[3] = @truncate(c);
+        c = (c >> 64) + @as(u128, t[4]) + a1 * a3;
+        t[4] = @truncate(c);
+        t[5] = @truncate(c >> 64);
+
+        c = @as(u128, t[5]) + a2 * a3;
+        t[5] = @truncate(c);
+        t[6] = @truncate(c >> 64);
+
+        // Double t[1..7] into t[1..8]
+        t[7] = t[6] >> 63;
+        t[6] = (t[6] << 1) | (t[5] >> 63);
+        t[5] = (t[5] << 1) | (t[4] >> 63);
+        t[4] = (t[4] << 1) | (t[3] >> 63);
+        t[3] = (t[3] << 1) | (t[2] >> 63);
+        t[2] = (t[2] << 1) | (t[1] >> 63);
+        t[1] = t[1] << 1;
+
+        // Add diagonal squares (4 muls)
+        const d0 = a0 * a0;
+        t[0] = @truncate(d0);
+        c = (d0 >> 64) + t[1];
+        t[1] = @truncate(c);
+
+        const d1 = a1 * a1;
+        c = (c >> 64) + @as(u128, t[2]) + @as(u64, @truncate(d1));
+        t[2] = @truncate(c);
+        c = (c >> 64) + @as(u128, t[3]) + (d1 >> 64);
+        t[3] = @truncate(c);
+
+        const d2 = a2 * a2;
+        c = (c >> 64) + @as(u128, t[4]) + @as(u64, @truncate(d2));
+        t[4] = @truncate(c);
+        c = (c >> 64) + @as(u128, t[5]) + (d2 >> 64);
+        t[5] = @truncate(c);
+
+        const d3 = a3 * a3;
+        c = (c >> 64) + @as(u128, t[6]) + @as(u64, @truncate(d3));
+        t[6] = @truncate(c);
+        c = (c >> 64) + @as(u128, t[7]) + (d3 >> 64);
+        t[7] = @truncate(c);
+
+        return reduce512(t);
+    }
+
+    fn sqrt(x2: Fe) !Fe {
+        const t11 = x2.mul(x2.sq());
+        const t1111 = t11.mul(feSqn(t11, 2));
+        const t11111 = x2.mul(t1111.sq());
+        const t1111111 = t11.mul(feSqn(t11111, 2));
+        const x11 = feSqn(t1111111, 4).mul(t1111);
+        const x22 = feSqn(x11, 11).mul(x11);
+        const x27 = feSqn(x22, 5).mul(t11111);
+        const x54 = feSqn(x27, 27).mul(x27);
+        const x108 = feSqn(x54, 54).mul(x54);
+        const y = feSqn(feSqn(feSqn(feSqn(feSqn(x108, 108).mul(x108), 7).mul(t1111111), 23).mul(x22), 6).mul(t11), 2);
+        if (y.sq().v != x2.v) return error.NotSquare;
+        return y;
+    }
+};
+
+const SECP_P_INFO: modinv64.ModInfo = modinv64.ModInfo.init(SECP256K1_P);
+const SECP_N_INFO: modinv64.ModInfo = modinv64.ModInfo.init(SECP256K1_N);
+
+const GLV_BETA: Fe = Fe.fromReduced(55594575648329892869085402983802832744385952214688224221778511981742606582254);
+
+const AffPt = struct {
+    x: Fe,
+    y: Fe,
+
+    inline fn neg(self: AffPt) AffPt {
+        return .{ .x = self.x, .y = self.y.neg() };
+    }
+
+    inline fn phi(self: AffPt) AffPt {
+        return .{ .x = self.x.mul(GLV_BETA), .y = self.y };
+    }
+};
+
+const JacPt = struct {
+    x: Fe,
+    y: Fe,
+    z: Fe,
+    is_inf: bool,
+
+    const identity: JacPt = .{ .x = Fe.zero, .y = Fe.one, .z = Fe.zero, .is_inf = true };
+
+    inline fn fromAffine(p: AffPt) JacPt {
+        return .{ .x = p.x, .y = p.y, .z = Fe.one, .is_inf = false };
+    }
+
+    inline fn neg(self: JacPt) JacPt {
+        return .{ .x = self.x, .y = self.y.neg(), .z = self.z, .is_inf = self.is_inf };
+    }
+
+    inline fn phi(self: JacPt) JacPt {
+        return .{ .x = self.x.mul(GLV_BETA), .y = self.y, .z = self.z, .is_inf = self.is_inf };
+    }
+
+    /// Jacobian doubling for y^2 = x^3 + 7 (a = 0): 3M + 4S.
+    fn dbl(p: JacPt) JacPt {
+        if (p.is_inf or p.y.isZero()) return identity;
+        const a = p.x.sq();
+        const b = p.y.sq();
+        const c = b.sq();
+        const d = p.x.mul(b).dbl().dbl();
+        const e = a.dbl().add(a);
+        const f = e.sq();
+        const x3 = f.sub(d.dbl());
+        const c8 = c.dbl().dbl().dbl();
+        const y3 = e.mul(d.sub(x3)).sub(c8);
+        const z3 = p.y.mul(p.z).dbl();
+        return .{ .x = x3, .y = y3, .z = z3, .is_inf = false };
+    }
+
+    /// Mixed Jacobian + Affine addition (EFD madd-2007-bl): 7M + 4S.
+    fn addMixed(p: JacPt, q: AffPt) JacPt {
+        if (p.is_inf) return fromAffine(q);
+        const z1z1 = p.z.sq();
+        const u_2 = q.x.mul(z1z1);
+        const s_2 = q.y.mul(p.z).mul(z1z1);
+        const h = u_2.sub(p.x);
+        const r = s_2.sub(p.y).dbl();
+        if (h.isZero()) {
+            if (r.isZero()) return p.dbl();
+            return identity;
+        }
+        const hh = h.sq();
+        const i = hh.dbl().dbl();
+        const j = h.mul(i);
+        const v = p.x.mul(i);
+        const x3 = r.sq().sub(j).sub(v.dbl());
+        const y3 = r.mul(v.sub(x3)).sub(p.y.mul(j).dbl());
+        const z3 = p.z.mul(h).dbl();
+        return .{ .x = x3, .y = y3, .z = z3, .is_inf = false };
+    }
+
+    /// Full Jacobian + Jacobian addition (EFD add-2007-bl): 11M + 5S.
+    fn addJac(p: JacPt, q: JacPt) JacPt {
+        if (p.is_inf) return q;
+        if (q.is_inf) return p;
+        const z1z1 = p.z.sq();
+        const z2z2 = q.z.sq();
+        const u_1 = p.x.mul(z2z2);
+        const u_2 = q.x.mul(z1z1);
+        const s_1 = p.y.mul(q.z).mul(z2z2);
+        const s_2 = q.y.mul(p.z).mul(z1z1);
+        const h = u_2.sub(u_1);
+        const r = s_2.sub(s_1).dbl();
+        if (h.isZero()) {
+            if (r.isZero()) return p.dbl();
+            return identity;
+        }
+        const i = h.dbl().sq();
+        const j = h.mul(i);
+        const v = u_1.mul(i);
+        const x3 = r.sq().sub(j).sub(v.dbl());
+        const y3 = r.mul(v.sub(x3)).sub(s_1.mul(j).dbl());
+        const z3 = p.z.mul(q.z).mul(h).dbl();
+        return .{ .x = x3, .y = y3, .z = z3, .is_inf = false };
+    }
+
+    fn toAffine(p: JacPt) ?AffPt {
+        if (p.is_inf or p.z.isZero()) return null;
+        const z_inv = feInvertFast(p.z);
+        const z_inv2 = z_inv.sq();
+        const z_inv3 = z_inv2.mul(z_inv);
+        return .{
+            .x = p.x.mul(z_inv2),
+            .y = p.y.mul(z_inv3),
+        };
+    }
+};
+
+/// Fast variable-time modular inverse a^{-1} mod SECP256K1_N via 62-bit safegcd.
+fn invertScalarN(a_in: u256) u256 {
+    return modinv64.invertModVar(SECP_N_INFO, a_in);
+}
+
+inline fn feSqn(a: Fe, comptime n: usize) Fe {
+    var r = a;
+    var i: usize = 0;
+    while (i < n) : (i += 1) {
+        r = r.sq();
+    }
+    return r;
+}
+
+/// Fast secp256k1 field inversion via 62-bit Bernstein-Yang safegcd (~1.1 us vs ~6.5 us Fermat).
+fn feInvertFast(a: Fe) Fe {
+    return Fe.fromReduced(modinv64.invertModVar(SECP_P_INFO, a.toU256()));
+}
+
+const WNAF_G_WIDTH: u4 = 6; // 32 odd multiples of G and phi(G) (4 KiB comptime table)
+const WNAF_G_COUNT: usize = 1 << (WNAF_G_WIDTH - 2);
+const WNAF_R_WIDTH: u4 = 5; // 8 odd multiples of R and phi(R)
+const WNAF_R_COUNT: usize = 1 << (WNAF_R_WIDTH - 2);
+
+const G_TABLES = blk: {
+    @setEvalBranchQuota(2_000_000);
+    const g_aff = AffPt{ .x = Fe.fromReduced(SECP256K1_GX), .y = Fe.fromReduced(SECP256K1_GY) };
+    const g2_jac = JacPt.fromAffine(g_aff).dbl();
+    const g2_aff = g2_jac.toAffine().?;
+
+    var jac_pts: [WNAF_G_COUNT]JacPt = undefined;
+    jac_pts[0] = JacPt.fromAffine(g_aff);
+    for (1..WNAF_G_COUNT) |idx| {
+        jac_pts[idx] = jac_pts[idx - 1].addMixed(g2_aff);
+    }
+
+    // Montgomery batch inversion for jac_pts[1..WNAF_G_COUNT]
+    var prods: [WNAF_G_COUNT]Fe = undefined;
+    prods[0] = Fe.one;
+    for (1..WNAF_G_COUNT) |idx| {
+        prods[idx] = prods[idx - 1].mul(jac_pts[idx].z);
+    }
+    var inv_all = feInvertFast(prods[WNAF_G_COUNT - 1]);
+
+    var g_tbl: [WNAF_G_COUNT]AffPt = undefined;
+    var pg_tbl: [WNAF_G_COUNT]AffPt = undefined;
+    g_tbl[0] = g_aff;
+    pg_tbl[0] = g_aff.phi();
+
+    var idx: usize = WNAF_G_COUNT - 1;
+    while (idx >= 1) : (idx -= 1) {
+        const z_inv = inv_all.mul(prods[idx - 1]);
+        inv_all = inv_all.mul(jac_pts[idx].z);
+        const z_inv2 = z_inv.sq();
+        const z_inv3 = z_inv2.mul(z_inv);
+        const aff = AffPt{
+            .x = jac_pts[idx].x.mul(z_inv2),
+            .y = jac_pts[idx].y.mul(z_inv3),
+        };
+        g_tbl[idx] = aff;
+        pg_tbl[idx] = aff.phi();
+    }
+
+    break :blk .{ .g = g_tbl, .pg = pg_tbl };
+};
+
+fn splitGlvSigned(s_le: [32]u8) !struct { k1: u256, k1_neg: bool, k2: u256, k2_neg: bool } {
+    const split = try Secp256k1.Endormorphism.splitScalar(s_le, .little);
+    const half_n = SECP256K1_N >> 1;
+
+    var r1 = std.mem.readInt(u256, &split.r1, .little);
+    var r1_neg = false;
+    if (r1 > half_n) {
+        r1 = SECP256K1_N - r1;
+        r1_neg = true;
+    }
+
+    var r2 = std.mem.readInt(u256, &split.r2, .little);
+    var r2_neg = false;
+    if (r2 > half_n) {
+        r2 = SECP256K1_N - r2;
+        r2_neg = true;
+    }
+
+    return .{ .k1 = r1, .k1_neg = r1_neg, .k2 = r2, .k2_neg = r2_neg };
+}
+
+fn computeWnaf(comptime W: u4, scalar_in: u256, out: *[131]i8) usize {
+    @memset(out, 0);
+    var k = scalar_in;
+    const mask: u256 = (@as(u256, 1) << W) - 1;
+    const half: u256 = @as(u256, 1) << (W - 1);
+    const full: u256 = @as(u256, 1) << W;
+    var i: usize = 0;
+    var highest: usize = 0;
+    while (k != 0) : (i += 1) {
+        if ((k & 1) != 0) {
+            const rem = k & mask;
+            if (rem >= half) {
+                const digit: i8 = @intCast(@as(i32, @intCast(rem)) - @as(i32, @intCast(full)));
+                out[i] = digit;
+                k += @as(u256, @intCast(-@as(i32, digit)));
+            } else {
+                const digit: i8 = @intCast(rem);
+                out[i] = digit;
+                k -= rem;
+            }
+            highest = i + 1;
+        }
+        k >>= 1;
+    }
+    return highest;
+}
+
+/// Fast 4-way GLV + Jacobian wNAF computation of u1*G + u2*P (variable-time, public inputs).
+/// Returns null if the result is the point at infinity.
+fn mulDoubleBaseGlvPublic(p_aff: AffPt, u2_le: [32]u8, u1_le: [32]u8) !?AffPt {
+    const s1 = try splitGlvSigned(u1_le);
+    const s2 = try splitGlvSigned(u2_le);
+
+    var wnaf_g1: [131]i8 = undefined;
+    var wnaf_g2: [131]i8 = undefined;
+    var wnaf_p1: [131]i8 = undefined;
+    var wnaf_p2: [131]i8 = undefined;
+
+    const len_g1 = computeWnaf(WNAF_G_WIDTH, s1.k1, &wnaf_g1);
+    const len_g2 = computeWnaf(WNAF_G_WIDTH, s1.k2, &wnaf_g2);
+    const len_p1 = computeWnaf(WNAF_R_WIDTH, s2.k1, &wnaf_p1);
+    const len_p2 = computeWnaf(WNAF_R_WIDTH, s2.k2, &wnaf_p2);
+
+    const max_len = @max(@max(len_g1, len_g2), @max(len_p1, len_p2));
+    if (max_len == 0) return null;
+
+    // Precompute batch-normalized AFFINE odd multiples of P and phi(P) = (beta * X, Y)
+    // using 1 safegcd inverse so 100% of GLV loop additions use 7M+4S addMixed!
+    var p_tbl: [WNAF_R_COUNT]AffPt = undefined;
+    var pp_tbl: [WNAF_R_COUNT]AffPt = undefined;
+    p_tbl[0] = p_aff;
+    pp_tbl[0] = p_aff.phi();
+
+    if (len_p1 > 0 or len_p2 > 0) {
+        var jac_pts: [WNAF_R_COUNT]JacPt = undefined;
+        jac_pts[0] = JacPt.fromAffine(p_aff);
+        const p2_jac = jac_pts[0].dbl();
+        for (1..WNAF_R_COUNT) |idx| {
+            jac_pts[idx] = jac_pts[idx - 1].addJac(p2_jac);
+        }
+
+        // Montgomery batch inversion on jac_pts[1..WNAF_R_COUNT] (1 safegcd inv!)
+        var prods: [WNAF_R_COUNT]Fe = undefined;
+        prods[0] = Fe.one;
+        for (1..WNAF_R_COUNT) |idx| {
+            prods[idx] = prods[idx - 1].mul(jac_pts[idx].z);
+        }
+        var inv_all = feInvertFast(prods[WNAF_R_COUNT - 1]);
+        var idx: usize = WNAF_R_COUNT - 1;
+        while (idx >= 1) : (idx -= 1) {
+            const z_inv = inv_all.mul(prods[idx - 1]);
+            inv_all = inv_all.mul(jac_pts[idx].z);
+            const z_inv2 = z_inv.sq();
+            const z_inv3 = z_inv2.mul(z_inv);
+            const aff = AffPt{
+                .x = jac_pts[idx].x.mul(z_inv2),
+                .y = jac_pts[idx].y.mul(z_inv3),
+            };
+            p_tbl[idx] = aff;
+            pp_tbl[idx] = aff.phi();
+        }
+    }
+
+    var acc = JacPt.identity;
+    var bit: usize = max_len;
+    while (bit > 0) {
+        bit -= 1;
+        if (!acc.is_inf) {
+            acc = acc.dbl();
+        }
+
+        const dg1 = wnaf_g1[bit];
+        if (dg1 != 0) {
+            const eff_neg = (dg1 < 0) != s1.k1_neg;
+            const mag: usize = @intCast(if (dg1 < 0) -dg1 else dg1);
+            const pt = G_TABLES.g[mag >> 1];
+            acc = acc.addMixed(if (eff_neg) pt.neg() else pt);
+        }
+
+        const dg2 = wnaf_g2[bit];
+        if (dg2 != 0) {
+            const eff_neg = (dg2 < 0) != s1.k2_neg;
+            const mag: usize = @intCast(if (dg2 < 0) -dg2 else dg2);
+            const pt = G_TABLES.pg[mag >> 1];
+            acc = acc.addMixed(if (eff_neg) pt.neg() else pt);
+        }
+
+        const dp1 = wnaf_p1[bit];
+        if (dp1 != 0) {
+            const eff_neg = (dp1 < 0) != s2.k1_neg;
+            const mag: usize = @intCast(if (dp1 < 0) -dp1 else dp1);
+            const pt = p_tbl[mag >> 1];
+            acc = acc.addMixed(if (eff_neg) pt.neg() else pt);
+        }
+
+        const dp2 = wnaf_p2[bit];
+        if (dp2 != 0) {
+            const eff_neg = (dp2 < 0) != s2.k2_neg;
+            const mag: usize = @intCast(if (dp2 < 0) -dp2 else dp2);
+            const pt = pp_tbl[mag >> 1];
+            acc = acc.addMixed(if (eff_neg) pt.neg() else pt);
+        }
+    }
+
+    return acc.toAffine();
+}
+
 /// Internal: Recover public key point from signature components
 fn recoverPublicKeyPoint(hash: [32]u8, r: u256, s: u256, recoveryId: u8) !AffinePoint {
-    if (r >= SECP256K1_P) return error.InvalidSignature;
+    if (r == 0 or r >= SECP256K1_N) return error.InvalidSignature;
 
-    // Step 1: Compute R point from r value using Fiat-Crypto field sqrt
-    const R_std = computeStdPointFromX(r, recoveryId) catch return error.InvalidSignature;
+    // Step 1: Compute R point from r value: y = sqrt(r^3 + 7 mod p)
+    const r_x_fe = Fe.fromReduced(r);
+    const rhs = r_x_fe.sq().mul(r_x_fe).add(Fe.fromReduced(7));
+    var r_y_fe = rhs.sqrt() catch return error.InvalidSignature;
+    if (r_y_fe.isOdd() != ((recoveryId & 1) == 1)) {
+        r_y_fe = r_y_fe.neg();
+    }
 
-    // Step 2: Compute scalars in Z_n using stdlib Secp256k1.scalar.Scalar
+    // Step 2: Compute scalars in Z_n
     // Q = r^(-1) * (s*R - e*G) = (-e * r^(-1))*G + (s * r^(-1))*R
-    const r_scalar = scalarFromReduced(r) catch return error.InvalidSignature;
+    const r_inv_u256 = invertScalarN(r);
+    const r_inv = scalarFromReduced(r_inv_u256) catch return error.InvalidSignature;
     const s_scalar = scalarFromReduced(s) catch return error.InvalidSignature;
-    const r_inv = r_scalar.invert();
 
     const e_raw = std.mem.readInt(u256, &hash, .big);
-    const e_mod = e_raw % SECP256K1_N;
+    const e_mod = if (e_raw >= SECP256K1_N) e_raw - SECP256K1_N else e_raw;
     const e_scalar = scalarFromReduced(e_mod) catch return error.InvalidSignature;
 
     const u_1_scalar = e_scalar.neg().mul(r_inv);
     const u_2_scalar = s_scalar.mul(r_inv);
 
-    const u_1_bytes = u_1_scalar.toBytes(.big);
-    const u_2_bytes = u_2_scalar.toBytes(.big);
+    const q_aff = (mulDoubleBaseGlvPublic(
+        .{ .x = r_x_fe, .y = r_y_fe },
+        u_2_scalar.toBytes(.little),
+        u_1_scalar.toBytes(.little),
+    ) catch return error.InvalidSignature) orelse return error.InvalidSignature;
 
-    const u_1_zero = u_1_scalar.isZero();
-    const u_2_zero = u_2_scalar.isZero();
-
-    const Q_std = if (u_1_zero and u_2_zero)
-        return error.InvalidSignature
-    else if (u_1_zero)
-        R_std.mulPublic(u_2_bytes, .big) catch return error.InvalidSignature
-    else if (u_2_zero)
-        Secp256k1.basePoint.mulPublic(u_1_bytes, .big) catch return error.InvalidSignature
-    else
-        Secp256k1.mulDoubleBasePublic(R_std, u_2_bytes, Secp256k1.basePoint, u_1_bytes, .big) catch return error.InvalidSignature;
-
-    Q_std.rejectIdentity() catch return error.InvalidSignature;
-    const Q = AffinePoint.fromStdPoint(Q_std) catch return error.InvalidSignature;
-    if (Q.infinity) return error.InvalidSignature;
-
-    return Q;
+    return AffinePoint{
+        .x = q_aff.x.toU256(),
+        .y = q_aff.y.toU256(),
+        .infinity = false,
+    };
 }
 
 /// Compute point on curve from x-coordinate and recovery bit
@@ -355,42 +869,33 @@ pub fn verifySignature(
 ) bool {
     if (pub_key.infinity) return false;
     if (r == 0 or r >= SECP256K1_N or s == 0 or s >= SECP256K1_N) return false;
+    if (pub_key.x >= SECP256K1_P or pub_key.y >= SECP256K1_P) return false;
 
-    const sec1 = pub_key.toUncompressedSec1() catch return false;
-    const Q_std = Secp256k1.fromSec1(&sec1) catch return false;
+    const qx = Fe.fromReduced(pub_key.x);
+    const qy = Fe.fromReduced(pub_key.y);
+    // Validate point is on curve: y^2 == x^3 + 7 mod p
+    if (qy.sq().toU256() != qx.sq().mul(qx).add(Fe.fromReduced(7)).toU256()) return false;
 
-    const s_scalar = scalarFromReduced(s) catch return false;
+    const s_inv = scalarFromReduced(invertScalarN(s)) catch return false;
     const r_scalar = scalarFromReduced(r) catch return false;
-    const s_inv = s_scalar.invert();
 
     const e_raw = std.mem.readInt(u256, &hash, .big);
-    const e_scalar = scalarFromReduced(e_raw % SECP256K1_N) catch return false;
+    const e_mod = if (e_raw >= SECP256K1_N) e_raw - SECP256K1_N else e_raw;
+    const e_scalar = scalarFromReduced(e_mod) catch return false;
 
     // u_1 = e * s^(-1) mod n, u_2 = r * s^(-1) mod n
     const u_1_scalar = e_scalar.mul(s_inv);
     const u_2_scalar = r_scalar.mul(s_inv);
 
-    const u_1_bytes = u_1_scalar.toBytes(.big);
-    const u_2_bytes = u_2_scalar.toBytes(.big);
-
-    const u_1_zero = u_1_scalar.isZero();
-    const u_2_zero = u_2_scalar.isZero();
-
-    const R_std = if (u_1_zero and u_2_zero)
-        return false
-    else if (u_1_zero)
-        Q_std.mulPublic(u_2_bytes, .big) catch return false
-    else if (u_2_zero)
-        Secp256k1.basePoint.mulPublic(u_1_bytes, .big) catch return false
-    else
-        Secp256k1.mulDoubleBasePublic(Q_std, u_2_bytes, Secp256k1.basePoint, u_1_bytes, .big) catch return false;
-
-    R_std.rejectIdentity() catch return false;
-    const R_prime = AffinePoint.fromStdPoint(R_std) catch return false;
-    if (R_prime.infinity) return false;
+    const r_aff = (mulDoubleBaseGlvPublic(
+        .{ .x = qx, .y = qy },
+        u_2_scalar.toBytes(.little),
+        u_1_scalar.toBytes(.little),
+    ) catch return false) orelse return false;
 
     // r' = R'.x mod n
-    const r_prime = R_prime.x % SECP256K1_N;
+    const r_x = r_aff.x.toU256();
+    const r_prime = if (r_x >= SECP256K1_N) r_x - SECP256K1_N else r_x;
     return constant_time.constantTimeEqU256(r_prime, r) == 1;
 }
 

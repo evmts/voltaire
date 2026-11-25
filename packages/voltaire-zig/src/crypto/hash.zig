@@ -58,6 +58,11 @@ pub const isZero = hash.isZero;
 pub const equal = hash.equal;
 pub const keccak256 = hash.keccak256;
 pub const keccak256Empty = hash.keccak256Empty;
+
+/// 2-way parallel Keccak-256 using both 64-bit NEON lanes on ARMv8.2 FEAT_SHA3.
+pub inline fn keccak256x2(data0: []const u8, data1: []const u8, out0: *[32]u8, out1: *[32]u8) void {
+    @import("keccak_arm64.zig").hash2x(data0, data1, out0, out1);
+}
 pub const eip191HashMessage = hash.eip191HashMessage;
 pub const selectorFromSignature = hash.selectorFromSignature;
 pub const compare = hash.compare;

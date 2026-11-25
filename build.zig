@@ -35,11 +35,48 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(blst_lib);
     b.installArtifact(c_kzg_lib);
 
+    // Convert the 807 KiB ASCII hex KZG trusted setup into its exact 399,456-byte
+    // binary layout (4096*48 Lagrange + 65*96 G2 + 4096*48 Monomial) at build time
+    // so downstream binaries save ~408 KiB and skip runtime hex decoding.
+    const kzg_setup_bin_files = b.addWriteFiles();
+    const kzg_setup_bin_path = blk: {
+        const txt_path = b.path("packages/voltaire-zig/lib/c-kzg-4844/src/trusted_setup.txt").getPath(b);
+        const txt = std.fs.cwd().readFileAlloc(b.allocator, txt_path, 2 * 1024 * 1024) catch |err|
+            std.debug.panic("failed to read trusted_setup.txt: {s}", .{@errorName(err)});
+        defer b.allocator.free(txt);
+
+        var bin = b.allocator.alloc(u8, 4096 * 48 + 65 * 96 + 4096 * 48) catch @panic("OOM");
+        defer b.allocator.free(bin);
+        var lines = std.mem.tokenizeAny(u8, txt, "\r\n");
+        _ = lines.next() orelse @panic("missing KZG G1 count");
+        _ = lines.next() orelse @panic("missing KZG G2 count");
+        var off: usize = 0;
+        for (0..4096) |_| {
+            const line = lines.next() orelse @panic("truncated KZG G1 lagrange");
+            _ = std.fmt.hexToBytes(bin[off .. off + 48], line) catch @panic("invalid KZG hex");
+            off += 48;
+        }
+        for (0..65) |_| {
+            const line = lines.next() orelse @panic("truncated KZG G2");
+            _ = std.fmt.hexToBytes(bin[off .. off + 96], line) catch @panic("invalid KZG hex");
+            off += 96;
+        }
+        for (0..4096) |_| {
+            const line = lines.next() orelse @panic("truncated KZG G1 monomial");
+            _ = std.fmt.hexToBytes(bin[off .. off + 48], line) catch @panic("invalid KZG hex");
+            off += 48;
+        }
+        break :blk kzg_setup_bin_files.add("trusted_setup.bin", bin);
+    };
+
     // Create c_kzg module with proper bindings root
     const c_kzg_mod = b.addModule("c_kzg", .{
         .root_source_file = b.path("packages/voltaire-zig/lib/c-kzg-4844/bindings/zig/root.zig"),
         .target = target,
         .optimize = optimize,
+    });
+    c_kzg_mod.addAnonymousImport("trusted_setup_bin", .{
+        .root_source_file = kzg_setup_bin_path,
     });
     c_kzg_mod.linkLibrary(c_kzg_lib);
     c_kzg_mod.linkLibrary(blst_lib);
@@ -54,6 +91,11 @@ pub fn build(b: *std.Build) void {
     });
     crypto_mod.addImport("c_kzg", c_kzg_mod);
     crypto_mod.addIncludePath(b.path("packages/voltaire-zig/lib")); // For keccak_wrapper.h
+    if (target.result.cpu.arch != .wasm32) {
+        crypto_mod.addObjectFile(rust_crypto_lib_path);
+        linkRustCryptoDeps(crypto_mod, target);
+    }
+    crypto_mod.link_libc = true;
 
     // z-ens-normalize module
     const z_ens_normalize_dep = b.dependency("z_ens_normalize", .{
@@ -117,44 +159,26 @@ pub fn build(b: *std.Build) void {
         .root_module = state_manager_mod,
     });
 
-    // Blockchain tests
+    // Blockchain tests (transitively inherits c_kzg, blst, and rust_crypto via primitives -> crypto)
     const blockchain_tests = b.addTest(.{
         .name = "blockchain-tests",
         .root_module = blockchain_mod,
     });
-    blockchain_tests.root_module.linkLibrary(c_kzg_lib);
-    blockchain_tests.root_module.linkLibrary(blst_lib);
-    blockchain_tests.root_module.addObjectFile(rust_crypto_lib_path);
-    linkRustCryptoDeps(blockchain_tests.root_module, target);
-    blockchain_tests.root_module.addIncludePath(b.path("packages/voltaire-zig/lib")); // For Rust FFI headers
     blockchain_tests.step.dependOn(cargo_build_step);
-    blockchain_tests.root_module.link_libc = true;
 
-    // Primitives tests
+    // Primitives tests (transitively inherits c_kzg, blst, and rust_crypto via crypto)
     const primitives_tests = b.addTest(.{
         .name = "primitives-tests",
         .root_module = primitives_mod,
     });
-    primitives_tests.root_module.linkLibrary(c_kzg_lib);
-    primitives_tests.root_module.linkLibrary(blst_lib);
-    primitives_tests.root_module.addObjectFile(rust_crypto_lib_path);
-    linkRustCryptoDeps(primitives_tests.root_module, target);
-    primitives_tests.root_module.addIncludePath(b.path("packages/voltaire-zig/lib")); // For Rust FFI headers
     primitives_tests.step.dependOn(cargo_build_step);
-    primitives_tests.root_module.link_libc = true;
 
-    // Crypto tests
+    // Crypto tests (crypto_mod already attaches rust_crypto and c_kzg_mod)
     const crypto_tests = b.addTest(.{
         .name = "crypto-tests",
         .root_module = crypto_mod,
     });
-    crypto_tests.root_module.linkLibrary(c_kzg_lib);
-    crypto_tests.root_module.linkLibrary(blst_lib);
-    crypto_tests.root_module.addObjectFile(rust_crypto_lib_path);
-    linkRustCryptoDeps(crypto_tests.root_module, target);
-    crypto_tests.root_module.addIncludePath(b.path("packages/voltaire-zig/lib")); // For Rust FFI headers
     crypto_tests.step.dependOn(cargo_build_step);
-    crypto_tests.root_module.link_libc = true;
 
     // Precompiles module - export for external packages
     const precompiles_mod = b.addModule("precompiles", .{
@@ -169,13 +193,7 @@ pub fn build(b: *std.Build) void {
         .name = "precompiles-tests",
         .root_module = precompiles_mod,
     });
-    precompiles_tests.root_module.linkLibrary(c_kzg_lib);
-    precompiles_tests.root_module.linkLibrary(blst_lib);
-    precompiles_tests.root_module.addObjectFile(rust_crypto_lib_path);
-    linkRustCryptoDeps(precompiles_tests.root_module, target);
-    precompiles_tests.root_module.addIncludePath(b.path("packages/voltaire-zig/lib")); // For Rust FFI headers
     precompiles_tests.step.dependOn(cargo_build_step);
-    precompiles_tests.root_module.link_libc = true;
 
     const run_primitives_tests = b.addRunArtifact(primitives_tests);
     const run_crypto_tests = b.addRunArtifact(crypto_tests);

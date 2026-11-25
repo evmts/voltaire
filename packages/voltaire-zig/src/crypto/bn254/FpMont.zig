@@ -1,6 +1,7 @@
 //! ⚠️ UNAUDITED - Custom BN254 field arithmetic. See bn254.zig for audited alternatives.
 const std = @import("std");
 const curve_parameters = @import("curve_parameters.zig");
+const modinv64 = @import("../modinv64.zig");
 
 //
 // Base field: F_p where p is the BN254 prime modulus
@@ -15,82 +16,166 @@ pub const ZERO = FpMont{ .value = 0 };
 pub const ONE = FpMont{ .value = curve_parameters.MONTGOMERY_R_MOD_P };
 pub const FP_MOD = curve_parameters.FP_MOD;
 
+const P_LIMBS: [4]u64 = .{
+    @truncate(FP_MOD),
+    @truncate(FP_MOD >> 64),
+    @truncate(FP_MOD >> 128),
+    @truncate(FP_MOD >> 192),
+};
+const INV64: u64 = @truncate(curve_parameters.MONTGOMERY_MINUS_P_INV_MOD_R);
+const FP_MOD_INFO: modinv64.ModInfo = modinv64.ModInfo.init(FP_MOD);
+
+inline fn toLimbs(v: u256) [4]u64 {
+    return .{
+        @truncate(v),
+        @truncate(v >> 64),
+        @truncate(v >> 128),
+        @truncate(v >> 192),
+    };
+}
+
+inline fn fromLimbs(l: [4]u64) u256 {
+    return @as(u256, l[0]) |
+        (@as(u256, l[1]) << 64) |
+        (@as(u256, l[2]) << 128) |
+        (@as(u256, l[3]) << 192);
+}
+
 /// Initialize a new FpMont element from a standard integer value
 /// This converts the value to Montgomery form by multiplying by R^2 mod p
 /// using Montgomery multiplication
-pub fn init(value: u256) FpMont {
-    const value_mod_p = value % curve_parameters.FP_MOD;
+pub inline fn init(value: u256) FpMont {
+    const value_mod_p = if (value >= curve_parameters.FP_MOD) value % curve_parameters.FP_MOD else value;
+    return initUnchecked(value_mod_p);
+}
 
-    const a = FpMont{
-        .value = value_mod_p,
-    };
-
+/// Convert a canonical value `< FP_MOD` to Montgomery form without modular division.
+pub inline fn initUnchecked(value_lt_p: u256) FpMont {
+    const a = FpMont{ .value = value_lt_p };
     return a.mul(&FpMont{ .value = curve_parameters.MONTGOMERY_R2_MOD_P });
 }
 
-pub fn toStandardRepresentation(self: *const FpMont) u256 {
+pub inline fn toStandardRepresentation(self: *const FpMont) u256 {
     return redc(self.value);
 }
 
-/// Montgomery REDC algorithm
-/// Reference: https://en.wikipedia.org/wiki/Montgomery_modular_multiplication
-/// This is used to convert from Montgomery to standard representation
-pub fn redc(T: u256) u256 {
-    const a = T *% curve_parameters.MONTGOMERY_MINUS_P_INV_MOD_R;
-
-    const u = T + (@as(u512, a) * @as(u512, FP_MOD));
-    const u_div_R: u256 = @truncate(u >> 256); // upper 256 bits
-
-    return if (u_div_R >= curve_parameters.FP_MOD) u_div_R - curve_parameters.FP_MOD else u_div_R;
+/// 4-limb Montgomery REDC (16 64x64 muls instead of 32+).
+/// Valid for BN254 since FP_MOD < 2^254 (no top-limb overflow).
+pub inline fn redc(T: u256) u256 {
+    if (@inComptime()) {
+        const a = T *% curve_parameters.MONTGOMERY_MINUS_P_INV_MOD_R;
+        const u = T + (@as(u512, a) * @as(u512, FP_MOD));
+        const u_div_R: u256 = @truncate(u >> 256);
+        return if (u_div_R >= FP_MOD) u_div_R - FP_MOD else u_div_R;
+    }
+    var t = toLimbs(T);
+    inline for (0..4) |_| {
+        const k: u128 = t[0] *% INV64;
+        var carry: u128 = (@as(u128, t[0]) + k * @as(u128, P_LIMBS[0])) >> 64;
+        inline for (1..4) |j| {
+            const sum = @as(u128, t[j]) + k * @as(u128, P_LIMBS[j]) + carry;
+            t[j - 1] = @truncate(sum);
+            carry = sum >> 64;
+        }
+        t[3] = @truncate(carry);
+    }
+    const res = fromLimbs(t);
+    return if (res >= FP_MOD) res - FP_MOD else res;
 }
 
-pub fn add(self: *const FpMont, other: *const FpMont) FpMont {
+pub inline fn add(self: *const FpMont, other: *const FpMont) FpMont {
     const sum = self.value + other.value;
     return FpMont{
         .value = if (sum >= curve_parameters.FP_MOD) sum - curve_parameters.FP_MOD else sum,
     };
 }
 
-pub fn addAssign(self: *FpMont, other: *const FpMont) void {
+pub inline fn addAssign(self: *FpMont, other: *const FpMont) void {
     self.* = self.add(other);
 }
 
-pub fn neg(self: *const FpMont) FpMont {
+pub inline fn double(self: *const FpMont) FpMont {
+    const sum = self.value << 1;
+    return FpMont{
+        .value = if (sum >= FP_MOD) sum - FP_MOD else sum,
+    };
+}
+
+pub inline fn neg(self: *const FpMont) FpMont {
     return FpMont{
         .value = if (self.value == 0) 0 else curve_parameters.FP_MOD - self.value,
     };
 }
 
-pub fn negAssign(self: *FpMont) void {
+pub inline fn negAssign(self: *FpMont) void {
     self.* = self.neg();
 }
 
-pub fn sub(self: *const FpMont, other: *const FpMont) FpMont {
-    return self.add(&other.neg());
-}
-
-pub fn subAssign(self: *FpMont, other: *const FpMont) void {
-    self.* = self.sub(other);
-}
-
-/// Montgomery REDC multiplication: (a*R) * (b*R) * R^-1 mod p = (a*b*R) mod p
-/// Reference: https://en.wikipedia.org/wiki/Montgomery_modular_multiplication
-pub fn mul(self: *const FpMont, other: *const FpMont) FpMont {
-    // a = self.value, b = other.value (both in Montgomery form)
-    const ab: u512 = @as(u512, self.value) * @as(u512, other.value);
-    const ab_lo: u256 = @truncate(ab); // Lower 256 bits
-
-    const k = ab_lo *% curve_parameters.MONTGOMERY_MINUS_P_INV_MOD_R; // Montgomery factor
-
-    const t = ab + (@as(u512, k) * @as(u512, FP_MOD));
-    const c: u256 = @truncate(t >> 256); // Upper 256 bits = result candidate
-
+pub inline fn sub(self: *const FpMont, other: *const FpMont) FpMont {
     return FpMont{
-        .value = if (c >= curve_parameters.FP_MOD) c - curve_parameters.FP_MOD else c,
+        .value = if (self.value >= other.value)
+            self.value - other.value
+        else
+            self.value + FP_MOD - other.value,
     };
 }
 
-pub fn mulAssign(self: *FpMont, other: *const FpMont) void {
+pub inline fn subAssign(self: *FpMont, other: *const FpMont) void {
+    self.* = self.sub(other);
+}
+
+/// 4-limb NCO-CIOS Montgomery multiplication (32 64x64 muls, zero t[5] carry since FP_MOD < 2^254).
+pub inline fn mul(self: *const FpMont, other: *const FpMont) FpMont {
+    if (@inComptime()) {
+        const ab: u512 = @as(u512, self.value) * @as(u512, other.value);
+        const ab_lo: u256 = @truncate(ab);
+        const k = ab_lo *% curve_parameters.MONTGOMERY_MINUS_P_INV_MOD_R;
+        const t = ab + (@as(u512, k) * @as(u512, FP_MOD));
+        const c: u256 = @truncate(t >> 256);
+        return FpMont{ .value = if (c >= FP_MOD) c - FP_MOD else c };
+    }
+    if (@import("builtin").mode == .ReleaseSmall) return mulNoInline(self, other);
+    return mulCore(self, other);
+}
+
+noinline fn mulNoInline(self: *const FpMont, other: *const FpMont) FpMont {
+    return mulCore(self, other);
+}
+
+inline fn mulCore(self: *const FpMont, other: *const FpMont) FpMont {
+    const a = toLimbs(self.value);
+    const b = toLimbs(other.value);
+    var t: [5]u64 = .{ 0, 0, 0, 0, 0 };
+
+    inline for (0..4) |i| {
+        const ai: u128 = a[i];
+        var carry: u128 = 0;
+        inline for (0..4) |j| {
+            const prod = @as(u128, t[j]) + ai * @as(u128, b[j]) + carry;
+            t[j] = @truncate(prod);
+            carry = prod >> 64;
+        }
+        // Since p < 2^254, t[4] + carry < 2^64 (never overflows u64).
+        t[4] = @truncate(carry);
+
+        const k: u128 = t[0] *% INV64;
+        var carry2: u128 = (@as(u128, t[0]) + k * @as(u128, P_LIMBS[0])) >> 64;
+        inline for (1..4) |j| {
+            const prod = @as(u128, t[j]) + k * @as(u128, P_LIMBS[j]) + carry2;
+            t[j - 1] = @truncate(prod);
+            carry2 = prod >> 64;
+        }
+        t[3] = t[4] + @as(u64, @truncate(carry2));
+        t[4] = 0;
+    }
+
+    const res = fromLimbs(t[0..4].*);
+    return FpMont{
+        .value = if (res >= FP_MOD) res - FP_MOD else res,
+    };
+}
+
+pub inline fn mulAssign(self: *FpMont, other: *const FpMont) void {
     self.* = self.mul(other);
 }
 
@@ -103,70 +188,159 @@ pub fn divAssign(self: *FpMont, other: *const FpMont) !void {
     self.* = try self.div(other);
 }
 
-// we use double and add to multiply by a small integer, this is faster than Montgomery multiplication for very small hamming weights
-pub fn mulBySmallInt(self: *const FpMont, other: u8) FpMont {
-    var result = ZERO;
-    var base = self.*;
-    var exp = other;
-    while (exp > 0) : (exp >>= 1) {
-        if (exp & 1 == 1) {
-            result.addAssign(&base);
-        }
-        base.addAssign(&base);
+// Fast small-int multiplication with specialized paths for common curve constants (2, 3, 4, 8).
+pub inline fn mulBySmallInt(self: *const FpMont, other: u8) FpMont {
+    switch (other) {
+        0 => return ZERO,
+        1 => return self.*,
+        2 => return self.double(),
+        3 => {
+            const d = self.double();
+            return d.add(self);
+        },
+        4 => return self.double().double(),
+        8 => return self.double().double().double(),
+        else => {
+            var result = ZERO;
+            var base = self.*;
+            var exp = other;
+            while (exp > 0) : (exp >>= 1) {
+                if (exp & 1 == 1) {
+                    result.addAssign(&base);
+                }
+                base = base.double();
+            }
+            return result;
+        },
     }
-    return result;
 }
 
-pub fn mulBySmallIntAssign(self: *FpMont, other: u8) void {
+pub inline fn mulBySmallIntAssign(self: *FpMont, other: u8) void {
     self.* = self.mulBySmallInt(other);
 }
 
-pub fn square(self: *const FpMont) FpMont {
-    return self.mul(self);
+/// Dedicated symmetric 4-limb Montgomery squaring (10 squaring muls + 16 redc muls = 26 muls vs 32).
+pub inline fn square(self: *const FpMont) FpMont {
+    if (@inComptime()) return self.mul(self);
+    if (@import("builtin").mode == .ReleaseSmall) return squareNoInline(self);
+    return squareCore(self);
 }
 
-pub fn squareAssign(self: *FpMont) void {
+noinline fn squareNoInline(self: *const FpMont) FpMont {
+    return squareCore(self);
+}
+
+inline fn squareCore(self: *const FpMont) FpMont {
+    const a = toLimbs(self.value);
+    const a0: u128 = a[0];
+    const a1: u128 = a[1];
+    const a2: u128 = a[2];
+    const a3: u128 = a[3];
+
+    // Upper-triangle cross products (6 muls)
+    var p = a0 * a1;
+    var r1: u64 = @truncate(p);
+    var carry: u128 = p >> 64;
+
+    p = a0 * a2 + carry;
+    var r2: u64 = @truncate(p);
+    carry = p >> 64;
+
+    p = a0 * a3 + carry;
+    var r3: u64 = @truncate(p);
+    var r4: u64 = @truncate(p >> 64);
+
+    p = a1 * a2 + r3;
+    r3 = @truncate(p);
+    carry = p >> 64;
+
+    p = a1 * a3 + r4 + carry;
+    r4 = @truncate(p);
+    var r5: u64 = @truncate(p >> 64);
+
+    p = a2 * a3 + r5;
+    r5 = @truncate(p);
+    var r6: u64 = @truncate(p >> 64);
+
+    // Double cross products (shift left by 1)
+    const r7: u64 = r6 >> 63;
+    r6 = (r6 << 1) | (r5 >> 63);
+    r5 = (r5 << 1) | (r4 >> 63);
+    r4 = (r4 << 1) | (r3 >> 63);
+    r3 = (r3 << 1) | (r2 >> 63);
+    r2 = (r2 << 1) | (r1 >> 63);
+    r1 = r1 << 1;
+
+    // Add diagonal squares (4 muls)
+    var s = a0 * a0;
+    var w: [8]u64 = undefined;
+    w[0] = @truncate(s);
+    carry = s >> 64;
+
+    s = @as(u128, r1) + carry;
+    w[1] = @truncate(s);
+    carry = s >> 64;
+
+    s = a1 * a1 + r2 + carry;
+    w[2] = @truncate(s);
+    carry = s >> 64;
+
+    s = @as(u128, r3) + carry;
+    w[3] = @truncate(s);
+    carry = s >> 64;
+
+    s = a2 * a2 + r4 + carry;
+    w[4] = @truncate(s);
+    carry = s >> 64;
+
+    s = @as(u128, r5) + carry;
+    w[5] = @truncate(s);
+    carry = s >> 64;
+
+    s = a3 * a3 + r6 + carry;
+    w[6] = @truncate(s);
+    carry = s >> 64;
+
+    w[7] = r7 + @as(u64, @truncate(carry));
+
+    // 4-step Montgomery reduction on 8-limb product (16 muls, branchless unrolled carry).
+    // Since a < p < 2^254, w < p^2 < 2^508 so carries never exceed w[7].
+    inline for (0..4) |i| {
+        const k: u128 = w[i] *% INV64;
+        var c: u128 = (@as(u128, w[i]) + k * @as(u128, P_LIMBS[0])) >> 64;
+        inline for (1..4) |j| {
+            const sum = @as(u128, w[i + j]) + k * @as(u128, P_LIMBS[j]) + c;
+            w[i + j] = @truncate(sum);
+            c = sum >> 64;
+        }
+        // Propagate single-bit carry up through remaining upper limbs without branches
+        inline for (i + 4..8) |idx| {
+            const sum = @as(u128, w[idx]) + c;
+            w[idx] = @truncate(sum);
+            c = sum >> 64;
+        }
+    }
+
+    const res = fromLimbs(w[4..8].*);
+    return FpMont{
+        .value = if (res >= FP_MOD) res - FP_MOD else res,
+    };
+}
+
+pub inline fn squareAssign(self: *FpMont) void {
     self.* = self.square();
 }
 
-// we get (aR)^(-1) mod P = a^-1 * R^-1 mod P with extended euclidean algorithm
-// the we use montgomery multiplication by precomputed R^3 mod P to get a^-1 * R mod P
+/// Fast modular inverse in Montgomery form using 62-bit Bernstein-Yang safegcd:
+/// computes `(aR)^{-1} mod p = a^{-1} * R^{-1} mod p`, then multiplies by `R^3 mod p`
+/// to yield `a^{-1} * R mod p`.
 pub fn inv(self: *const FpMont) !FpMont {
     if (self.value == 0) {
         return error.DivisionByZero;
     }
 
-    var old_r: u256 = self.value;
-    var r: u256 = curve_parameters.FP_MOD;
-    var old_s: u256 = 1;
-    var s: u256 = 0;
-    var old_t: u256 = 0;
-    var t: u256 = 1;
-    var i: u256 = 0;
-    while (r != 0) {
-        const quotient: u256 = old_r / r;
-
-        // Update remainders: (old_r, r) := (r, old_r - quotient * r)
-        const temp_r = r;
-        r = old_r -% (quotient *% r);
-        old_r = temp_r;
-
-        // Update s coefficients: (old_s, s) := (s, old_s - quotient * s)
-        const temp_s = s;
-        s = old_s -% (quotient *% s);
-        old_s = temp_s;
-
-        // Update t coefficients: (old_t, t) := (t, old_t - quotient * t)
-        const temp_t = t;
-        t = old_t -% (quotient *% t);
-        old_t = temp_t;
-        i += 1;
-    }
-    const first_bit = old_s & (1 << 255);
-    const x = FpMont{
-        .value = if (first_bit == 0) old_s else old_s +% curve_parameters.FP_MOD,
-    };
-
+    const raw_inv = modinv64.invertModVar(FP_MOD_INFO, self.value);
+    const x = FpMont{ .value = raw_inv };
     return x.mul(&FpMont{ .value = curve_parameters.MONTGOMERY_R3_MOD_P });
 }
 

@@ -39,8 +39,10 @@ const ReceiptManagerMod = @import("ReceiptManager.zig");
 pub const AccountCache = StateCache.AccountCache;
 pub const StorageCache = StateCache.StorageCache;
 pub const ContractCache = StateCache.ContractCache;
+pub const ClearedStorageCache = StateCache.ClearedStorageCache;
 pub const AccountState = StateCache.AccountState;
 pub const StorageKey = StateCache.StorageKey;
+pub const StorageObserver = StateCache.StorageObserver;
 
 // Re-export ForkBackend
 pub const ForkBackend = ForkBackendMod.ForkBackend;

@@ -452,40 +452,50 @@ pub fn bn254Add(input: *const [128]u8, output: []u8) !void {
 
     try requireCanonicalFp(&.{ x1_value, y1_value, x2_value, y2_value });
 
-    // Handle point at infinity (represented as (0, 0))
-    const p1 = if (x1_value == 0 and y1_value == 0)
-        G1.INFINITY
-    else blk: {
-        const x1 = FpMont.init(x1_value);
-        const y1 = FpMont.init(y1_value);
-        const z1 = FpMont.ONE;
-        break :blk try G1.init(&x1, &y1, &z1);
-    };
+    const p1_inf = x1_value == 0 and y1_value == 0;
+    const p2_inf = x2_value == 0 and y2_value == 0;
 
-    const p2 = if (x2_value == 0 and y2_value == 0)
-        G1.INFINITY
-    else blk: {
-        const x2 = FpMont.init(x2_value);
-        const y2 = FpMont.init(y2_value);
-        const z2 = FpMont.ONE;
-        break :blk try G1.init(&x2, &y2, &z2);
-    };
+    if (p1_inf and p2_inf) {
+        @memset(output[0..64], 0);
+        return;
+    }
 
-    // Perform addition
-    const result = p1.add(&p2);
-    const result_affine = result.toAffine();
+    var x1_m: FpMont = undefined;
+    var y1_m: FpMont = undefined;
+    if (!p1_inf) {
+        x1_m = FpMont.initUnchecked(x1_value);
+        y1_m = FpMont.initUnchecked(y1_value);
+        if (!G1.isOnCurveAffine(&x1_m, &y1_m)) return error.InvalidPoint;
+    }
 
-    // Serialize result to output
-    // Point at infinity is represented as (0, 0)
+    var x2_m: FpMont = undefined;
+    var y2_m: FpMont = undefined;
+    if (!p2_inf) {
+        x2_m = FpMont.initUnchecked(x2_value);
+        y2_m = FpMont.initUnchecked(y2_value);
+        if (!G1.isOnCurveAffine(&x2_m, &y2_m)) return error.InvalidPoint;
+    }
+
+    if (p1_inf) {
+        std.mem.writeInt(u256, output[0..32], x2_value, .big);
+        std.mem.writeInt(u256, output[32..64], y2_value, .big);
+        return;
+    }
+    if (p2_inf) {
+        std.mem.writeInt(u256, output[0..32], x1_value, .big);
+        std.mem.writeInt(u256, output[32..64], y1_value, .big);
+        return;
+    }
+
+    // Direct affine addition: 2M + 2S + 1 inv (avoids Jacobian conversion completely).
+    const result_affine = G1.addAffine(x1_m, y1_m, x2_m, y2_m);
+
     if (result_affine.isInfinity()) {
         @memset(output[0..64], 0);
     } else {
         const x_result = result_affine.x.toStandardRepresentation();
         const y_result = result_affine.y.toStandardRepresentation();
-
-        // Write x coordinate (big-endian)
         std.mem.writeInt(u256, output[0..32], x_result, .big);
-        // Write y coordinate (big-endian)
         std.mem.writeInt(u256, output[32..64], y_result, .big);
     }
 }
@@ -509,17 +519,29 @@ pub fn bn254Mul(input: *const [96]u8, output: []u8) !void {
     try requireCanonicalFp(&.{ x_value, y_value });
 
     // Handle point at infinity (represented as (0, 0))
-    const point = if (x_value == 0 and y_value == 0)
-        G1.INFINITY
-    else blk: {
-        const x = FpMont.init(x_value);
-        const y = FpMont.init(y_value);
-        const z = FpMont.ONE;
-        break :blk try G1.init(&x, &y, &z);
-    };
+    if (x_value == 0 and y_value == 0) {
+        @memset(output[0..64], 0);
+        return;
+    }
 
-    // Perform scalar multiplication
-    const result = point.mulByInt(scalar_value, curve_parameters.G1_SCALAR.window_size);
+    const x = FpMont.initUnchecked(x_value);
+    const y = FpMont.initUnchecked(y_value);
+    if (!G1.isOnCurveAffine(&x, &y)) return error.InvalidPoint;
+
+    if (scalar_value == 0) {
+        @memset(output[0..64], 0);
+        return;
+    }
+    if (scalar_value == 1) {
+        std.mem.writeInt(u256, output[0..32], x_value, .big);
+        std.mem.writeInt(u256, output[32..64], y_value, .big);
+        return;
+    }
+
+    const point = G1.initUnchecked(&x, &y, &FpMont.ONE);
+
+    // Perform scalar multiplication (w=5 -> 8-entry affine table for optimal ~42 mixed adds)
+    const result = point.mulByInt(scalar_value, 5);
     const result_affine = result.toAffine();
 
     // Serialize result to output

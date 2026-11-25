@@ -10,6 +10,7 @@
 /// transaction hashes, and smart contract operations.
 const std = @import("std");
 const builtin = @import("builtin");
+const keccak_arm64 = @import("keccak_arm64.zig");
 
 pub const KeccakError = error{
     InvalidInput,
@@ -41,6 +42,10 @@ fn keccakResultToError(result: c_uint) KeccakError!void {
 /// assembly-optimized implementations for different CPU architectures (x86_64, aarch64).
 /// Falls back to std library for WASM builds.
 pub fn keccak256(data: []const u8, out_hash: *[32]u8) !void {
+    if (!@inComptime() and comptime keccak_arm64.has_arm64_sha3) {
+        keccak_arm64.hash(data, out_hash);
+        return;
+    }
     if (builtin.target.cpu.arch == .wasm32) {
         // WASM: use standard library
         std.crypto.hash.sha3.Keccak256.hash(data, out_hash, .{});

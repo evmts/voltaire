@@ -2,10 +2,6 @@
 const std = @import("std");
 const crypto = @import("root.zig");
 const c_kzg = crypto.c_kzg;
-const kzg_trusted_setup = crypto.kzg_trusted_setup;
-
-/// Embedded trusted setup data
-const trusted_setup_data = kzg_trusted_setup.data;
 
 /// Serializes init/initFromFile/deinit so a check-then-load or check-then-free
 /// sequence is atomic. Whether a setup is loaded is never cached here: the
@@ -13,7 +9,7 @@ const trusted_setup_data = kzg_trusted_setup.data;
 /// state stays correct when callers use `c_kzg.freeTrustedSetup` directly.
 var init_mutex = std.Thread.Mutex{};
 
-/// Initialize the KZG trusted setup from embedded data
+/// Initialize the KZG trusted setup from embedded compact binary data
 /// This should be called once during application startup
 /// Thread-safe for concurrent calls
 pub fn init() !void {
@@ -22,9 +18,9 @@ pub fn init() !void {
 
     if (c_kzg.isTrustedSetupLoaded()) return;
 
-    // Load the trusted setup using the embedded data
+    // Load the trusted setup directly from the compact binary setup (zero hex decode/alloc)
     const precompute: u64 = 0;
-    c_kzg.loadTrustedSetupFromText(trusted_setup_data, precompute) catch |err| {
+    c_kzg.loadEmbeddedTrustedSetup(precompute) catch |err| {
         // TrustedSetupAlreadyLoaded means another caller loaded it directly, which is fine
         if (err != error.TrustedSetupAlreadyLoaded) {
             return error.TrustedSetupLoadFailed;

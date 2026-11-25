@@ -777,24 +777,23 @@ test "Node - union operations" {
 /// and proof generation operations.
 pub const Trie = struct {
     allocator: Allocator,
-    /// Storage for all nodes, keyed by their hash
-    nodes: std.StringHashMap(Node),
+    /// Storage for all nodes, keyed by their 32-byte hash
+    nodes: std.AutoHashMap([32]u8, Node),
     /// Root hash of the trie (null for empty trie)
     root: ?[32]u8,
 
     pub fn init(allocator: Allocator) Trie {
         return Trie{
             .allocator = allocator,
-            .nodes = std.StringHashMap(Node).init(allocator),
+            .nodes = std.AutoHashMap([32]u8, Node).init(allocator),
             .root = null,
         };
     }
 
     pub fn deinit(self: *Trie) void {
-        var it = self.nodes.iterator();
-        while (it.next()) |entry| {
-            self.allocator.free(entry.key_ptr.*);
-            var node = entry.value_ptr.*;
+        var it = self.nodes.valueIterator();
+        while (it.next()) |node_ptr| {
+            var node = node_ptr.*;
             node.deinit(self.allocator);
         }
         self.nodes.deinit();
@@ -807,8 +806,10 @@ pub const Trie = struct {
 
     /// Insert a key-value pair into the trie
     pub fn put(self: *Trie, key: []const u8, value: []const u8) !void {
-        const nibbles = try keyToNibbles(self.allocator, key);
-        defer self.allocator.free(nibbles);
+        var stack_nibbles: [64]u8 = undefined;
+        const heap_nibbles: ?[]u8 = if (key.len > 32) try keyToNibbles(self.allocator, key) else null;
+        defer if (heap_nibbles) |buf| self.allocator.free(buf);
+        const nibbles: []const u8 = if (heap_nibbles) |buf| buf else fillNibblesStack(key, &stack_nibbles);
 
         if (self.root) |current_root| {
             // Update existing trie
@@ -827,8 +828,10 @@ pub const Trie = struct {
     pub fn get(self: *const Trie, key: []const u8) !?[]const u8 {
         const current_root = self.root orelse return null;
 
-        const nibbles = try keyToNibbles(self.allocator, key);
-        defer self.allocator.free(nibbles);
+        var stack_nibbles: [64]u8 = undefined;
+        const heap_nibbles: ?[]u8 = if (key.len > 32) try keyToNibbles(self.allocator, key) else null;
+        defer if (heap_nibbles) |buf| self.allocator.free(buf);
+        const nibbles: []const u8 = if (heap_nibbles) |buf| buf else fillNibblesStack(key, &stack_nibbles);
 
         return try self.get_at(current_root, nibbles);
     }
@@ -837,8 +840,10 @@ pub const Trie = struct {
     pub fn delete(self: *Trie, key: []const u8) !void {
         const current_root = self.root orelse return;
 
-        const nibbles = try keyToNibbles(self.allocator, key);
-        defer self.allocator.free(nibbles);
+        var stack_nibbles: [64]u8 = undefined;
+        const heap_nibbles: ?[]u8 = if (key.len > 32) try keyToNibbles(self.allocator, key) else null;
+        defer if (heap_nibbles) |buf| self.allocator.free(buf);
+        const nibbles: []const u8 = if (heap_nibbles) |buf| buf else fillNibblesStack(key, &stack_nibbles);
 
         const result = try self.delete_at(current_root, nibbles);
         self.root = result;
@@ -846,10 +851,9 @@ pub const Trie = struct {
 
     /// Clear the trie (reset to empty)
     pub fn clear(self: *Trie) void {
-        var it = self.nodes.iterator();
-        while (it.next()) |entry| {
-            self.allocator.free(entry.key_ptr.*);
-            var node = entry.value_ptr.*;
+        var it = self.nodes.valueIterator();
+        while (it.next()) |node_ptr| {
+            var node = node_ptr.*;
             node.deinit(self.allocator);
         }
         self.nodes.clearRetainingCapacity();
@@ -861,12 +865,8 @@ pub const Trie = struct {
     /// Store a node and return its hash
     fn store_node(self: *Trie, node: Node) ![32]u8 {
         const hash = try hash_node(self.allocator, &node);
-        const hash_str = try hash_to_string(self.allocator, &hash);
-        errdefer self.allocator.free(hash_str);
-
-        const gop = try self.nodes.getOrPut(hash_str);
+        const gop = try self.nodes.getOrPut(hash);
         if (gop.found_existing) {
-            self.allocator.free(hash_str);
             var existing = gop.value_ptr.*;
             existing.deinit(self.allocator);
         }
@@ -876,18 +876,12 @@ pub const Trie = struct {
 
     /// Get a node by its hash
     fn get_node(self: *const Trie, hash: [32]u8) ?*const Node {
-        const hash_str = hash_to_string(self.allocator, &hash) catch return null;
-        defer self.allocator.free(hash_str);
-
-        return self.nodes.getPtr(hash_str);
+        return self.nodes.getPtr(hash);
     }
 
     /// Insert at a specific node
     fn insert_at(self: *Trie, node_hash: [32]u8, nibbles: []const u8, value: []const u8) ![32]u8 {
-        const hash_str = try hash_to_string(self.allocator, &node_hash);
-        defer self.allocator.free(hash_str);
-
-        const existing_node = self.nodes.get(hash_str) orelse return TrieError.NonExistentNode;
+        const existing_node = self.nodes.get(node_hash) orelse return TrieError.NonExistentNode;
 
         switch (existing_node) {
             .Empty => {
@@ -962,10 +956,7 @@ pub const Trie = struct {
 
     /// Get value at a specific node
     fn get_at(self: *const Trie, node_hash: [32]u8, nibbles: []const u8) !?[]const u8 {
-        const hash_str = try hash_to_string(self.allocator, &node_hash);
-        defer self.allocator.free(hash_str);
-
-        const node = self.nodes.get(hash_str) orelse return null;
+        const node = self.nodes.get(node_hash) orelse return null;
 
         switch (node) {
             .Empty => return null,
@@ -998,10 +989,7 @@ pub const Trie = struct {
 
     /// Delete at a specific node
     fn delete_at(self: *Trie, node_hash: [32]u8, nibbles: []const u8) !?[32]u8 {
-        const hash_str = try hash_to_string(self.allocator, &node_hash);
-        defer self.allocator.free(hash_str);
-
-        const node = self.nodes.get(hash_str) orelse return TrieError.NonExistentNode;
+        const node = self.nodes.get(node_hash) orelse return TrieError.NonExistentNode;
 
         switch (node) {
             .Empty => return null,
@@ -1196,80 +1184,176 @@ fn wrapRlpList(allocator: Allocator, items: []const []const u8) ![]u8 {
     return out.toOwnedSlice(allocator);
 }
 
-/// Hash a node using canonical Ethereum RLP encoding + Keccak256
+fn fillNibblesStack(key: []const u8, buf: *[64]u8) []const u8 {
+    for (key, 0..) |b, i| {
+        buf[i * 2] = b >> 4;
+        buf[i * 2 + 1] = b & 0x0f;
+    }
+    return buf[0 .. key.len * 2];
+}
+
+inline fn trieLenOfLen(v: usize) usize {
+    var tmp = v;
+    var n: usize = 0;
+    while (tmp > 0) : (tmp >>= 8) n += 1;
+    return n;
+}
+
+inline fn trieRlpHdrLen(len: usize) usize {
+    return if (len < 56) 1 else 1 + trieLenOfLen(len);
+}
+
+inline fn trieRlpBytesLen(bytes: []const u8) usize {
+    if (bytes.len == 1 and bytes[0] < 0x80) return 1;
+    return trieRlpHdrLen(bytes.len) + bytes.len;
+}
+
+inline fn trieWriteLenBE(v: usize, out: []u8) void {
+    var tmp = v;
+    var i: usize = out.len;
+    while (i > 0) {
+        i -= 1;
+        out[i] = @truncate(tmp);
+        tmp >>= 8;
+    }
+}
+
+inline fn trieWriteListHdr(payload_len: usize, out: []u8) usize {
+    if (payload_len < 56) {
+        out[0] = 0xc0 + @as(u8, @intCast(payload_len));
+        return 1;
+    }
+    const ll = trieLenOfLen(payload_len);
+    out[0] = 0xf7 + @as(u8, @intCast(ll));
+    trieWriteLenBE(payload_len, out[1 .. 1 + ll]);
+    return 1 + ll;
+}
+
+inline fn trieWriteBytesRlp(bytes: []const u8, out: []u8) usize {
+    if (bytes.len == 1 and bytes[0] < 0x80) {
+        out[0] = bytes[0];
+        return 1;
+    }
+    if (bytes.len < 56) {
+        out[0] = 0x80 + @as(u8, @intCast(bytes.len));
+        @memcpy(out[1 .. 1 + bytes.len], bytes);
+        return 1 + bytes.len;
+    }
+    const ll = trieLenOfLen(bytes.len);
+    out[0] = 0xb7 + @as(u8, @intCast(ll));
+    trieWriteLenBE(bytes.len, out[1 .. 1 + ll]);
+    @memcpy(out[1 + ll .. 1 + ll + bytes.len], bytes);
+    return 1 + ll + bytes.len;
+}
+
+fn trieWriteHpInto(nibbles: []const u8, is_leaf: bool, out: []u8) usize {
+    if (nibbles.len == 0) {
+        out[0] = if (is_leaf) 0x20 else 0x00;
+        return 1;
+    }
+    if ((nibbles.len & 1) == 1) {
+        out[0] = (if (is_leaf) @as(u8, 0x30) else @as(u8, 0x10)) | nibbles[0];
+        const pairs = nibbles.len >> 1;
+        for (0..pairs) |i| {
+            out[1 + i] = (nibbles[1 + i * 2] << 4) | nibbles[2 + i * 2];
+        }
+        return 1 + pairs;
+    } else {
+        out[0] = if (is_leaf) 0x20 else 0x00;
+        const pairs = nibbles.len >> 1;
+        for (0..pairs) |i| {
+            out[1 + i] = (nibbles[i * 2] << 4) | nibbles[i * 2 + 1];
+        }
+        return 1 + pairs;
+    }
+}
+
+fn trieWriteHpRlp(nibbles: []const u8, is_leaf: bool, hp_len: usize, out: []u8) usize {
+    if (hp_len == 1) return trieWriteHpInto(nibbles, is_leaf, out);
+    var off: usize = undefined;
+    if (hp_len < 56) {
+        out[0] = 0x80 + @as(u8, @intCast(hp_len));
+        off = 1;
+    } else {
+        const ll = trieLenOfLen(hp_len);
+        out[0] = 0xb7 + @as(u8, @intCast(ll));
+        trieWriteLenBE(hp_len, out[1 .. 1 + ll]);
+        off = 1 + ll;
+    }
+    return off + trieWriteHpInto(nibbles, is_leaf, out[off..]);
+}
+
+/// Hash a node using canonical Ethereum RLP encoding + Keccak256 (zero-alloc stack fast path).
 fn hash_node(allocator: Allocator, node: *const Node) ![32]u8 {
-    const Rlp = @import("Rlp/Rlp.zig");
+    var stack_buf: [640]u8 = undefined;
+    var hash: [32]u8 = undefined;
 
-    const encoded = switch (node.*) {
-        .Empty => try Rlp.encode(allocator, ""),
-        .Leaf => |leaf| blk: {
-            const path_encoded = try encodePath(allocator, leaf.nibbles, true);
-            defer allocator.free(path_encoded);
-
-            var list = std.ArrayList([]const u8){};
-            defer {
-                for (list.items) |item| {
-                    allocator.free(item);
-                }
-                list.deinit(allocator);
-            }
-
-            try list.append(allocator, try Rlp.encode(allocator, path_encoded));
-            try list.append(allocator, try Rlp.encode(allocator, leaf.value));
-
-            break :blk try wrapRlpList(allocator, list.items);
+    switch (node.*) {
+        .Empty => {
+            const empty_rlp = [_]u8{0x80};
+            crypto.keccak_arm64.hash(&empty_rlp, &hash);
+            return hash;
         },
-        .Extension => |ext| blk: {
-            const path_encoded = try encodePath(allocator, ext.nibbles, false);
-            defer allocator.free(path_encoded);
-
-            var list = std.ArrayList([]const u8){};
-            defer {
-                for (list.items) |item| {
-                    allocator.free(item);
-                }
-                list.deinit(allocator);
-            }
-
-            try list.append(allocator, try Rlp.encode(allocator, path_encoded));
-            try list.append(allocator, try Rlp.encode(allocator, &ext.child_hash));
-
-            break :blk try wrapRlpList(allocator, list.items);
+        .Leaf => |leaf| {
+            const hp_len = (leaf.nibbles.len >> 1) + 1;
+            const hp_rlp_len = if (hp_len == 1) 1 else trieRlpHdrLen(hp_len) + hp_len;
+            const payload_len = hp_rlp_len + trieRlpBytesLen(leaf.value);
+            const total_len = trieRlpHdrLen(payload_len) + payload_len;
+            const heap_buf: ?[]u8 = if (total_len > stack_buf.len) try allocator.alloc(u8, total_len) else null;
+            defer if (heap_buf) |b| allocator.free(b);
+            const buf = if (heap_buf) |b| b else stack_buf[0..total_len];
+            var off = trieWriteListHdr(payload_len, buf);
+            off += trieWriteHpRlp(leaf.nibbles, true, hp_len, buf[off..]);
+            off += trieWriteBytesRlp(leaf.value, buf[off..]);
+            crypto.keccak_arm64.hash(buf[0..off], &hash);
+            return hash;
         },
-        .Branch => |branch| blk: {
-            var list = std.ArrayList([]const u8){};
-            defer {
-                for (list.items) |item| {
-                    allocator.free(item);
-                }
-                list.deinit(allocator);
+        .Extension => |ext| {
+            const hp_len = (ext.nibbles.len >> 1) + 1;
+            const hp_rlp_len = if (hp_len == 1) 1 else trieRlpHdrLen(hp_len) + hp_len;
+            const payload_len = hp_rlp_len + 33;
+            const total_len = trieRlpHdrLen(payload_len) + payload_len;
+            const heap_buf: ?[]u8 = if (total_len > stack_buf.len) try allocator.alloc(u8, total_len) else null;
+            defer if (heap_buf) |b| allocator.free(b);
+            const buf = if (heap_buf) |b| b else stack_buf[0..total_len];
+            var off = trieWriteListHdr(payload_len, buf);
+            off += trieWriteHpRlp(ext.nibbles, false, hp_len, buf[off..]);
+            buf[off] = 0xa0;
+            @memcpy(buf[off + 1 .. off + 33], &ext.child_hash);
+            off += 33;
+            crypto.keccak_arm64.hash(buf[0..off], &hash);
+            return hash;
+        },
+        .Branch => |branch| {
+            var payload_len: usize = if (branch.value) |v| trieRlpBytesLen(v) else 1;
+            for (0..16) |i| {
+                payload_len += if (branch.get_child(@intCast(i)) != null) @as(usize, 33) else 1;
             }
-
-            // 16 children
+            const total_len = trieRlpHdrLen(payload_len) + payload_len;
+            const heap_buf: ?[]u8 = if (total_len > stack_buf.len) try allocator.alloc(u8, total_len) else null;
+            defer if (heap_buf) |b| allocator.free(b);
+            const buf = if (heap_buf) |b| b else stack_buf[0..total_len];
+            var off = trieWriteListHdr(payload_len, buf);
             for (0..16) |i| {
                 if (branch.get_child(@intCast(i))) |child_hash| {
-                    try list.append(allocator, try Rlp.encode(allocator, &child_hash));
+                    buf[off] = 0xa0;
+                    @memcpy(buf[off + 1 .. off + 33], &child_hash);
+                    off += 33;
                 } else {
-                    try list.append(allocator, try Rlp.encode(allocator, ""));
+                    buf[off] = 0x80;
+                    off += 1;
                 }
             }
-
-            // Value
             if (branch.value) |v| {
-                try list.append(allocator, try Rlp.encode(allocator, v));
+                off += trieWriteBytesRlp(v, buf[off..]);
             } else {
-                try list.append(allocator, try Rlp.encode(allocator, ""));
+                buf[off] = 0x80;
+                off += 1;
             }
-
-            break :blk try wrapRlpList(allocator, list.items);
+            crypto.keccak_arm64.hash(buf[0..off], &hash);
+            return hash;
         },
-    };
-    defer allocator.free(encoded);
-
-    // Hash the encoded data
-    var hash: [32]u8 = undefined;
-    crypto.Keccak256.hash(encoded, &hash, .{});
-    return hash;
+    }
 }
 
 /// Convert hash to hex string for use as map key

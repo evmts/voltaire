@@ -66,6 +66,45 @@ pub fn secure_trie_root(
     return secure_trie_root_with(DefaultRlp, DefaultHash, allocator, keys, values);
 }
 
+const STACK_KEY_CAP: usize = 256;
+const STACK_RLP_CAP: usize = 640;
+
+/// Compact stack representation of an MPT internal node reference:
+/// - Empty: `[0x80]` (`len = 1`, `is_hash = false`)
+/// - Inline node (`RLP len < 32`): raw RLP list bytes (`len = 2..31`, `is_hash = false`)
+/// - Hashed node (`RLP len >= 32`): `0xa0 || keccak256(RLP)` (`len = 33`, `is_hash = true`)
+const EncodedNode = struct {
+    buf: [33]u8 = undefined,
+    len: u8 = 0,
+    is_hash: bool = false,
+
+    const empty: EncodedNode = .{
+        .buf = .{0x80} ++ .{0} ** 32,
+        .len = 1,
+        .is_hash = false,
+    };
+
+    inline fn slice(self: *const EncodedNode) []const u8 {
+        return self.buf[0..self.len];
+    }
+
+    inline fn fromRawRlp(comptime HashMod: type, rlp: []const u8) EncodedNode {
+        var node: EncodedNode = undefined;
+        if (rlp.len < 32) {
+            @memcpy(node.buf[0..rlp.len], rlp);
+            node.len = @intCast(rlp.len);
+            node.is_hash = false;
+        } else {
+            const digest = HashMod.keccak256(rlp);
+            node.buf[0] = 0xa0;
+            @memcpy(node.buf[1..33], &digest);
+            node.len = 33;
+            node.is_hash = true;
+        }
+        return node;
+    }
+};
+
 fn trie_root_with(
     comptime RlpMod: type,
     comptime HashMod: type,
@@ -73,48 +112,24 @@ fn trie_root_with(
     keys: []const []const u8,
     values: []const []const u8,
 ) !Hash32 {
-    if (keys.len != values.len) {
-        return TrieError.InvalidKey;
-    }
+    _ = RlpMod;
+    return computeRootGeneric(HashMod, []const u8, allocator, keys, values);
+}
 
-    if (keys.len == 0) {
-        return EMPTY_TRIE_ROOT;
-    }
-
-    for (values) |value| {
-        if (value.len == 0) {
-            return TrieError.EmptyInput;
+inline fn hashKeysBatch(comptime HashMod: type, keys: []const []const u8, out: []Hash32) void {
+    if (@hasDecl(HashMod, "keccak256x2")) {
+        var i: usize = 0;
+        while (i + 1 < keys.len) : (i += 2) {
+            HashMod.keccak256x2(keys[i], keys[i + 1], &out[i], &out[i + 1]);
+        }
+        if (i < keys.len) {
+            out[i] = HashMod.keccak256(keys[i]);
+        }
+    } else {
+        for (keys, 0..) |key, i| {
+            out[i] = HashMod.keccak256(key);
         }
     }
-
-    var arena = std.heap.ArenaAllocator.init(allocator);
-    defer arena.deinit();
-    const arena_alloc = arena.allocator();
-
-    // Convert keys to nibble form
-    var nibble_keys = try arena_alloc.alloc([]u8, keys.len);
-    for (keys, 0..) |key, i| {
-        nibble_keys[i] = try key_to_nibbles(arena_alloc, key);
-    }
-
-    const root_node = try patricialize(RlpMod, HashMod, arena_alloc, nibble_keys, values, 0);
-    const encoded_root = try encode_data(RlpMod, arena_alloc, root_node);
-
-    if (encoded_root.len < 32) {
-        return HashMod.keccak256(encoded_root);
-    }
-
-    return switch (root_node) {
-        .String => |bytes| blk: {
-            if (bytes.len != @sizeOf(Hash32)) {
-                return TrieError.InvalidNode;
-            }
-            var out: Hash32 = undefined;
-            @memcpy(out[0..], bytes);
-            break :blk out;
-        },
-        .List => TrieError.InvalidNode,
-    };
 }
 
 fn secure_trie_root_with(
@@ -124,347 +139,309 @@ fn secure_trie_root_with(
     keys: []const []const u8,
     values: []const []const u8,
 ) !Hash32 {
-    if (keys.len != values.len) {
-        return TrieError.InvalidKey;
-    }
+    _ = RlpMod;
+    if (keys.len != values.len) return TrieError.InvalidKey;
+    if (keys.len == 0) return EMPTY_TRIE_ROOT;
 
-    if (keys.len == 0) {
-        return EMPTY_TRIE_ROOT;
+    if (keys.len <= STACK_KEY_CAP) {
+        var stack_hashes: [STACK_KEY_CAP]Hash32 = undefined;
+        hashKeysBatch(HashMod, keys, stack_hashes[0..keys.len]);
+        return computeRootGeneric(HashMod, Hash32, allocator, stack_hashes[0..keys.len], values);
     }
 
     const hashed_keys = try allocator.alloc(Hash32, keys.len);
     defer allocator.free(hashed_keys);
-
-    const hashed_slices = try allocator.alloc([]const u8, keys.len);
-    defer allocator.free(hashed_slices);
-
-    for (keys, 0..) |key, i| {
-        hashed_keys[i] = HashMod.keccak256(key);
-        hashed_slices[i] = hashed_keys[i][0..];
-    }
-
-    return trie_root_with(RlpMod, HashMod, allocator, hashed_slices, values);
+    hashKeysBatch(HashMod, keys, hashed_keys);
+    return computeRootGeneric(HashMod, Hash32, allocator, hashed_keys, values);
 }
 
-/// Recursively build the MPT from key-value pairs.
-///
-/// Matches Python's `patricialize(obj, level)`. Instead of using a dict,
-/// we pass parallel arrays of nibble-keys and values.
-///
-/// Returns the encoded node in the spec's "extended" form: either a nested
-/// list (inline node) or a string containing a 32-byte hash.
-fn patricialize(
-    comptime RlpMod: type,
+inline fn keyBytes(comptime KeyType: type, keys: []const KeyType, idx: usize) []const u8 {
+    if (KeyType == Hash32) return keys[idx][0..];
+    return keys[idx];
+}
+
+inline fn nibbleAt(key: []const u8, pos: usize) u8 {
+    const b = key[pos >> 1];
+    return if ((pos & 1) == 0) b >> 4 else b & 0x0f;
+}
+
+fn commonNibblePrefixLen(a: []const u8, b: []const u8, level: usize) usize {
+    const a_nibs = a.len * 2;
+    const b_nibs = b.len * 2;
+    const max_nibs = @min(a_nibs, b_nibs);
+    if (level >= max_nibs) return 0;
+
+    var pos = level;
+    // Align to byte boundary if starting at an odd nibble
+    if ((pos & 1) != 0) {
+        if ((a[pos >> 1] & 0x0f) != (b[pos >> 1] & 0x0f)) return 0;
+        pos += 1;
+    }
+    // Compare whole bytes directly
+    var byte_idx = pos >> 1;
+    const max_bytes = max_nibs >> 1;
+    while (byte_idx < max_bytes and a[byte_idx] == b[byte_idx]) : (byte_idx += 1) {}
+    pos = byte_idx << 1;
+    // Check high nibble of first differing byte
+    if (pos < max_nibs and (a[byte_idx] >> 4) == (b[byte_idx] >> 4)) {
+        pos += 1;
+    }
+    return pos - level;
+}
+
+fn computeRootGeneric(
     comptime HashMod: type,
+    comptime KeyType: type,
     allocator: Allocator,
-    nibble_keys: []const []const u8,
+    keys: []const KeyType,
     values: []const []const u8,
+) !Hash32 {
+    if (keys.len != values.len) return TrieError.InvalidKey;
+    if (keys.len == 0) return EMPTY_TRIE_ROOT;
+
+    for (values) |value| {
+        if (value.len == 0) return TrieError.EmptyInput;
+    }
+
+    var stack_order: [STACK_KEY_CAP]usize = undefined;
+    const heap_order: ?[]usize = if (keys.len > STACK_KEY_CAP) try allocator.alloc(usize, keys.len) else null;
+    defer if (heap_order) |buf| allocator.free(buf);
+    const order: []usize = if (heap_order) |buf| buf else stack_order[0..keys.len];
+
+    for (order, 0..) |*slot, i| slot.* = i;
+
+    const SortCtx = struct {
+        keys: []const KeyType,
+        pub fn lessThan(ctx: @This(), a: usize, b: usize) bool {
+            const ord = std.mem.order(u8, keyBytes(KeyType, ctx.keys, a), keyBytes(KeyType, ctx.keys, b));
+            if (ord != .eq) return ord == .lt;
+            return a < b; // Preserve insertion order so the last duplicate wins
+        }
+    };
+    std.sort.pdq(usize, order, SortCtx{ .keys = keys }, SortCtx.lessThan);
+
+    // Deduplicate identical keys in-place, keeping the last entry (dict overwrite semantics)
+    var unique_len: usize = 0;
+    for (0..order.len) |i| {
+        if (i + 1 == order.len or
+            !std.mem.eql(u8, keyBytes(KeyType, keys, order[i]), keyBytes(KeyType, keys, order[i + 1])))
+        {
+            order[unique_len] = order[i];
+            unique_len += 1;
+        }
+    }
+
+    const root = try patricializeSorted(HashMod, KeyType, allocator, keys, values, order[0..unique_len], 0);
+    if (root.is_hash) {
+        return root.buf[1..33].*;
+    }
+    return HashMod.keccak256(root.slice());
+}
+
+fn patricializeSorted(
+    comptime HashMod: type,
+    comptime KeyType: type,
+    allocator: Allocator,
+    keys: []const KeyType,
+    values: []const []const u8,
+    order: []const usize,
     level: usize,
-) !RlpMod.Data {
-    if (nibble_keys.len == 0) {
-        return .{ .String = &[_]u8{} };
+) !EncodedNode {
+    if (order.len == 0) return EncodedNode.empty;
+
+    // Single entry -> Leaf node
+    if (order.len == 1) {
+        const idx = order[0];
+        const key = keyBytes(KeyType, keys, idx);
+        return encodeLeaf(HashMod, allocator, key, level, key.len * 2 - level, values[idx]);
     }
 
-    // Single entry -> leaf node
-    if (nibble_keys.len == 1) {
-        const rest_of_key = nibble_keys[0][level..];
-        return encode_internal_leaf(RlpMod, HashMod, allocator, rest_of_key, values[0]);
+    // Because `order` is lexicographically sorted, the LCP of all entries is the LCP of first and last.
+    const first_key = keyBytes(KeyType, keys, order[0]);
+    const last_key = keyBytes(KeyType, keys, order[order.len - 1]);
+    const prefix_len = commonNibblePrefixLen(first_key, last_key, level);
+
+    if (prefix_len > 0) {
+        const child = try patricializeSorted(HashMod, KeyType, allocator, keys, values, order, level + prefix_len);
+        return encodeExtension(HashMod, allocator, first_key, level, prefix_len, &child);
     }
 
-    // Find common prefix among all keys at current level
-    const first_key = nibble_keys[0][level..];
-    var prefix_length: usize = first_key.len;
-
-    for (nibble_keys[1..]) |key| {
-        const key_suffix = key[level..];
-        const min_len = @min(prefix_length, key_suffix.len);
-        var i: usize = 0;
-        while (i < min_len and first_key[i] == key_suffix[i]) : (i += 1) {}
-        prefix_length = i;
-        if (prefix_length == 0) break;
-    }
-
-    // Extension node: shared prefix exists
-    if (prefix_length > 0) {
-        const prefix = nibble_keys[0][level .. level + prefix_length];
-        const child = try patricialize(RlpMod, HashMod, allocator, nibble_keys, values, level + prefix_length);
-        return encode_internal_extension(RlpMod, HashMod, allocator, prefix, child);
-    }
-
-    // Branch node: split into 16 buckets by nibble at current level.
-    // Uses a two-pass approach with preallocated contiguous arrays to
-    // minimize per-bucket allocation overhead.
-    var bucket_counts: [16]usize = [_]usize{0} ** 16;
-    // Python spec uses b"" (empty bytes) as the "no value" sentinel for
-    // branch nodes, not None/null. This matches the spec's BranchNode
-    // constructor default: `value: Extended = b""`.
+    // Branch node: optional value at `order[0]` (if exact length == level), then up to 16 contiguous ranges.
     var branch_value: []const u8 = &[_]u8{};
-
-    // Count entries per bucket and find branch value.
-    // NOTE: If multiple keys have the same nibble path (duplicate keys),
-    // the last value wins, matching Python dict semantics where later
-    // insertions overwrite earlier ones.
-    for (nibble_keys, 0..) |key, idx| {
-        if (key.len == level) {
-            branch_value = values[idx];
-        } else {
-            const nibble = key[level];
-            bucket_counts[nibble] += 1;
-        }
+    var cur: usize = 0;
+    if (first_key.len * 2 == level) {
+        branch_value = values[order[0]];
+        cur = 1;
     }
 
-    // Calculate total non-branch entries for contiguous allocation
-    var total_entries: usize = 0;
-    var bucket_offsets: [16]usize = undefined;
-    for (0..16) |bi| {
-        bucket_offsets[bi] = total_entries;
-        total_entries += bucket_counts[bi];
+    var children: [16]EncodedNode = [_]EncodedNode{EncodedNode.empty} ** 16;
+    while (cur < order.len) {
+        const nib = nibbleAt(keyBytes(KeyType, keys, order[cur]), level);
+        const start = cur;
+        cur += 1;
+        while (cur < order.len and nibbleAt(keyBytes(KeyType, keys, order[cur]), level) == nib) : (cur += 1) {}
+        children[nib] = try patricializeSorted(HashMod, KeyType, allocator, keys, values, order[start..cur], level + 1);
     }
 
-    // Allocate contiguous arrays for all bucket entries
-    const all_keys = try allocator.alloc([]const u8, total_entries);
-    defer allocator.free(all_keys);
-    const all_vals = try allocator.alloc([]const u8, total_entries);
-    defer allocator.free(all_vals);
-
-    // Fill bucket arrays using offsets into contiguous storage
-    var fill_counts: [16]usize = [_]usize{0} ** 16;
-    for (nibble_keys, 0..) |key, idx| {
-        if (key.len == level) continue;
-        const nibble = key[level];
-        const pos = bucket_offsets[nibble] + fill_counts[nibble];
-        all_keys[pos] = key;
-        all_vals[pos] = values[idx];
-        fill_counts[nibble] += 1;
-    }
-
-    // Recursively patricialize each bucket
-    var subnode_encodings: [16]RlpMod.Data = undefined;
-    for (0..16) |bi| {
-        const start = bucket_offsets[bi];
-        const count = bucket_counts[bi];
-        const bkeys = all_keys[start .. start + count];
-        const bvals = all_vals[start .. start + count];
-        subnode_encodings[bi] = try patricialize(RlpMod, HashMod, allocator, bkeys, bvals, level + 1);
-    }
-
-    return encode_internal_branch(RlpMod, HashMod, allocator, &subnode_encodings, branch_value);
+    return encodeBranch(HashMod, allocator, &children, branch_value);
 }
 
-/// Encode a 2-item path node (leaf or extension) with a compact-encoded path.
-fn encode_internal_path_node(
-    comptime RlpMod: type,
-    comptime HashMod: type,
-    allocator: Allocator,
-    path: []const u8,
-    is_leaf: bool,
-    second: RlpMod.Data,
-) !RlpMod.Data {
-    const compact_path = try encode_hex_path(allocator, path, is_leaf);
-    const items = [_]RlpMod.Data{
-        .{ .String = compact_path },
-        second,
-    };
-    return encode_internal_from_items(RlpMod, HashMod, allocator, &items);
+inline fn rlpHeaderLen(len: usize) usize {
+    return if (len < 56) 1 else 1 + length_of_length(len);
 }
 
-/// Encode a leaf node: `encode_internal_node(LeafNode(rest_of_key, value))`
-///
-/// The unencoded form is: `(encodePath(rest, True), value)`
-/// RLP-encoded as a 2-element list.
-fn encode_internal_leaf(
-    comptime RlpMod: type,
-    comptime HashMod: type,
-    allocator: Allocator,
-    rest_of_key: []const u8,
-    value: []const u8,
-) !RlpMod.Data {
-    return encode_internal_path_node(RlpMod, HashMod, allocator, rest_of_key, true, .{ .String = value });
+inline fn rlpBytesLen(bytes: []const u8) usize {
+    if (bytes.len == 1 and bytes[0] < 0x80) return 1;
+    return rlpHeaderLen(bytes.len) + bytes.len;
 }
 
-/// Encode an extension node: `encode_internal_node(ExtensionNode(prefix, subnode))`
-///
-/// The unencoded form is: `(encodePath(segment, False), subnode)`
-/// where `subnode` is the result of `encode_internal_node()` on the child.
-fn encode_internal_extension(
-    comptime RlpMod: type,
-    comptime HashMod: type,
-    allocator: Allocator,
-    prefix: []const u8,
-    child: RlpMod.Data,
-) !RlpMod.Data {
-    return encode_internal_path_node(RlpMod, HashMod, allocator, prefix, false, child);
+/// Every 1-byte Ethereum HP path has byte value in 0x00..0x3f (< 0x80), so RLP length is 1.
+inline fn rlpHpLen(hp_len: usize) usize {
+    if (hp_len == 1) return 1;
+    return rlpHeaderLen(hp_len) + hp_len;
 }
 
-/// Encode a branch node: `encode_internal_node(BranchNode(subnodes, value))`
-///
-/// The unencoded form is: `list(subnodes) + [value]` (17 elements).
-/// `value` is `b""` (empty bytes) when no value terminates at this branch,
-/// matching the Python spec's sentinel convention.
-fn encode_internal_branch(
-    comptime RlpMod: type,
-    comptime HashMod: type,
-    allocator: Allocator,
-    subnodes: *const [16]RlpMod.Data,
-    value: []const u8,
-) !RlpMod.Data {
-    var items: [17]RlpMod.Data = undefined;
-
-    for (0..16) |i| {
-        items[i] = subnodes[i];
-    }
-
-    // Branch value: empty bytes means "no value" per spec
-    items[16] = .{ .String = value };
-
-    return encode_internal_from_items(RlpMod, HashMod, allocator, &items);
-}
-
-/// Encode items as an RLP list and apply the < 32 byte inlining rule.
-///
-/// This is the core of `encode_internal_node()`:
-/// 1. RLP-encode the list of items
-/// 2. If len < 32: return the raw list (inline)
-/// 3. If len >= 32: return keccak256(RLP) as a 32-byte string
-fn encode_internal_from_items(
-    comptime RlpMod: type,
-    comptime HashMod: type,
-    allocator: Allocator,
-    items: []const RlpMod.Data,
-) !RlpMod.Data {
-    const list_items = try allocator.alloc(RlpMod.Data, items.len);
-    @memcpy(list_items, items);
-
-    const list_data = RlpMod.Data{ .List = list_items };
-    const encoded = try encode_data(RlpMod, allocator, list_data);
-    defer allocator.free(encoded);
-
-    if (encoded.len < 32) {
-        return list_data;
-    }
-
-    const hashed = HashMod.keccak256(encoded);
-    const hash_bytes = try allocator.alloc(u8, hashed.len);
-    @memcpy(hash_bytes, hashed[0..]);
-    // list_items is no longer needed when node is hashed; free to reduce arena bloat.
-    allocator.free(list_items);
-
-    return .{ .String = hash_bytes };
-}
-
-/// Encode RLP `Data` into its canonical byte form.
-fn encode_data(
-    comptime RlpMod: type,
-    allocator: Allocator,
-    data: RlpMod.Data,
-) RlpMod.EncodeError![]u8 {
-    const total_len = try encoded_len(RlpMod, data);
-    const out = try allocator.alloc(u8, total_len);
-    errdefer allocator.free(out);
-
-    const written = try encode_into(RlpMod, data, out);
-    std.debug.assert(written == total_len);
-    return out;
-}
-
-/// Convert a key (bytes) to nibbles (hex digits)
-/// Convert a key (bytes) into its hex-nibble representation.
-fn key_to_nibbles(allocator: Allocator, key: []const u8) ![]u8 {
-    const nibbles = try allocator.alloc(u8, key.len * 2);
-    errdefer allocator.free(nibbles);
-    for (key, 0..) |byte, i| {
-        nibbles[i * 2] = byte >> 4;
-        nibbles[i * 2 + 1] = byte & 0x0F;
-    }
-    return nibbles;
-}
-
-/// Encode a nibble path for leaf or extension nodes (hex prefix encoding)
-/// Encode a nibble slice using Ethereum's hex-prefix (HP) encoding.
-fn encode_hex_path(allocator: Allocator, nibbles: []const u8, is_leaf: bool) ![]u8 {
-    if (nibbles.len == 0) {
-        const result = try allocator.alloc(u8, 1);
-        result[0] = if (is_leaf) 0x20 else 0x00;
-        return result;
-    }
-    const is_odd = nibbles.len % 2 == 1;
-    const enc_len = if (is_odd) (nibbles.len + 1) / 2 else (nibbles.len / 2) + 1;
-    const encoded = try allocator.alloc(u8, enc_len);
-    errdefer allocator.free(encoded);
-    if (is_odd) {
-        const prefix: u8 = if (is_leaf) 0x30 else 0x10;
-        encoded[0] = prefix | nibbles[0];
-        for (1..enc_len) |i| {
-            encoded[i] = (nibbles[i * 2 - 1] << 4) | nibbles[i * 2];
-        }
-    } else {
-        encoded[0] = if (is_leaf) 0x20 else 0x00;
-        for (1..enc_len) |i| {
-            encoded[i] = (nibbles[(i - 1) * 2] << 4) | nibbles[(i - 1) * 2 + 1];
-        }
-    }
-    return encoded;
-}
-
-fn checked_add(
-    comptime RlpMod: type,
-    left: usize,
-    right: usize,
-) RlpMod.EncodeError!usize {
-    return std.math.add(usize, left, right) catch return error.OutOfMemory;
-}
-
-fn encoded_len(
-    comptime RlpMod: type,
-    data: RlpMod.Data,
-) RlpMod.EncodeError!usize {
-    return switch (data) {
-        .String => |bytes| encoded_len_bytes(RlpMod, bytes),
-        .List => |items| encoded_len_list(RlpMod, items),
-    };
-}
-
-fn encoded_len_bytes(
-    comptime RlpMod: type,
-    bytes: []const u8,
-) RlpMod.EncodeError!usize {
-    if (bytes.len == 1 and bytes[0] < 0x80) {
+inline fn writeListHeader(payload_len: usize, out: []u8) usize {
+    if (payload_len < 56) {
+        out[0] = 0xc0 + @as(u8, @intCast(payload_len));
         return 1;
     }
-
-    var header_len: usize = 1;
-    if (bytes.len >= 56) {
-        header_len = try checked_add(RlpMod, header_len, length_of_length(bytes.len));
-    }
-    return checked_add(RlpMod, header_len, bytes.len);
+    const ll = length_of_length(payload_len);
+    out[0] = 0xf7 + @as(u8, @intCast(ll));
+    write_length(payload_len, out[1 .. 1 + ll]);
+    return 1 + ll;
 }
 
-fn encoded_len_list(
-    comptime RlpMod: type,
-    items: []const RlpMod.Data,
-) RlpMod.EncodeError!usize {
-    var payload_len: usize = 0;
-    for (items) |item| {
-        const item_len = try encoded_len(RlpMod, item);
-        payload_len = try checked_add(RlpMod, payload_len, item_len);
+fn writeHexPathInto(key: []const u8, start_nib: usize, nib_len: usize, is_leaf: bool, out: []u8) usize {
+    if (nib_len == 0) {
+        out[0] = if (is_leaf) 0x20 else 0x00;
+        return 1;
     }
-
-    var header_len: usize = 1;
-    if (payload_len >= 56) {
-        header_len = try checked_add(RlpMod, header_len, length_of_length(payload_len));
+    if ((nib_len & 1) == 1) {
+        const prefix: u8 = if (is_leaf) 0x30 else 0x10;
+        out[0] = prefix | nibbleAt(key, start_nib);
+        const pairs = nib_len >> 1;
+        if (((start_nib + 1) & 1) == 0) {
+            const byte_start = (start_nib + 1) >> 1;
+            @memcpy(out[1 .. 1 + pairs], key[byte_start .. byte_start + pairs]);
+        } else {
+            for (0..pairs) |i| {
+                const p = start_nib + 1 + i * 2;
+                out[1 + i] = (nibbleAt(key, p) << 4) | nibbleAt(key, p + 1);
+            }
+        }
+        return 1 + pairs;
+    } else {
+        out[0] = if (is_leaf) 0x20 else 0x00;
+        const pairs = nib_len >> 1;
+        if ((start_nib & 1) == 0) {
+            const byte_start = start_nib >> 1;
+            @memcpy(out[1 .. 1 + pairs], key[byte_start .. byte_start + pairs]);
+        } else {
+            for (0..pairs) |i| {
+                const p = start_nib + i * 2;
+                out[1 + i] = (nibbleAt(key, p) << 4) | nibbleAt(key, p + 1);
+            }
+        }
+        return 1 + pairs;
     }
-    return checked_add(RlpMod, header_len, payload_len);
 }
 
-fn encode_into(
-    comptime RlpMod: type,
-    data: RlpMod.Data,
-    out: []u8,
-) RlpMod.EncodeError!usize {
-    return switch (data) {
-        .String => |bytes| encode_bytes_into(bytes, out),
-        .List => |items| encode_list_into(RlpMod, items, out),
-    };
+fn writeHpRlpInto(key: []const u8, start_nib: usize, nib_len: usize, is_leaf: bool, hp_len: usize, out: []u8) usize {
+    if (hp_len == 1) {
+        return writeHexPathInto(key, start_nib, nib_len, is_leaf, out);
+    }
+    var off: usize = undefined;
+    if (hp_len < 56) {
+        out[0] = 0x80 + @as(u8, @intCast(hp_len));
+        off = 1;
+    } else {
+        const ll = length_of_length(hp_len);
+        out[0] = 0xb7 + @as(u8, @intCast(ll));
+        write_length(hp_len, out[1 .. 1 + ll]);
+        off = 1 + ll;
+    }
+    const written = writeHexPathInto(key, start_nib, nib_len, is_leaf, out[off..]);
+    std.debug.assert(written == hp_len);
+    return off + written;
+}
+
+fn encodeLeaf(
+    comptime HashMod: type,
+    allocator: Allocator,
+    key: []const u8,
+    start_nib: usize,
+    nib_len: usize,
+    value: []const u8,
+) !EncodedNode {
+    const hp_len = (nib_len >> 1) + 1;
+    const payload_len = rlpHpLen(hp_len) + rlpBytesLen(value);
+    const total_len = rlpHeaderLen(payload_len) + payload_len;
+
+    var stack_buf: [STACK_RLP_CAP]u8 = undefined;
+    const heap_buf: ?[]u8 = if (total_len > STACK_RLP_CAP) try allocator.alloc(u8, total_len) else null;
+    defer if (heap_buf) |b| allocator.free(b);
+    const buf = if (heap_buf) |b| b else stack_buf[0..total_len];
+
+    var off = writeListHeader(payload_len, buf);
+    off += writeHpRlpInto(key, start_nib, nib_len, true, hp_len, buf[off..]);
+    off += encode_bytes_into(value, buf[off..]);
+    std.debug.assert(off == total_len);
+    return EncodedNode.fromRawRlp(HashMod, buf);
+}
+
+fn encodeExtension(
+    comptime HashMod: type,
+    allocator: Allocator,
+    key: []const u8,
+    start_nib: usize,
+    nib_len: usize,
+    child: *const EncodedNode,
+) !EncodedNode {
+    const hp_len = (nib_len >> 1) + 1;
+    const child_slice = child.slice();
+    const payload_len = rlpHpLen(hp_len) + child_slice.len;
+    const total_len = rlpHeaderLen(payload_len) + payload_len;
+
+    var stack_buf: [STACK_RLP_CAP]u8 = undefined;
+    const heap_buf: ?[]u8 = if (total_len > STACK_RLP_CAP) try allocator.alloc(u8, total_len) else null;
+    defer if (heap_buf) |b| allocator.free(b);
+    const buf = if (heap_buf) |b| b else stack_buf[0..total_len];
+
+    var off = writeListHeader(payload_len, buf);
+    off += writeHpRlpInto(key, start_nib, nib_len, false, hp_len, buf[off..]);
+    @memcpy(buf[off .. off + child_slice.len], child_slice);
+    off += child_slice.len;
+    std.debug.assert(off == total_len);
+    return EncodedNode.fromRawRlp(HashMod, buf);
+}
+
+fn encodeBranch(
+    comptime HashMod: type,
+    allocator: Allocator,
+    children: *const [16]EncodedNode,
+    branch_value: []const u8,
+) !EncodedNode {
+    var payload_len: usize = rlpBytesLen(branch_value);
+    for (children) |*child| {
+        payload_len += child.len;
+    }
+    const total_len = rlpHeaderLen(payload_len) + payload_len;
+
+    var stack_buf: [STACK_RLP_CAP]u8 = undefined;
+    const heap_buf: ?[]u8 = if (total_len > STACK_RLP_CAP) try allocator.alloc(u8, total_len) else null;
+    defer if (heap_buf) |b| allocator.free(b);
+    const buf = if (heap_buf) |b| b else stack_buf[0..total_len];
+
+    var off = writeListHeader(payload_len, buf);
+    for (children) |*child| {
+        const s = child.slice();
+        @memcpy(buf[off .. off + s.len], s);
+        off += s.len;
+    }
+    off += encode_bytes_into(branch_value, buf[off..]);
+    std.debug.assert(off == total_len);
+    return EncodedNode.fromRawRlp(HashMod, buf);
 }
 
 fn encode_bytes_into(bytes: []const u8, out: []u8) usize {
@@ -484,36 +461,6 @@ fn encode_bytes_into(bytes: []const u8, out: []u8) usize {
     write_length(bytes.len, out[1 .. 1 + len_len]);
     @memcpy(out[1 + len_len .. 1 + len_len + bytes.len], bytes);
     return 1 + len_len + bytes.len;
-}
-
-fn encode_list_into(
-    comptime RlpMod: type,
-    items: []const RlpMod.Data,
-    out: []u8,
-) RlpMod.EncodeError!usize {
-    var payload_len: usize = 0;
-    for (items) |item| {
-        const item_len = try encoded_len(RlpMod, item);
-        payload_len = try checked_add(RlpMod, payload_len, item_len);
-    }
-
-    var offset: usize = 0;
-    if (payload_len < 56) {
-        out[0] = 0xc0 + @as(u8, @intCast(payload_len));
-        offset = 1;
-    } else {
-        const len_len = length_of_length(payload_len);
-        out[0] = 0xf7 + @as(u8, @intCast(len_len));
-        write_length(payload_len, out[1 .. 1 + len_len]);
-        offset = 1 + len_len;
-    }
-
-    for (items) |item| {
-        const written = try encode_into(RlpMod, item, out[offset..]);
-        offset += written;
-    }
-
-    return offset;
 }
 
 fn length_of_length(value: usize) usize {

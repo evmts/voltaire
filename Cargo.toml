@@ -36,6 +36,19 @@ opt-level = "z"
 lto = true  
 panic = "abort"
 
+# Compile elliptic-curve arithmetic crates at O3 for maximum BN254/BLS12-381 throughput
+[profile.release.package.ark-bn254]
+opt-level = 3
+
+[profile.release.package.ark-bls12-381]
+opt-level = 3
+
+[profile.release.package.ark-ff]
+opt-level = 3
+
+[profile.release.package.ark-ec]
+opt-level = 3
+
 [profile.release-fast]
 # Optimize for speed
 inherits = "release"

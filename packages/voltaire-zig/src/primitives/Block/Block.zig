@@ -62,19 +62,36 @@ pub fn from(
     body: *const BlockBody.BlockBody,
     allocator: std.mem.Allocator,
 ) !Block {
-    const header_encoded = try BlockHeader.rlpEncode(header, allocator);
-    defer allocator.free(header_encoded);
-    const encoded = try BlockBody.rlpEncodeWithHeader(body, allocator, header_encoded);
-    defer allocator.free(encoded);
+    var stack_header: [1024]u8 = undefined;
+    const maybe_stack = try BlockHeader.rlpEncodeInto(header, &stack_header);
+    const heap_header: ?[]u8 = if (maybe_stack == null) try BlockHeader.rlpEncode(header, allocator) else null;
+    defer if (heap_header) |h| allocator.free(h);
+    const header_encoded: []const u8 = maybe_stack orelse heap_header.?;
 
-    var block_hash: Hash.Hash = undefined;
-    crypto.Keccak256.hash(header_encoded, &block_hash, .{});
+    const block_hash = Hash.keccak256(header_encoded);
+
+    // Fast path for empty block body: avoid allocating full RLP copy just to measure length.
+    const size: u64 = if (body.transactions.len == 0 and body.ommers.len == 0 and
+        (body.withdrawals == null or body.withdrawals.?.len == 0))
+    blk: {
+        const empty_lists_len: usize = if (body.withdrawals != null) 3 else 2;
+        const payload_len = header_encoded.len + empty_lists_len;
+        const prefix_len: usize = if (payload_len < 56)
+            1
+        else
+            1 + ((@bitSizeOf(usize) - @clz(payload_len) + 7) / 8);
+        break :blk @as(u64, prefix_len + payload_len);
+    } else blk: {
+        const encoded = try BlockBody.rlpEncodeWithHeader(body, allocator, header_encoded);
+        defer allocator.free(encoded);
+        break :blk encoded.len;
+    };
 
     return Block{
         .header = header.*,
         .body = body.*,
         .hash = block_hash,
-        .size = encoded.len,
+        .size = size,
     };
 }
 

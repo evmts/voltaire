@@ -226,8 +226,81 @@ fn encodeU64(allocator: std.mem.Allocator, value: u64) ![]u8 {
     return result;
 }
 
-/// RLP encode the block header
-pub fn rlpEncode(header: *const BlockHeader, allocator: std.mem.Allocator) ![]u8 {
+inline fn rlpHeaderLen(payload_len: usize) usize {
+    if (payload_len < 56) return 1;
+    return 1 + ((@bitSizeOf(usize) - @clz(payload_len) + 7) / 8);
+}
+
+inline fn rlpBytesLen(bytes: []const u8) usize {
+    if (bytes.len == 1 and bytes[0] < 0x80) return 1;
+    return rlpHeaderLen(bytes.len) + bytes.len;
+}
+
+inline fn rlpUintLen(value: anytype) usize {
+    if (value < 0x80) return 1;
+    const T = @TypeOf(value);
+    const bit_len: usize = @bitSizeOf(T) - @as(usize, @clz(value));
+    return 1 + (bit_len + 7) / 8;
+}
+
+inline fn writeRlpHeader(out: []u8, pos: usize, payload_len: usize, short_base: u8, long_base: u8) usize {
+    if (payload_len < 56) {
+        out[pos] = short_base + @as(u8, @intCast(payload_len));
+        return pos + 1;
+    }
+    const len_bytes: usize = (@bitSizeOf(usize) - @clz(payload_len) + 7) / 8;
+    out[pos] = long_base + @as(u8, @intCast(len_bytes));
+    var i: usize = 0;
+    while (i < len_bytes) : (i += 1) {
+        const shift: std.math.Log2Int(usize) = @intCast((len_bytes - 1 - i) * 8);
+        out[pos + 1 + i] = @truncate(payload_len >> shift);
+    }
+    return pos + 1 + len_bytes;
+}
+
+inline fn writeRlpFixedBytes(out: []u8, pos: usize, comptime N: usize, bytes: *const [N]u8) usize {
+    if (N < 56) {
+        out[pos] = 0x80 + @as(u8, N);
+        @memcpy(out[pos + 1 .. pos + 1 + N], bytes);
+        return pos + 1 + N;
+    }
+    const p = writeRlpHeader(out, pos, N, 0x80, 0xb7);
+    @memcpy(out[p .. p + N], bytes);
+    return p + N;
+}
+
+inline fn writeRlpSlice(out: []u8, pos: usize, bytes: []const u8) usize {
+    if (bytes.len == 1 and bytes[0] < 0x80) {
+        out[pos] = bytes[0];
+        return pos + 1;
+    }
+    const p = writeRlpHeader(out, pos, bytes.len, 0x80, 0xb7);
+    if (bytes.len > 0) @memcpy(out[p .. p + bytes.len], bytes);
+    return p + bytes.len;
+}
+
+inline fn writeRlpUint(out: []u8, pos: usize, value: anytype) usize {
+    if (value == 0) {
+        out[pos] = 0x80;
+        return pos + 1;
+    }
+    if (value < 0x80) {
+        out[pos] = @intCast(value);
+        return pos + 1;
+    }
+    const T = @TypeOf(value);
+    const bit_len: usize = @bitSizeOf(T) - @as(usize, @clz(value));
+    const byte_len: usize = (bit_len + 7) / 8;
+    out[pos] = 0x80 + @as(u8, @intCast(byte_len));
+    var i: usize = 0;
+    while (i < byte_len) : (i += 1) {
+        const shift: std.math.Log2Int(T) = @intCast((byte_len - 1 - i) * 8);
+        out[pos + 1 + i] = @truncate(value >> shift);
+    }
+    return pos + 1 + byte_len;
+}
+
+fn headerPayloadLen(header: *const BlockHeader) !usize {
     const has_cancun_fields = header.blob_gas_used != null;
     if ((header.withdrawals_root != null and header.base_fee_per_gas == null) or
         (has_cancun_fields and header.withdrawals_root == null) or
@@ -239,122 +312,83 @@ pub fn rlpEncode(header: *const BlockHeader, allocator: std.mem.Allocator) ![]u8
         return error.InvalidBlockHeader;
     }
 
-    var fields = std.ArrayList([]u8){};
-    defer {
-        for (fields.items) |item| {
-            allocator.free(item);
-        }
-        fields.deinit(allocator);
+    // Fixed fields: 5x 32B hashes (parent, ommers, state, txs, receipts) + 20B beneficiary (21) + 256B bloom (259) + 32B mixHash (33) + 8B nonce (9)
+    var payload_len: usize = (33 * 5) + 21 + (3 + 256) + 33 + 9;
+    payload_len += rlpUintLen(header.difficulty);
+    payload_len += rlpUintLen(header.number);
+    payload_len += rlpUintLen(header.gas_limit);
+    payload_len += rlpUintLen(header.gas_used);
+    payload_len += rlpUintLen(header.timestamp);
+    payload_len += rlpBytesLen(header.extra_data);
+
+    if (header.base_fee_per_gas) |base_fee| payload_len += rlpUintLen(base_fee);
+    if (header.withdrawals_root != null) payload_len += 33;
+    if (header.blob_gas_used) |blob_gas| {
+        payload_len += rlpUintLen(blob_gas);
+        payload_len += rlpUintLen(header.excess_blob_gas.?);
+        payload_len += 33;
     }
+    if (header.requests_hash != null) payload_len += 33;
+    if (header.block_access_list_hash != null) payload_len += 33;
+    return payload_len;
+}
 
-    try fields.ensureTotalCapacity(allocator, 22);
+fn writeHeaderRlp(header: *const BlockHeader, out: []u8, payload_len: usize) usize {
+    var pos = writeRlpHeader(out, 0, payload_len, 0xc0, 0xf7);
+    pos = writeRlpFixedBytes(out, pos, 32, &header.parent_hash);
+    pos = writeRlpFixedBytes(out, pos, 32, &header.ommers_hash);
+    pos = writeRlpFixedBytes(out, pos, 20, &header.beneficiary.bytes);
+    pos = writeRlpFixedBytes(out, pos, 32, &header.state_root);
+    pos = writeRlpFixedBytes(out, pos, 32, &header.transactions_root);
+    pos = writeRlpFixedBytes(out, pos, 32, &header.receipts_root);
+    pos = writeRlpFixedBytes(out, pos, 256, &header.logs_bloom);
+    pos = writeRlpUint(out, pos, header.difficulty);
+    pos = writeRlpUint(out, pos, header.number);
+    pos = writeRlpUint(out, pos, header.gas_limit);
+    pos = writeRlpUint(out, pos, header.gas_used);
+    pos = writeRlpUint(out, pos, header.timestamp);
+    pos = writeRlpSlice(out, pos, header.extra_data);
+    pos = writeRlpFixedBytes(out, pos, 32, &header.mix_hash);
+    pos = writeRlpFixedBytes(out, pos, 8, &header.nonce);
 
-    // 1. parentHash (32 bytes)
-    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, &header.parent_hash));
-
-    // 2. ommersHash (32 bytes)
-    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, &header.ommers_hash));
-
-    // 3. beneficiary (20 bytes)
-    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, &header.beneficiary.bytes));
-
-    // 4. stateRoot (32 bytes)
-    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, &header.state_root));
-
-    // 5. transactionsRoot (32 bytes)
-    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, &header.transactions_root));
-
-    // 6. receiptsRoot (32 bytes)
-    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, &header.receipts_root));
-
-    // 7. logsBloom (256 bytes)
-    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, &header.logs_bloom));
-
-    // 8. difficulty (u256)
-    const difficulty_bytes = try encodeU256(allocator, header.difficulty);
-    defer allocator.free(difficulty_bytes);
-    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, difficulty_bytes));
-
-    // 9. number (u64)
-    const number_bytes = try encodeU64(allocator, header.number);
-    defer allocator.free(number_bytes);
-    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, number_bytes));
-
-    // 10. gasLimit (u64)
-    const gas_limit_bytes = try encodeU64(allocator, header.gas_limit);
-    defer allocator.free(gas_limit_bytes);
-    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, gas_limit_bytes));
-
-    // 11. gasUsed (u64)
-    const gas_used_bytes = try encodeU64(allocator, header.gas_used);
-    defer allocator.free(gas_used_bytes);
-    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, gas_used_bytes));
-
-    // 12. timestamp (u64)
-    const timestamp_bytes = try encodeU64(allocator, header.timestamp);
-    defer allocator.free(timestamp_bytes);
-    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, timestamp_bytes));
-
-    // 13. extraData (variable)
-    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, header.extra_data));
-
-    // 14. mixHash (32 bytes)
-    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, &header.mix_hash));
-
-    // 15. nonce (8 bytes)
-    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, &header.nonce));
-
-    // Optional fork suffix, validated above.
     if (header.base_fee_per_gas) |base_fee| {
-        const base_fee_bytes = try encodeU256(allocator, base_fee);
-        defer allocator.free(base_fee_bytes);
-        fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, base_fee_bytes));
+        pos = writeRlpUint(out, pos, base_fee);
     }
     if (header.withdrawals_root) |wr| {
-        fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, &wr));
+        pos = writeRlpFixedBytes(out, pos, 32, &wr);
     }
     if (header.blob_gas_used) |blob_gas| {
-        const blob_gas_bytes = try encodeU64(allocator, blob_gas);
-        defer allocator.free(blob_gas_bytes);
-        fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, blob_gas_bytes));
-
-        const excess_bytes = try encodeU64(allocator, header.excess_blob_gas.?);
-        defer allocator.free(excess_bytes);
-        fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, excess_bytes));
-        fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, &header.parent_beacon_block_root.?));
+        pos = writeRlpUint(out, pos, blob_gas);
+        pos = writeRlpUint(out, pos, header.excess_blob_gas.?);
+        pos = writeRlpFixedBytes(out, pos, 32, &header.parent_beacon_block_root.?);
     }
     if (header.requests_hash) |requests| {
-        fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, &requests));
+        pos = writeRlpFixedBytes(out, pos, 32, &requests);
     }
     if (header.block_access_list_hash) |bal| {
-        fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, &bal));
+        pos = writeRlpFixedBytes(out, pos, 32, &bal);
     }
+    return pos;
+}
 
-    // Calculate total payload length
-    var total_len: usize = 0;
-    for (fields.items) |field| {
-        total_len += field.len;
-    }
+/// RLP encode the block header into a caller-provided stack buffer when it fits.
+pub fn rlpEncodeInto(header: *const BlockHeader, buf: []u8) !?[]u8 {
+    const payload_len = try headerPayloadLen(header);
+    const total_len = rlpHeaderLen(payload_len) + payload_len;
+    if (total_len > buf.len) return null;
+    const written = writeHeaderRlp(header, buf, payload_len);
+    std.debug.assert(written == total_len);
+    return buf[0..written];
+}
 
-    // Build result with list header
-    var result = std.ArrayList(u8){};
-    defer result.deinit(allocator);
-
-    if (total_len < 56) {
-        try result.append(allocator, 0xc0 + @as(u8, @intCast(total_len)));
-    } else {
-        const len_bytes = try Rlp.encodeLength(allocator, total_len);
-        defer allocator.free(len_bytes);
-        try result.append(allocator, 0xf7 + @as(u8, @intCast(len_bytes.len)));
-        try result.appendSlice(allocator, len_bytes);
-    }
-
-    // Append all fields
-    for (fields.items) |field| {
-        try result.appendSlice(allocator, field);
-    }
-
-    return try result.toOwnedSlice(allocator);
+/// RLP encode the block header (single exact-sized allocation).
+pub fn rlpEncode(header: *const BlockHeader, allocator: std.mem.Allocator) ![]u8 {
+    const payload_len = try headerPayloadLen(header);
+    const total_len = rlpHeaderLen(payload_len) + payload_len;
+    const out = try allocator.alloc(u8, total_len);
+    const written = writeHeaderRlp(header, out, payload_len);
+    std.debug.assert(written == total_len);
+    return out;
 }
 
 test "rlpEncode - empty header" {

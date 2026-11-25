@@ -26,6 +26,30 @@ const std = @import("std");
 /// Re-export from c_kzg module to avoid duplicate embedding
 pub const data = @import("c_kzg").embedded_trusted_setup;
 
+/// Compact binary trusted setup (399,456 bytes: Lagrange || G2 || Monomial).
+pub const binary_data = @import("c_kzg").embedded_trusted_setup_bin;
+
+/// Known-good SHA256 hash of `binary_data` (parsed from official Ethereum KZG Ceremony setup).
+/// Hash: 608ac720ba55fc77f65d155391020fc5b0501db266a3e360e734d6c0db0dfae3
+pub const EXPECTED_BINARY_SHA256: [32]u8 = .{
+    0x60, 0x8a, 0xc7, 0x20, 0xba, 0x55, 0xfc, 0x77, 0xf6, 0x5d, 0x15, 0x53, 0x91, 0x02, 0x0f, 0xc5,
+    0xb0, 0x50, 0x1d, 0xb2, 0x66, 0xa3, 0xe3, 0x60, 0xe7, 0x34, 0xd6, 0xc0, 0xdb, 0x0d, 0xfa, 0xe3,
+};
+
+/// Verify SHA-256 integrity of the compact binary trusted setup without referencing the 807 KiB text.
+pub fn verifyBinaryIntegrity() TrustedSetupError!void {
+    var hasher = std.crypto.hash.sha2.Sha256.init(.{});
+    hasher.update(binary_data);
+    var computed_hash: [32]u8 = undefined;
+    hasher.final(&computed_hash);
+
+    var result: u8 = 0;
+    for (computed_hash, EXPECTED_BINARY_SHA256) |computed, expected| {
+        result |= computed ^ expected;
+    }
+    if (result != 0) return TrustedSetupError.IntegrityCheckFailed;
+}
+
 /// Known-good SHA256 hash of the trusted setup data
 /// This hash is from the official Ethereum KZG Ceremony trusted setup
 /// Hash: d39b9f2d047cc9dca2de58f264b6a09448ccd34db967881a6713eacacf0f26b7

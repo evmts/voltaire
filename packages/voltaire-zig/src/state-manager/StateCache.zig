@@ -75,26 +75,31 @@ pub const StorageKey = struct {
     }
 };
 
-/// Account cache with checkpointing
+/// Account cache with O(1) undo-log checkpointing
 pub const AccountCache = struct {
+    const UndoEntry = struct {
+        address: Address,
+        prev: ?AccountState,
+    };
+
     allocator: std.mem.Allocator,
     cache: std.AutoHashMap(Address, AccountState),
-    checkpoints: std.ArrayList(std.AutoHashMap(Address, AccountState)),
+    checkpoints: std.ArrayList(usize),
+    undo_log: std.ArrayList(UndoEntry),
 
     pub fn init(allocator: std.mem.Allocator) !AccountCache {
         return .{
             .allocator = allocator,
             .cache = std.AutoHashMap(Address, AccountState).init(allocator),
             .checkpoints = .{},
+            .undo_log = .{},
         };
     }
 
     pub fn deinit(self: *AccountCache) void {
         self.cache.deinit();
-        for (self.checkpoints.items) |*ckpt_item| {
-            ckpt_item.deinit();
-        }
         self.checkpoints.deinit(self.allocator);
+        self.undo_log.deinit(self.allocator);
     }
 
     pub fn get(self: *AccountCache, address: Address) ?AccountState {
@@ -102,7 +107,15 @@ pub const AccountCache = struct {
     }
 
     pub fn put(self: *AccountCache, address: Address, account: AccountState) !void {
-        try self.cache.put(address, account);
+        if (self.checkpoints.items.len > 0) {
+            try self.undo_log.ensureUnusedCapacity(self.allocator, 1);
+            const gop = try self.cache.getOrPut(address);
+            const prev: ?AccountState = if (gop.found_existing) gop.value_ptr.* else null;
+            gop.value_ptr.* = account;
+            self.undo_log.appendAssumeCapacity(.{ .address = address, .prev = prev });
+        } else {
+            try self.cache.put(address, account);
+        }
     }
 
     pub fn has(self: *AccountCache, address: Address) bool {
@@ -110,39 +123,67 @@ pub const AccountCache = struct {
     }
 
     pub fn delete(self: *AccountCache, address: Address) bool {
+        if (self.checkpoints.items.len > 0) {
+            const existing = self.cache.get(address) orelse return false;
+            self.undo_log.append(self.allocator, .{ .address = address, .prev = existing }) catch @panic("AccountCache.delete OOM");
+            _ = self.cache.remove(address);
+            return true;
+        }
         return self.cache.remove(address);
     }
 
     pub fn clear(self: *AccountCache) void {
+        if (self.checkpoints.items.len > 0) {
+            self.undo_log.ensureUnusedCapacity(self.allocator, self.cache.count()) catch @panic("AccountCache.clear OOM");
+            var it = self.cache.iterator();
+            while (it.next()) |entry| {
+                self.undo_log.appendAssumeCapacity(.{ .address = entry.key_ptr.*, .prev = entry.value_ptr.* });
+            }
+        }
         self.cache.clearRetainingCapacity();
     }
 
     pub fn checkpoint(self: *AccountCache) !void {
-        // Clone current cache state
-        var snapshot = std.AutoHashMap(Address, AccountState).init(self.allocator);
-        errdefer snapshot.deinit();
-        var it = self.cache.iterator();
-        while (it.next()) |entry| {
-            try snapshot.put(entry.key_ptr.*, entry.value_ptr.*);
-        }
-        try self.checkpoints.append(self.allocator, snapshot);
+        try self.checkpoints.append(self.allocator, self.undo_log.items.len);
     }
 
     pub fn revert(self: *AccountCache) void {
-        if (self.checkpoints.items.len == 0) return;
-
-        // Pop checkpoint and restore
-        const snapshot = self.checkpoints.pop() orelse return;
-        self.cache.deinit();
-        self.cache = snapshot;
+        const mark = self.checkpoints.pop() orelse return;
+        while (self.undo_log.items.len > mark) {
+            const entry = self.undo_log.pop().?;
+            if (entry.prev) |prev| {
+                self.cache.putAssumeCapacity(entry.address, prev);
+            } else {
+                _ = self.cache.remove(entry.address);
+            }
+        }
     }
 
     pub fn commit(self: *AccountCache) void {
-        if (self.checkpoints.items.len == 0) return;
+        _ = self.checkpoints.pop() orelse return;
+        if (self.checkpoints.items.len == 0) {
+            self.undo_log.clearRetainingCapacity();
+        }
+    }
 
-        // Pop checkpoint but keep current state
-        var snapshot = self.checkpoints.pop() orelse return;
-        snapshot.deinit();
+    /// Retire the oldest (bottom) checkpoint and discard any undo-log entries
+    /// that precede the new oldest checkpoint.
+    pub fn retireOldestCheckpoint(self: *AccountCache) void {
+        if (self.checkpoints.items.len == 0) return;
+        _ = self.checkpoints.orderedRemove(0);
+        if (self.checkpoints.items.len == 0) {
+            self.undo_log.clearRetainingCapacity();
+            return;
+        }
+        const new_base = self.checkpoints.items[0];
+        if (new_base > 0) {
+            const remaining = self.undo_log.items.len - new_base;
+            std.mem.copyForwards(UndoEntry, self.undo_log.items[0..remaining], self.undo_log.items[new_base..]);
+            self.undo_log.items.len = remaining;
+            for (self.checkpoints.items) |*cp| {
+                cp.* -= new_base;
+            }
+        }
     }
 
     pub fn count(self: *AccountCache) usize {
@@ -154,17 +195,44 @@ pub const AccountCache = struct {
     }
 };
 
-/// Storage cache with checkpointing (address -> slot -> value)
+/// Optional observer notified of storage slot mutations for incremental storage tries.
+pub const StorageObserver = struct {
+    ctx: *anyopaque,
+    onSlot: *const fn (ctx: *anyopaque, address: Address, slot: u256, value: u256) void,
+    onInvalidateAddr: *const fn (ctx: *anyopaque, address: Address) void,
+    onInvalidateAll: *const fn (ctx: *anyopaque) void,
+};
+
+/// Storage cache with O(1) undo-log checkpointing (address -> slot -> value)
 pub const StorageCache = struct {
+    const UndoEntry = union(enum) {
+        slot: struct {
+            address: Address,
+            slot: u256,
+            prev: ?u256,
+        },
+        new_account: Address,
+        removed_account: struct {
+            address: Address,
+            slots: std.AutoHashMap(u256, u256),
+        },
+    };
+
     allocator: std.mem.Allocator,
     cache: std.AutoHashMap(Address, std.AutoHashMap(u256, u256)),
-    checkpoints: std.ArrayList(std.AutoHashMap(Address, std.AutoHashMap(u256, u256))),
+    cached_roots: std.AutoHashMap(Address, [32]u8),
+    observer: ?StorageObserver = null,
+    checkpoints: std.ArrayList(usize),
+    undo_log: std.ArrayList(UndoEntry),
 
     pub fn init(allocator: std.mem.Allocator) !StorageCache {
         return .{
             .allocator = allocator,
             .cache = std.AutoHashMap(Address, std.AutoHashMap(u256, u256)).init(allocator),
-            .checkpoints = std.ArrayList(std.AutoHashMap(Address, std.AutoHashMap(u256, u256))){},
+            .cached_roots = std.AutoHashMap(Address, [32]u8).init(allocator),
+            .observer = null,
+            .checkpoints = .{},
+            .undo_log = .{},
         };
     }
 
@@ -174,41 +242,148 @@ pub const StorageCache = struct {
             slots.deinit();
         }
         self.cache.deinit();
+        self.cached_roots.deinit();
 
-        for (self.checkpoints.items) |*ckpt_item| {
-            var checkpoint_it = ckpt_item.valueIterator();
-            while (checkpoint_it.next()) |slots| {
-                slots.deinit();
+        for (self.undo_log.items) |*entry| {
+            switch (entry.*) {
+                .removed_account => |*rem| rem.slots.deinit(),
+                else => {},
             }
-            ckpt_item.deinit();
         }
+        self.undo_log.deinit(self.allocator);
         self.checkpoints.deinit(self.allocator);
     }
 
+    pub inline fn getCachedRoot(self: *const StorageCache, address: Address) ?[32]u8 {
+        return self.cached_roots.get(address);
+    }
+
+    pub inline fn setCachedRoot(self: *StorageCache, address: Address, root: [32]u8) void {
+        self.cached_roots.put(address, root) catch {};
+    }
+
     pub fn get(self: *StorageCache, address: Address, slot: u256) ?u256 {
-        const slots = self.cache.get(address) orelse return null;
+        const slots = self.cache.getPtr(address) orelse return null;
         return slots.get(slot);
     }
 
     pub fn put(self: *StorageCache, address: Address, slot: u256, value: u256) !void {
+        const journaling = self.checkpoints.items.len > 0;
+        if (journaling) {
+            try self.undo_log.ensureUnusedCapacity(self.allocator, 2);
+        }
         const result = try self.cache.getOrPut(address);
-        if (!result.found_existing) {
+        const created_account = !result.found_existing;
+        if (created_account) {
             result.value_ptr.* = std.AutoHashMap(u256, u256).init(self.allocator);
         }
-        try result.value_ptr.put(slot, value);
+        errdefer if (created_account) {
+            if (self.cache.fetchRemove(address)) |removed| {
+                var map = removed.value;
+                map.deinit();
+            }
+        };
+        const slot_gop = try result.value_ptr.getOrPut(slot);
+        const prev: ?u256 = if (slot_gop.found_existing) slot_gop.value_ptr.* else null;
+        slot_gop.value_ptr.* = value;
+        if (prev == null or prev.? != value) {
+            _ = self.cached_roots.remove(address);
+            if (self.observer) |obs| obs.onSlot(obs.ctx, address, slot, value);
+        }
+        if (journaling) {
+            if (created_account) {
+                self.undo_log.appendAssumeCapacity(.{ .new_account = address });
+            }
+            self.undo_log.appendAssumeCapacity(.{ .slot = .{ .address = address, .slot = slot, .prev = prev } });
+        }
     }
 
     pub fn has(self: *StorageCache, address: Address, slot: u256) bool {
-        const slots = self.cache.get(address) orelse return false;
+        const slots = self.cache.getPtr(address) orelse return false;
         return slots.contains(slot);
     }
 
     pub fn delete(self: *StorageCache, address: Address, slot: u256) bool {
-        var slots = self.cache.getPtr(address) orelse return false;
-        return slots.remove(slot);
+        const slots = self.cache.getPtr(address) orelse return false;
+        if (self.checkpoints.items.len > 0) {
+            const prev = slots.get(slot) orelse return false;
+            self.undo_log.append(self.allocator, .{ .slot = .{ .address = address, .slot = slot, .prev = prev } }) catch @panic("StorageCache.delete OOM");
+            _ = slots.remove(slot);
+            _ = self.cached_roots.remove(address);
+            if (self.observer) |obs| obs.onSlot(obs.ctx, address, slot, 0);
+            return true;
+        }
+        const removed = slots.remove(slot);
+        if (removed) {
+            _ = self.cached_roots.remove(address);
+            if (self.observer) |obs| obs.onSlot(obs.ctx, address, slot, 0);
+        }
+        return removed;
+    }
+
+    /// Remove all cached storage slots for `address`, preserving undo history when checkpointed.
+    pub fn deleteAccount(self: *StorageCache, address: Address) void {
+        _ = self.cached_roots.remove(address);
+        if (self.observer) |obs| obs.onInvalidateAddr(obs.ctx, address);
+        if (self.checkpoints.items.len > 0) {
+            if (self.cache.fetchRemove(address)) |entry| {
+                self.undo_log.append(self.allocator, .{
+                    .removed_account = .{ .address = address, .slots = entry.value },
+                }) catch @panic("StorageCache.deleteAccount OOM");
+            }
+            return;
+        }
+        if (self.cache.fetchRemove(address)) |entry| {
+            var slots = entry.value;
+            slots.deinit();
+        }
+    }
+
+    /// Zero all locally cached slots for `address`, preserving undo history when checkpointed.
+    pub fn zeroAccountStorage(self: *StorageCache, address: Address) !void {
+        const slots = self.cache.getPtr(address) orelse {
+            _ = self.cached_roots.remove(address);
+            if (self.observer) |obs| obs.onInvalidateAddr(obs.ctx, address);
+            return;
+        };
+        const journaling = self.checkpoints.items.len > 0;
+        if (journaling) {
+            try self.undo_log.ensureUnusedCapacity(self.allocator, slots.count());
+        }
+        _ = self.cached_roots.remove(address);
+        if (self.observer) |obs| obs.onInvalidateAddr(obs.ctx, address);
+        if (journaling) {
+            var it = slots.iterator();
+            while (it.next()) |entry| {
+                if (entry.value_ptr.* != 0) {
+                    self.undo_log.appendAssumeCapacity(.{ .slot = .{
+                        .address = address,
+                        .slot = entry.key_ptr.*,
+                        .prev = entry.value_ptr.*,
+                    } });
+                    entry.value_ptr.* = 0;
+                }
+            }
+        } else {
+            var values = slots.valueIterator();
+            while (values.next()) |value| value.* = 0;
+        }
     }
 
     pub fn clear(self: *StorageCache) void {
+        self.cached_roots.clearRetainingCapacity();
+        if (self.observer) |obs| obs.onInvalidateAll(obs.ctx);
+        if (self.checkpoints.items.len > 0) {
+            self.undo_log.ensureUnusedCapacity(self.allocator, self.cache.count()) catch @panic("StorageCache.clear OOM");
+            var it = self.cache.iterator();
+            while (it.next()) |entry| {
+                self.undo_log.appendAssumeCapacity(.{
+                    .removed_account = .{ .address = entry.key_ptr.*, .slots = entry.value_ptr.* },
+                });
+            }
+            self.cache.clearRetainingCapacity();
+            return;
+        }
         var it = self.cache.valueIterator();
         while (it.next()) |slots| {
             slots.deinit();
@@ -217,50 +392,89 @@ pub const StorageCache = struct {
     }
 
     pub fn checkpoint(self: *StorageCache) !void {
-        // Clone current cache state (deep copy including nested maps)
-        var snapshot = std.AutoHashMap(Address, std.AutoHashMap(u256, u256)).init(self.allocator);
-        errdefer {
-            var snap_it = snapshot.valueIterator();
-            while (snap_it.next()) |slots| slots.deinit();
-            snapshot.deinit();
-        }
-        var it = self.cache.iterator();
-        while (it.next()) |entry| {
-            var slots_clone = std.AutoHashMap(u256, u256).init(self.allocator);
-            errdefer slots_clone.deinit();
-            var slots_it = entry.value_ptr.iterator();
-            while (slots_it.next()) |slot_entry| {
-                try slots_clone.put(slot_entry.key_ptr.*, slot_entry.value_ptr.*);
-            }
-            try snapshot.put(entry.key_ptr.*, slots_clone);
-        }
-        try self.checkpoints.append(self.allocator, snapshot);
+        try self.checkpoints.append(self.allocator, self.undo_log.items.len);
     }
 
     pub fn revert(self: *StorageCache) void {
-        if (self.checkpoints.items.len == 0) return;
-
-        // Cleanup current cache
-        var it = self.cache.valueIterator();
-        while (it.next()) |slots| {
-            slots.deinit();
+        const mark = self.checkpoints.pop() orelse return;
+        while (self.undo_log.items.len > mark) {
+            var entry = self.undo_log.pop().?;
+            switch (entry) {
+                .slot => |s| {
+                    _ = self.cached_roots.remove(s.address);
+                    if (self.observer) |obs| obs.onSlot(obs.ctx, s.address, s.slot, s.prev orelse 0);
+                    if (s.prev) |prev| {
+                        if (self.cache.getPtr(s.address)) |slots| {
+                            slots.putAssumeCapacity(s.slot, prev);
+                        }
+                    } else if (self.cache.getPtr(s.address)) |slots| {
+                        _ = slots.remove(s.slot);
+                    }
+                },
+                .new_account => |address| {
+                    _ = self.cached_roots.remove(address);
+                    if (self.observer) |obs| obs.onInvalidateAddr(obs.ctx, address);
+                    if (self.cache.fetchRemove(address)) |removed| {
+                        var slots = removed.value;
+                        slots.deinit();
+                    }
+                },
+                .removed_account => |*rem| {
+                    _ = self.cached_roots.remove(rem.address);
+                    if (self.observer) |obs| obs.onInvalidateAddr(obs.ctx, rem.address);
+                    if (self.cache.fetchRemove(rem.address)) |existing| {
+                        var old_slots = existing.value;
+                        old_slots.deinit();
+                    }
+                    self.cache.putAssumeCapacity(rem.address, rem.slots);
+                },
+            }
         }
-        self.cache.deinit();
-
-        // Restore checkpoint
-        self.cache = self.checkpoints.pop() orelse return;
     }
 
     pub fn commit(self: *StorageCache) void {
-        if (self.checkpoints.items.len == 0) return;
-
-        // Pop checkpoint and cleanup
-        var snapshot = self.checkpoints.pop() orelse return;
-        var it = snapshot.valueIterator();
-        while (it.next()) |slots| {
-            slots.deinit();
+        _ = self.checkpoints.pop() orelse return;
+        if (self.checkpoints.items.len == 0) {
+            for (self.undo_log.items) |*entry| {
+                switch (entry.*) {
+                    .removed_account => |*rem| rem.slots.deinit(),
+                    else => {},
+                }
+            }
+            self.undo_log.clearRetainingCapacity();
         }
-        snapshot.deinit();
+    }
+
+    /// Retire the oldest (bottom) checkpoint and free any undo-log entries
+    /// that precede the new oldest checkpoint.
+    pub fn retireOldestCheckpoint(self: *StorageCache) void {
+        if (self.checkpoints.items.len == 0) return;
+        _ = self.checkpoints.orderedRemove(0);
+        if (self.checkpoints.items.len == 0) {
+            for (self.undo_log.items) |*entry| {
+                switch (entry.*) {
+                    .removed_account => |*rem| rem.slots.deinit(),
+                    else => {},
+                }
+            }
+            self.undo_log.clearRetainingCapacity();
+            return;
+        }
+        const new_base = self.checkpoints.items[0];
+        if (new_base > 0) {
+            for (self.undo_log.items[0..new_base]) |*entry| {
+                switch (entry.*) {
+                    .removed_account => |*rem| rem.slots.deinit(),
+                    else => {},
+                }
+            }
+            const remaining = self.undo_log.items.len - new_base;
+            std.mem.copyForwards(UndoEntry, self.undo_log.items[0..remaining], self.undo_log.items[new_base..]);
+            self.undo_log.items.len = remaining;
+            for (self.checkpoints.items) |*cp| {
+                cp.* -= new_base;
+            }
+        }
     }
 
     pub fn count(self: *StorageCache) usize {
@@ -273,36 +487,41 @@ pub const StorageCache = struct {
     }
 };
 
-/// Contract code cache with checkpointing
+/// Contract code cache with O(1) undo-log checkpointing
 pub const ContractCache = struct {
+    const UndoEntry = struct {
+        address: Address,
+        prev: ?[]const u8,
+    };
+
     allocator: std.mem.Allocator,
     cache: std.AutoHashMap(Address, []const u8),
-    checkpoints: std.ArrayList(std.AutoHashMap(Address, []const u8)),
+    cached_code_hashes: std.AutoHashMap(Address, [32]u8),
+    checkpoints: std.ArrayList(usize),
+    undo_log: std.ArrayList(UndoEntry),
 
     pub fn init(allocator: std.mem.Allocator) !ContractCache {
         return .{
             .allocator = allocator,
             .cache = std.AutoHashMap(Address, []const u8).init(allocator),
-            .checkpoints = std.ArrayList(std.AutoHashMap(Address, []const u8)){},
+            .cached_code_hashes = std.AutoHashMap(Address, [32]u8).init(allocator),
+            .checkpoints = .{},
+            .undo_log = .{},
         };
     }
 
     pub fn deinit(self: *ContractCache) void {
-        // Free code buffers
         var it = self.cache.valueIterator();
         while (it.next()) |code| {
             self.allocator.free(code.*);
         }
         self.cache.deinit();
+        self.cached_code_hashes.deinit();
 
-        // Free checkpoint buffers
-        for (self.checkpoints.items) |*ckpt_item| {
-            var checkpoint_it = ckpt_item.valueIterator();
-            while (checkpoint_it.next()) |code| {
-                self.allocator.free(code.*);
-            }
-            ckpt_item.deinit();
+        for (self.undo_log.items) |entry| {
+            if (entry.prev) |code| self.allocator.free(code);
         }
+        self.undo_log.deinit(self.allocator);
         self.checkpoints.deinit(self.allocator);
     }
 
@@ -310,17 +529,39 @@ pub const ContractCache = struct {
         return self.cache.get(address);
     }
 
+    /// Return cached keccak256(code) for `address`, computing and storing it once lazily.
+    pub fn getCodeHash(self: *ContractCache, address: Address) ?[32]u8 {
+        if (self.cached_code_hashes.get(address)) |h| return h;
+        const code = self.cache.get(address) orelse return null;
+        const h = if (code.len == 0) primitives.State.EMPTY_CODE_HASH else Hash.keccak256(code);
+        self.cached_code_hashes.put(address, h) catch {};
+        return h;
+    }
+
     pub fn put(self: *ContractCache, address: Address, code: []const u8) !void {
-        // Make owned copy
+        const journaling = self.checkpoints.items.len > 0;
+        if (journaling) {
+            try self.undo_log.ensureUnusedCapacity(self.allocator, 1);
+        }
         const code_copy = try self.allocator.dupe(u8, code);
         errdefer self.allocator.free(code_copy);
 
-        // Free old code if exists
-        if (self.cache.get(address)) |old_code| {
-            self.allocator.free(old_code);
+        const gop = try self.cache.getOrPut(address);
+        _ = self.cached_code_hashes.remove(address);
+        if (gop.found_existing) {
+            const old_code = gop.value_ptr.*;
+            gop.value_ptr.* = code_copy;
+            if (journaling) {
+                self.undo_log.appendAssumeCapacity(.{ .address = address, .prev = old_code });
+            } else {
+                self.allocator.free(old_code);
+            }
+        } else {
+            gop.value_ptr.* = code_copy;
+            if (journaling) {
+                self.undo_log.appendAssumeCapacity(.{ .address = address, .prev = null });
+            }
         }
-
-        try self.cache.put(address, code_copy);
     }
 
     pub fn has(self: *ContractCache, address: Address) bool {
@@ -328,6 +569,12 @@ pub const ContractCache = struct {
     }
 
     pub fn delete(self: *ContractCache, address: Address) bool {
+        _ = self.cached_code_hashes.remove(address);
+        if (self.checkpoints.items.len > 0) {
+            const entry = self.cache.fetchRemove(address) orelse return false;
+            self.undo_log.append(self.allocator, .{ .address = address, .prev = entry.value }) catch @panic("ContractCache.delete OOM");
+            return true;
+        }
         if (self.cache.fetchRemove(address)) |entry| {
             self.allocator.free(entry.value);
             return true;
@@ -336,6 +583,16 @@ pub const ContractCache = struct {
     }
 
     pub fn clear(self: *ContractCache) void {
+        self.cached_code_hashes.clearRetainingCapacity();
+        if (self.checkpoints.items.len > 0) {
+            self.undo_log.ensureUnusedCapacity(self.allocator, self.cache.count()) catch @panic("ContractCache.clear OOM");
+            var it = self.cache.iterator();
+            while (it.next()) |entry| {
+                self.undo_log.appendAssumeCapacity(.{ .address = entry.key_ptr.*, .prev = entry.value_ptr.* });
+            }
+            self.cache.clearRetainingCapacity();
+            return;
+        }
         var it = self.cache.valueIterator();
         while (it.next()) |code| {
             self.allocator.free(code.*);
@@ -344,50 +601,181 @@ pub const ContractCache = struct {
     }
 
     pub fn checkpoint(self: *ContractCache) !void {
-        // Clone current cache state (with owned copies of code)
-        var snapshot = std.AutoHashMap(Address, []const u8).init(self.allocator);
-        errdefer {
-            var snap_it = snapshot.valueIterator();
-            while (snap_it.next()) |code| self.allocator.free(code.*);
-            snapshot.deinit();
-        }
-        var it = self.cache.iterator();
-        while (it.next()) |entry| {
-            const code_copy = try self.allocator.dupe(u8, entry.value_ptr.*);
-            errdefer self.allocator.free(code_copy);
-            try snapshot.put(entry.key_ptr.*, code_copy);
-        }
-        try self.checkpoints.append(self.allocator, snapshot);
+        try self.checkpoints.append(self.allocator, self.undo_log.items.len);
     }
 
     pub fn revert(self: *ContractCache) void {
-        if (self.checkpoints.items.len == 0) return;
-
-        // Cleanup current cache
-        var it = self.cache.valueIterator();
-        while (it.next()) |code| {
-            self.allocator.free(code.*);
+        const mark = self.checkpoints.pop() orelse return;
+        while (self.undo_log.items.len > mark) {
+            const entry = self.undo_log.pop().?;
+            _ = self.cached_code_hashes.remove(entry.address);
+            if (entry.prev) |prev| {
+                const gop = self.cache.getOrPutAssumeCapacity(entry.address);
+                if (gop.found_existing) {
+                    self.allocator.free(gop.value_ptr.*);
+                }
+                gop.value_ptr.* = prev;
+            } else if (self.cache.fetchRemove(entry.address)) |removed| {
+                self.allocator.free(removed.value);
+            }
         }
-        self.cache.deinit();
-
-        // Restore checkpoint
-        self.cache = self.checkpoints.pop() orelse return;
     }
 
     pub fn commit(self: *ContractCache) void {
-        if (self.checkpoints.items.len == 0) return;
-
-        // Pop checkpoint and cleanup
-        var snapshot = self.checkpoints.pop() orelse return;
-        var it = snapshot.valueIterator();
-        while (it.next()) |code| {
-            self.allocator.free(code.*);
+        _ = self.checkpoints.pop() orelse return;
+        if (self.checkpoints.items.len == 0) {
+            for (self.undo_log.items) |entry| {
+                if (entry.prev) |code| self.allocator.free(code);
+            }
+            self.undo_log.clearRetainingCapacity();
         }
-        snapshot.deinit();
+    }
+
+    /// Retire the oldest (bottom) checkpoint and free any undo-log bytecode
+    /// buffers that precede the new oldest checkpoint.
+    pub fn retireOldestCheckpoint(self: *ContractCache) void {
+        if (self.checkpoints.items.len == 0) return;
+        _ = self.checkpoints.orderedRemove(0);
+        if (self.checkpoints.items.len == 0) {
+            for (self.undo_log.items) |entry| {
+                if (entry.prev) |code| self.allocator.free(code);
+            }
+            self.undo_log.clearRetainingCapacity();
+            return;
+        }
+        const new_base = self.checkpoints.items[0];
+        if (new_base > 0) {
+            for (self.undo_log.items[0..new_base]) |entry| {
+                if (entry.prev) |code| self.allocator.free(code);
+            }
+            const remaining = self.undo_log.items.len - new_base;
+            std.mem.copyForwards(UndoEntry, self.undo_log.items[0..remaining], self.undo_log.items[new_base..]);
+            self.undo_log.items.len = remaining;
+            for (self.checkpoints.items) |*cp| {
+                cp.* -= new_base;
+            }
+        }
     }
 
     pub fn count(self: *ContractCache) usize {
         return self.cache.count();
+    }
+};
+
+/// Checkpointed set of accounts whose storage has been cleared locally
+/// (so fork-mode reads return 0 instead of falling through to the remote backend).
+pub const ClearedStorageCache = struct {
+    const UndoEntry = struct {
+        address: Address,
+        prev: bool,
+    };
+
+    allocator: std.mem.Allocator,
+    map: std.AutoHashMap(Address, void),
+    checkpoints: std.ArrayList(usize),
+    undo_log: std.ArrayList(UndoEntry),
+
+    pub fn init(allocator: std.mem.Allocator) !ClearedStorageCache {
+        return .{
+            .allocator = allocator,
+            .map = std.AutoHashMap(Address, void).init(allocator),
+            .checkpoints = .{},
+            .undo_log = .{},
+        };
+    }
+
+    pub fn deinit(self: *ClearedStorageCache) void {
+        self.map.deinit();
+        self.checkpoints.deinit(self.allocator);
+        self.undo_log.deinit(self.allocator);
+    }
+
+    pub fn contains(self: *const ClearedStorageCache, address: Address) bool {
+        return self.map.contains(address);
+    }
+
+    /// Reserve capacity for a subsequent `markAssumeCapacity` call so callers
+    /// can combine storage clearing with cleared-set updates atomically.
+    pub fn ensureMarkCapacity(self: *ClearedStorageCache) !void {
+        try self.map.ensureUnusedCapacity(1);
+        if (self.checkpoints.items.len > 0) {
+            try self.undo_log.ensureUnusedCapacity(self.allocator, 1);
+        }
+    }
+
+    /// Mark `address` as having cleared storage using pre-reserved capacity.
+    pub fn markAssumeCapacity(self: *ClearedStorageCache, address: Address) void {
+        const gop = self.map.getOrPutAssumeCapacity(address);
+        if (!gop.found_existing) {
+            gop.value_ptr.* = {};
+            if (self.checkpoints.items.len > 0) {
+                self.undo_log.appendAssumeCapacity(.{ .address = address, .prev = false });
+            }
+        }
+    }
+
+    pub fn mark(self: *ClearedStorageCache, address: Address) !void {
+        if (self.map.contains(address)) return;
+        try self.ensureMarkCapacity();
+        self.markAssumeCapacity(address);
+    }
+
+    pub fn clear(self: *ClearedStorageCache) void {
+        if (self.checkpoints.items.len > 0) {
+            self.undo_log.ensureUnusedCapacity(self.allocator, self.map.count()) catch @panic("ClearedStorageCache.clear OOM");
+            var it = self.map.keyIterator();
+            while (it.next()) |key| {
+                self.undo_log.appendAssumeCapacity(.{ .address = key.*, .prev = true });
+            }
+        }
+        self.map.clearRetainingCapacity();
+    }
+
+    pub fn checkpoint(self: *ClearedStorageCache) !void {
+        try self.checkpoints.append(self.allocator, self.undo_log.items.len);
+    }
+
+    pub fn revert(self: *ClearedStorageCache) void {
+        const mark_idx = self.checkpoints.pop() orelse return;
+        while (self.undo_log.items.len > mark_idx) {
+            const entry = self.undo_log.pop().?;
+            if (entry.prev) {
+                self.map.putAssumeCapacity(entry.address, {});
+            } else {
+                _ = self.map.remove(entry.address);
+            }
+        }
+    }
+
+    pub fn commit(self: *ClearedStorageCache) void {
+        _ = self.checkpoints.pop() orelse return;
+        if (self.checkpoints.items.len == 0) {
+            self.undo_log.clearRetainingCapacity();
+        }
+    }
+
+    /// Retire the oldest (bottom) checkpoint and discard any undo-log entries
+    /// that precede the new oldest checkpoint.
+    pub fn retireOldestCheckpoint(self: *ClearedStorageCache) void {
+        if (self.checkpoints.items.len == 0) return;
+        _ = self.checkpoints.orderedRemove(0);
+        if (self.checkpoints.items.len == 0) {
+            self.undo_log.clearRetainingCapacity();
+            return;
+        }
+        const new_base = self.checkpoints.items[0];
+        if (new_base > 0) {
+            const remaining = self.undo_log.items.len - new_base;
+            std.mem.copyForwards(UndoEntry, self.undo_log.items[0..remaining], self.undo_log.items[new_base..]);
+            self.undo_log.items.len = remaining;
+            for (self.checkpoints.items) |*cp| {
+                cp.* -= new_base;
+            }
+        }
+    }
+
+    pub fn count(self: *const ClearedStorageCache) usize {
+        return self.map.count();
     }
 };
 
@@ -533,4 +921,242 @@ test "ContractCache - checkpoint and revert" {
     // Revert
     cache.revert();
     try std.testing.expectEqualSlices(u8, &code1, cache.get(addr).?);
+}
+
+test "AccountCache - retireOldestCheckpoint bounds undo_log and preserves remaining reverts" {
+    const allocator = std.testing.allocator;
+    var cache = try AccountCache.init(allocator);
+    defer cache.deinit();
+
+    // No-op when empty
+    cache.retireOldestCheckpoint();
+
+    const addr = Address{ .bytes = [_]u8{0x11} ++ [_]u8{0} ** 19 };
+    const addr2 = Address{ .bytes = [_]u8{0x22} ++ [_]u8{0} ** 19 };
+
+    try cache.put(addr, .{ .nonce = 1, .balance = 100, .code_hash = Hash.ZERO, .storage_root = Hash.ZERO });
+
+    // CP 0
+    try cache.checkpoint();
+    try cache.put(addr, .{ .nonce = 2, .balance = 200, .code_hash = Hash.ZERO, .storage_root = Hash.ZERO });
+    try cache.put(addr2, .{ .nonce = 10, .balance = 1000, .code_hash = Hash.ZERO, .storage_root = Hash.ZERO });
+
+    // CP 1
+    try cache.checkpoint();
+    try cache.put(addr, .{ .nonce = 3, .balance = 300, .code_hash = Hash.ZERO, .storage_root = Hash.ZERO });
+    _ = cache.delete(addr2);
+
+    // CP 2
+    try cache.checkpoint();
+    try cache.put(addr, .{ .nonce = 4, .balance = 400, .code_hash = Hash.ZERO, .storage_root = Hash.ZERO });
+
+    try std.testing.expectEqual(@as(usize, 5), cache.undo_log.items.len);
+
+    // Retire CP 0 -> drops the 2 undo entries before CP 1
+    cache.retireOldestCheckpoint();
+    try std.testing.expectEqual(@as(usize, 2), cache.checkpoints.items.len);
+    try std.testing.expectEqual(@as(usize, 0), cache.checkpoints.items[0]);
+    try std.testing.expectEqual(@as(usize, 2), cache.checkpoints.items[1]);
+    try std.testing.expectEqual(@as(usize, 3), cache.undo_log.items.len);
+
+    // Revert CP 2 -> back to CP 2 state (nonce=3, addr2 deleted)
+    cache.revert();
+    try std.testing.expectEqual(@as(u64, 3), cache.get(addr).?.nonce);
+    try std.testing.expect(!cache.has(addr2));
+
+    // Revert CP 1 -> back to CP 1 state (nonce=2, addr2 present)
+    cache.revert();
+    try std.testing.expectEqual(@as(u64, 2), cache.get(addr).?.nonce);
+    try std.testing.expectEqual(@as(u64, 10), cache.get(addr2).?.nonce);
+    try std.testing.expectEqual(@as(usize, 0), cache.undo_log.items.len);
+
+    // Single checkpoint retirement clears undo_log completely
+    try cache.checkpoint();
+    try cache.put(addr, .{ .nonce = 99, .balance = 999, .code_hash = Hash.ZERO, .storage_root = Hash.ZERO });
+    try std.testing.expectEqual(@as(usize, 1), cache.undo_log.items.len);
+    cache.retireOldestCheckpoint();
+    try std.testing.expectEqual(@as(usize, 0), cache.checkpoints.items.len);
+    try std.testing.expectEqual(@as(usize, 0), cache.undo_log.items.len);
+    try std.testing.expectEqual(@as(u64, 99), cache.get(addr).?.nonce);
+}
+
+test "StorageCache - retireOldestCheckpoint frees removed_account maps and preserves reverts" {
+    const allocator = std.testing.allocator;
+    var cache = try StorageCache.init(allocator);
+    defer cache.deinit();
+
+    const addr1 = Address{ .bytes = [_]u8{0x11} ++ [_]u8{0} ** 19 };
+    const addr2 = Address{ .bytes = [_]u8{0x22} ++ [_]u8{0} ** 19 };
+
+    try cache.put(addr1, 1, 100);
+    try cache.put(addr2, 2, 200);
+
+    // CP 0: deleteAccount creates a removed_account entry with owned HashMap
+    try cache.checkpoint();
+    cache.deleteAccount(addr1);
+    try cache.put(addr2, 2, 201);
+
+    // CP 1: clear creates another removed_account entry
+    try cache.checkpoint();
+    cache.clear();
+    try cache.put(addr1, 5, 555);
+
+    // CP 2
+    try cache.checkpoint();
+    try cache.put(addr1, 5, 666);
+
+    // Retire CP 0 -> frees addr1's removed_account map cleanly (verified by testing.allocator)
+    cache.retireOldestCheckpoint();
+    try std.testing.expectEqual(@as(usize, 2), cache.checkpoints.items.len);
+    try std.testing.expectEqual(@as(usize, 0), cache.checkpoints.items[0]);
+
+    // Revert CP 2 -> back to slot 5 = 555
+    cache.revert();
+    try std.testing.expectEqual(@as(u256, 555), cache.get(addr1, 5).?);
+    try std.testing.expect(cache.get(addr2, 2) == null);
+
+    // Revert CP 1 -> back to addr1 deleted, addr2 slot 2 = 201
+    cache.revert();
+    try std.testing.expect(cache.get(addr1, 1) == null);
+    try std.testing.expect(cache.get(addr1, 5) == null);
+    try std.testing.expectEqual(@as(u256, 201), cache.get(addr2, 2).?);
+}
+
+test "ContractCache - retireOldestCheckpoint frees retired bytecode slices without leaks" {
+    const allocator = std.testing.allocator;
+    var cache = try ContractCache.init(allocator);
+    defer cache.deinit();
+
+    const addr = Address{ .bytes = [_]u8{0x11} ++ [_]u8{0} ** 19 };
+    const code1 = [_]u8{ 0x60, 0x01 };
+    const code2 = [_]u8{ 0x60, 0x02, 0x03 };
+    const code3 = [_]u8{ 0x60, 0x04, 0x05, 0x06 };
+
+    try cache.put(addr, &code1);
+
+    // CP 0: overwrite code1 -> code2 (code1 owned by undo_log[0])
+    try cache.checkpoint();
+    try cache.put(addr, &code2);
+
+    // CP 1: overwrite code2 -> code3 (code2 owned by undo_log[1])
+    try cache.checkpoint();
+    try cache.put(addr, &code3);
+
+    // Retire CP 0 -> frees code1, shifts code2 entry to index 0
+    cache.retireOldestCheckpoint();
+    try std.testing.expectEqual(@as(usize, 1), cache.checkpoints.items.len);
+    try std.testing.expectEqual(@as(usize, 0), cache.checkpoints.items[0]);
+    try std.testing.expectEqual(@as(usize, 1), cache.undo_log.items.len);
+
+    // Revert CP 1 -> restores code2 and frees code3
+    cache.revert();
+    try std.testing.expectEqualSlices(u8, &code2, cache.get(addr).?);
+    try std.testing.expectEqual(@as(usize, 0), cache.undo_log.items.len);
+}
+
+test "ClearedStorageCache - checkpoint, revert, commit, clear, and retireOldestCheckpoint" {
+    const allocator = std.testing.allocator;
+    var cache = try ClearedStorageCache.init(allocator);
+    defer cache.deinit();
+
+    const addr1 = Address{ .bytes = [_]u8{0x11} ++ [_]u8{0} ** 19 };
+    const addr2 = Address{ .bytes = [_]u8{0x22} ++ [_]u8{0} ** 19 };
+
+    try cache.mark(addr1);
+    try std.testing.expect(cache.contains(addr1));
+    try std.testing.expect(!cache.contains(addr2));
+
+    // CP 0
+    try cache.checkpoint();
+    try cache.mark(addr2);
+    try std.testing.expect(cache.contains(addr2));
+
+    // CP 1
+    try cache.checkpoint();
+    cache.clear();
+    try std.testing.expect(!cache.contains(addr1));
+    try std.testing.expect(!cache.contains(addr2));
+
+    // Retire CP 0 -> addr2 stays committed in base, CP 1 still reverts clear()
+    cache.retireOldestCheckpoint();
+    try std.testing.expectEqual(@as(usize, 1), cache.checkpoints.items.len);
+    cache.revert();
+    try std.testing.expect(cache.contains(addr1));
+    try std.testing.expect(cache.contains(addr2));
+}
+
+test "StateCache - revert allocates nothing under zero-budget FailingAllocator" {
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    const allocator = failing.allocator();
+
+    var accounts = try AccountCache.init(allocator);
+    defer accounts.deinit();
+    var storage = try StorageCache.init(allocator);
+    defer storage.deinit();
+    var contracts = try ContractCache.init(allocator);
+    defer contracts.deinit();
+    var cleared = try ClearedStorageCache.init(allocator);
+    defer cleared.deinit();
+
+    const addr1 = Address{ .bytes = [_]u8{0x11} ++ [_]u8{0} ** 19 };
+    const addr2 = Address{ .bytes = [_]u8{0x22} ++ [_]u8{0} ** 19 };
+    const addr3 = Address{ .bytes = [_]u8{0x33} ++ [_]u8{0} ** 19 };
+
+    try accounts.put(addr1, .{ .nonce = 1, .balance = 100, .code_hash = Hash.ZERO, .storage_root = Hash.ZERO });
+    try accounts.put(addr2, .{ .nonce = 2, .balance = 200, .code_hash = Hash.ZERO, .storage_root = Hash.ZERO });
+    try storage.put(addr1, 1, 11);
+    try storage.put(addr1, 2, 22);
+    try storage.put(addr2, 3, 33);
+    try contracts.put(addr1, &.{ 0x60, 0x01 });
+    try contracts.put(addr2, &.{ 0x60, 0x02 });
+    try cleared.mark(addr1);
+
+    try accounts.checkpoint();
+    try storage.checkpoint();
+    try contracts.checkpoint();
+    try cleared.checkpoint();
+
+    // Mix puts, deletes, zeroAccountStorage, deleteAccount, and clear
+    _ = accounts.delete(addr1);
+    try accounts.put(addr3, .{ .nonce = 3, .balance = 300, .code_hash = Hash.ZERO, .storage_root = Hash.ZERO });
+    accounts.clear();
+    try accounts.put(addr2, .{ .nonce = 99, .balance = 999, .code_hash = Hash.ZERO, .storage_root = Hash.ZERO });
+
+    _ = storage.delete(addr1, 1);
+    try storage.zeroAccountStorage(addr1);
+    storage.deleteAccount(addr2);
+    try storage.put(addr3, 9, 99);
+    storage.clear();
+    try storage.put(addr1, 1, 777);
+
+    _ = contracts.delete(addr1);
+    try contracts.put(addr3, &.{ 0x60, 0x03 });
+    contracts.clear();
+    try contracts.put(addr2, &.{ 0xfe });
+
+    try cleared.mark(addr2);
+    cleared.clear();
+    try cleared.mark(addr3);
+
+    // Deny all further allocations: revert must succeed without allocating or panicking
+    failing.fail_index = failing.alloc_index;
+    accounts.revert();
+    storage.revert();
+    contracts.revert();
+    cleared.revert();
+    failing.fail_index = std.math.maxInt(usize);
+
+    try std.testing.expectEqual(@as(u64, 1), accounts.get(addr1).?.nonce);
+    try std.testing.expectEqual(@as(u64, 2), accounts.get(addr2).?.nonce);
+    try std.testing.expect(!accounts.has(addr3));
+    try std.testing.expectEqual(@as(u256, 11), storage.get(addr1, 1).?);
+    try std.testing.expectEqual(@as(u256, 22), storage.get(addr1, 2).?);
+    try std.testing.expectEqual(@as(u256, 33), storage.get(addr2, 3).?);
+    try std.testing.expect(storage.get(addr3, 9) == null);
+    try std.testing.expectEqualSlices(u8, &.{ 0x60, 0x01 }, contracts.get(addr1).?);
+    try std.testing.expectEqualSlices(u8, &.{ 0x60, 0x02 }, contracts.get(addr2).?);
+    try std.testing.expect(!contracts.has(addr3));
+    try std.testing.expect(cleared.contains(addr1));
+    try std.testing.expect(!cleared.contains(addr2));
+    try std.testing.expect(!cleared.contains(addr3));
 }

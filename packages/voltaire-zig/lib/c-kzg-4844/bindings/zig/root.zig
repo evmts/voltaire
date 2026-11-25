@@ -39,8 +39,24 @@ pub const KZGError = error{
     FileNotFound,
 };
 
-/// Embedded trusted setup data (~807KB). Only included when explicitly referenced.
+/// Embedded trusted setup data (~807KB ASCII hex). Only included when explicitly referenced.
 pub const embedded_trusted_setup = @embedFile("trusted_setup.txt");
+
+/// Compact binary trusted setup (399,456 bytes: 4096*48 Lagrange + 65*96 G2 + 4096*48 Monomial).
+/// Eliminates ~408 KiB of ASCII hex bloat and runtime hex parsing.
+pub const embedded_trusted_setup_bin: *const [4096 * 48 + 65 * 96 + 4096 * 48]u8 = @embedFile("trusted_setup_bin");
+
+pub const TRUSTED_SETUP_LAGRANGE_LEN: usize = 4096 * 48;
+pub const TRUSTED_SETUP_G2_LEN: usize = 65 * 96;
+pub const TRUSTED_SETUP_MONOMIAL_LEN: usize = 4096 * 48;
+
+/// Load the embedded compact binary trusted setup directly into c-kzg with zero heap copies.
+pub fn loadEmbeddedTrustedSetup(precompute: u64) KZGError!void {
+    const lagrange = embedded_trusted_setup_bin[0..TRUSTED_SETUP_LAGRANGE_LEN];
+    const g2 = embedded_trusted_setup_bin[TRUSTED_SETUP_LAGRANGE_LEN .. TRUSTED_SETUP_LAGRANGE_LEN + TRUSTED_SETUP_G2_LEN];
+    const monomial = embedded_trusted_setup_bin[TRUSTED_SETUP_LAGRANGE_LEN + TRUSTED_SETUP_G2_LEN ..];
+    return loadTrustedSetup(monomial, lagrange, g2, precompute);
+}
 
 /// Process-wide trusted setup. `lock` guards both `settings` and `loaded`:
 /// load and free take it exclusively; every C call that reads `settings`
