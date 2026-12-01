@@ -404,6 +404,7 @@ pub const Eips = struct {
     const prague_eips = cancun_eips ++ [_]u16{ 2537, 2935, 6110, 7002, 7251, 7702, 7623, 7685, 7691 };
     const osaka_eips = prague_eips ++ [_]u16{ 7883, 7823, 7825, 7934, 7939, 7594, 7642, 7892, 7910, 7918, 7951 };
     const amsterdam_eips = osaka_eips ++ [_]u16{ 7732, 7928, 8037, 8038 };
+    const bogota_eips = amsterdam_eips ++ [_]u16{ 8141, 8250, 8288 };
 
     /// Get all active EIPs for the current hardfork
     pub fn get_active_eips(self: Self) []const u16 {
@@ -428,6 +429,7 @@ pub const Eips = struct {
             .PRAGUE => &prague_eips,
             .OSAKA => &osaka_eips,
             .AMSTERDAM => &amsterdam_eips,
+            .BOGOTA => &bogota_eips,
         };
     }
 

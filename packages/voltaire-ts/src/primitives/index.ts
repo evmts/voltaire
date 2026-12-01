@@ -111,6 +111,26 @@ export * as FeeMarket from "./FeeMarket/index.js";
 // Filters
 export * as FilterId from "./FilterId/index.js";
 export * as ForkId from "./ForkId/index.js";
+// Transactions
+export type {
+	Eip8288ClaimData,
+	FrameCall,
+	FrameModeName,
+	FrameTransactionData,
+	FrameTransactionInput,
+} from "./FrameTransaction/index.js";
+export {
+	decodeClaim,
+	decodeKeyedNonce,
+	EIP8288_CLAIM_BYTES,
+	Eip8288Claim,
+	encodeClaim,
+	encodeKeyedNonce,
+	FRAME_MODE,
+	FRAME_TX_TYPE,
+	FrameTransaction,
+	MAX_FRAMES,
+} from "./FrameTransaction/index.js";
 export * as FunctionSignature from "./FunctionSignature/index.js";
 export * as Gas from "./Gas/index.js";
 export * as GasConstants from "./GasConstants/index.js";
@@ -207,7 +227,6 @@ export * as TopicFilter from "./TopicFilter/index.js";
 // Execution tracing (debug_trace* methods)
 export * as TraceConfig from "./TraceConfig/index.js";
 export * as TraceResult from "./TraceResult/index.js";
-// Transactions
 export * as Transaction from "./Transaction/index.js";
 // Receipts & Transaction Metadata
 export * as TransactionHash from "./TransactionHash/index.js";

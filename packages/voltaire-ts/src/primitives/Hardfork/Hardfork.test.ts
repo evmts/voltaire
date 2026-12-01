@@ -511,12 +511,14 @@ describe("Hardfork edge cases", () => {
 		expect(Hardfork.DEFAULT).toBe(Hardfork.OSAKA);
 	});
 
-	it("orders Amsterdam after Osaka and resolves the Glamsterdam alias", () => {
-		expect(Hardfork.allIds().slice(-2)).toEqual([
+	it("orders Amsterdam and Bogota after Osaka and resolves aliases", () => {
+		expect(Hardfork.allIds().slice(-3)).toEqual([
 			Hardfork.OSAKA,
 			Hardfork.AMSTERDAM,
+			Hardfork.BOGOTA,
 		]);
 		expect(Hardfork.fromString("Glamsterdam")).toBe(Hardfork.AMSTERDAM);
+		expect(Hardfork.fromString("Hegota")).toBe(Hardfork.BOGOTA);
 	});
 
 	it("fromString roundtrips with toString", () => {

@@ -318,8 +318,14 @@ pub fn decodePath(allocator: Allocator, encoded: []const u8) !struct { nibbles: 
 
     const prefix = encoded[0];
     const prefix_nibble = prefix >> 4;
+    if (prefix_nibble > 3) {
+        return TrieError.InvalidPath;
+    }
     const is_leaf = prefix_nibble == 2 or prefix_nibble == 3;
     const is_odd = prefix_nibble == 1 or prefix_nibble == 3;
+    if (!is_odd and (prefix & 0x0F) != 0) {
+        return TrieError.InvalidPath;
+    }
 
     const nibble_count = if (is_odd)
         encoded.len * 2 - 1
@@ -439,6 +445,44 @@ test "decodePath - empty encoded fails" {
     const result = decodePath(allocator, &encoded);
 
     try testing.expectError(TrieError.InvalidPath, result);
+}
+
+test "decodePath - rejects invalid prefix nibbles 4..15" {
+    const testing = std.testing;
+    const allocator = testing.allocator;
+
+    for (4..16) |nibble| {
+        const prefix_zero: u8 = @intCast(nibble << 4);
+        const prefix_nonzero: u8 = prefix_zero | 0x05;
+
+        const single = [_]u8{prefix_zero};
+        try testing.expectError(TrieError.InvalidPath, decodePath(allocator, &single));
+
+        const multi = [_]u8{ prefix_nonzero, 0x12, 0x34 };
+        try testing.expectError(TrieError.InvalidPath, decodePath(allocator, &multi));
+    }
+}
+
+test "decodePath - rejects non-zero padding nibble for even prefixes" {
+    const testing = std.testing;
+    const allocator = testing.allocator;
+
+    for (1..16) |pad| {
+        const ext_even: u8 = @intCast(pad); // 0x01..0x0F
+        const leaf_even: u8 = @intCast(0x20 | pad); // 0x21..0x2F
+
+        const ext_single = [_]u8{ext_even};
+        try testing.expectError(TrieError.InvalidPath, decodePath(allocator, &ext_single));
+
+        const ext_multi = [_]u8{ ext_even, 0xAB };
+        try testing.expectError(TrieError.InvalidPath, decodePath(allocator, &ext_multi));
+
+        const leaf_single = [_]u8{leaf_even};
+        try testing.expectError(TrieError.InvalidPath, decodePath(allocator, &leaf_single));
+
+        const leaf_multi = [_]u8{ leaf_even, 0xCD };
+        try testing.expectError(TrieError.InvalidPath, decodePath(allocator, &leaf_multi));
+    }
 }
 
 test "encodePath and decodePath - round trip" {

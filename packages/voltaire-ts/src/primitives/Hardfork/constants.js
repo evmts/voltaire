@@ -75,6 +75,9 @@ export const OSAKA = /** @type {HardforkType} */ ("osaka");
 /** @type {HardforkType} Upcoming Amsterdam execution fork (Glamsterdam). */
 export const AMSTERDAM = /** @type {HardforkType} */ ("amsterdam");
 
+/** @type {HardforkType} Upcoming Bogotá execution fork (Hegotá): EIP-8141 Frame Transactions, EIP-8250 Keyed Nonces, EIP-8288. */
+export const BOGOTA = /** @type {HardforkType} */ ("bogota");
+
 /**
  * Default hardfork for new chains.
  * Set to the latest stable fork (currently OSAKA).
@@ -108,6 +111,7 @@ export const HARDFORK_ORDER = [
 	PRAGUE,
 	OSAKA,
 	AMSTERDAM,
+	BOGOTA,
 ];
 
 /**
@@ -138,4 +142,6 @@ export const NAME_TO_HARDFORK = {
 	osaka: OSAKA,
 	amsterdam: AMSTERDAM,
 	glamsterdam: AMSTERDAM, // alias
+	bogota: BOGOTA,
+	hegota: BOGOTA, // alias
 };

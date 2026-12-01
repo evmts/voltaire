@@ -39,6 +39,9 @@ pub const aes_gcm = @import("aes_gcm.zig");
 pub const chacha20_poly1305 = @import("chacha20_poly1305.zig");
 pub const keystore = @import("keystore.zig");
 pub const signers = @import("signers.zig");
+pub const ml_dsa = @import("ml_dsa.zig");
+pub const ml_kem = @import("ml_kem.zig");
+pub const lean_sphincs = @import("lean_sphincs.zig");
 const modexp_module = @import("modexp.zig");
 pub const ModExp = modexp_module.ModExp;
 

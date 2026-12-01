@@ -20,11 +20,11 @@ const factoryAndWiki = CiJob.make("factory-and-wiki", {
   steps: [
     {
       name: "install-smithers-deps",
-      run: "cd .smithers && (command -v bun >/dev/null 2>&1 && bun install --frozen-lockfile || pnpm install --frozen-lockfile)"
+      run: 'export PATH="$HOME/.bun/bin:$PATH"; command -v bun >/dev/null 2>&1 || curl -fsSL https://bun.sh/install | bash; cd .smithers && bun install --frozen-lockfile'
     },
     {
       name: "verify-factory-home-wiki-mythical",
-      run: "scripts/smthrs ci //.smithers:factory-check //.smithers:home-check //.smithers:wiki-check //.smithers:mythical-check //.smithers:factory-test"
+      run: 'PATH="$HOME/.bun/bin:$PATH" scripts/smthrs ci //.smithers:factory-check //.smithers:home-check //.smithers:wiki-check //.smithers:mythical-check //.smithers:factory-test'
     }
   ]
 })

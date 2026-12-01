@@ -1,0 +1,99 @@
+---
+title: Post-Quantum Cryptography (ML-DSA, ML-KEM, LeanSphincs)
+description: NIST FIPS-204 ML-DSA signatures, FIPS-203 ML-KEM key encapsulation, Keccak-256 LeanSphincs hash-based signatures, and EIP-8141 Frame Transaction primitives.
+---
+
+Voltaire provides production post-quantum cryptography across both TypeScript (`@tevm/voltaire`) and Zig (`voltaire-zig`), covering NIST lattice standards alongside Ethereum's hash-based `LeanSphincs` and `EIP-8141` Frame Transaction primitives.
+
+## Supported Post-Quantum Primitives
+
+| Primitive | Standard / Role | TypeScript (`@tevm/voltaire`) | Zig (`voltaire-zig`) |
+| --- | --- | --- | --- |
+| **ML-DSA** (`44`, `65`, `87`) | NIST FIPS-204 lattice digital signatures (wallets, passkeys, `EIP-8051`/`8355`) | `MlDsa`, `MlDsa44`, `MlDsa65`, `MlDsa87` | `crypto.ml_dsa` (`std.crypto.sign.mldsa`) |
+| **ML-KEM** (`512`, `768`, `1024`) | NIST FIPS-203 lattice key encapsulation (keystores, P2P transport) | `MlKem`, `MlKem512`, `MlKem768`, `MlKem1024` | `crypto.ml_kem` (`std.crypto.kem.ml_kem`) |
+| **LeanSphincs** | Keccak-256 stateless hash-based signatures (WOTS+/XMSS/FORS, `sig.golf` / `EIP-8141`) | `LeanSphincs` (`LEAN_SPHINCS_128F`, `LEAN_SPHINCS_128S`) | `crypto.lean_sphincs` (byte-identical to TS) |
+| **EIP-8141 Frame Tx** | Type `0x06` native account abstraction + `EIP-8250` keyed nonces + `EIP-8288` claims | `FrameTransaction`, `Eip8288Claim`, `Hardfork.BOGOTA` | `primitives.transaction`, `primitives.Hardfork.BOGOTA` |
+
+## ML-DSA (FIPS-204)
+
+```typescript
+import { MlDsa44, MlDsa65, MlDsa87 } from '@tevm/voltaire';
+
+// Deterministic or random FIPS-204 key generation
+const { publicKey, secretKey } = MlDsa44.keygen(); // pk: 1312 B, sk: 2560 B
+const message = new TextEncoder().encode('Authorize EIP-8141 frame');
+const context = new TextEncoder().encode('ethereum-pq-v1');
+
+const signature = MlDsa44.sign(message, secretKey, context); // 2420 B
+const valid = MlDsa44.verify(signature, message, publicKey, context); // true
+const address = MlDsa44.deriveAddress(publicKey); // 20-byte Keccak-256 derived address
+```
+
+## ML-KEM (FIPS-203)
+
+```typescript
+import { MlKem768 } from '@tevm/voltaire';
+
+const { publicKey, secretKey } = MlKem768.keygen();
+const { cipherText, sharedSecret } = MlKem768.encapsulate(publicKey);
+const recovered = MlKem768.decapsulate(cipherText, secretKey);
+// sharedSecret equals recovered (32 bytes)
+```
+
+## LeanSphincs (Keccak-256 Stateless Hash Signatures)
+
+`LeanSphincs` implements a 128-bit FIPS-205-class stateless hash-based signature scheme anchored solely on **Keccak-256** (WOTS+ one-time chains, Merkle hypertree, and FORS few-time forest; 32-byte public key, 17,088-byte `128f` / 13,168-byte `128s` signatures). Both the TypeScript and Zig implementations produce byte-identical keys and signatures for identical seeds:
+
+```typescript
+import { LeanSphincs } from '@tevm/voltaire';
+
+const seed = new Uint8Array(48); // skSeed || skPrf || pkSeed
+crypto.getRandomValues(seed);
+
+const { publicKey, secretKey } = LeanSphincs.keygen(seed, '128f');
+const msg = new TextEncoder().encode('Hegota PQ transaction hash');
+
+const signature = LeanSphincs.sign(msg, secretKey, '128f');
+const ok = LeanSphincs.verify(signature, msg, publicKey, '128f'); // true
+const address = LeanSphincs.deriveAddress(publicKey);
+```
+
+## EIP-8141 Frame Transactions & EIP-8288 Claims
+
+```typescript
+import { FrameTransaction, Eip8288Claim, Hardfork } from '@tevm/voltaire';
+
+const frameTx = FrameTransaction.create({
+  chainId: 1n,
+  nonceKey: 1n, // EIP-8250 parallel nonce lane
+  nonce: 0n,
+  sender: '0x1111111111111111111111111111111111111111',
+  maxPriorityFeePerGas: 1_000_000_000n,
+  maxFeePerGas: 20_000_000_000n,
+  frames: [
+    { mode: 'verify', target: '0x1111111111111111111111111111111111111111', gasLimit: 500_000n, data: signature },
+    { mode: 'sender', target: '0x2222222222222222222222222222222222222222', gasLimit: 150_000n, data: calldata },
+  ],
+});
+
+// Canonical EIP-8141 signing hash (masks VERIFY frame calldata)
+const sigHash = FrameTransaction.getSigningHash(frameTx);
+const encoded = FrameTransaction.serialize(frameTx); // 0x06 || RLP(...)
+```
+
+## Zig API
+
+```zig
+const voltaire = @import("voltaire");
+
+// FIPS-204 ML-DSA-44
+const kp = try voltaire.crypto.ml_dsa.MLDSA44.keyGenFromSeed(seed);
+const sig = try voltaire.crypto.ml_dsa.MLDSA44.sign("hello", kp.secret_key, "ctx");
+try std.testing.expect(voltaire.crypto.ml_dsa.MLDSA44.verify(sig, "hello", kp.public_key, "ctx"));
+
+// Keccak-256 LeanSphincs
+const sphincs_kp = voltaire.crypto.lean_sphincs.keyGenFromSeed(seed48, .fast_128);
+const sphincs_sig = try voltaire.crypto.lean_sphincs.sign(allocator, "hello", sphincs_kp.secret_key, .fast_128);
+defer allocator.free(sphincs_sig);
+try std.testing.expect(voltaire.crypto.lean_sphincs.verify(sphincs_sig, "hello", sphincs_kp.public_key, .fast_128));
+```

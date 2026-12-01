@@ -116,6 +116,8 @@ pub const Hardfork = enum {
     OSAKA,
     /// Upcoming Amsterdam execution fork (Glamsterdam).
     AMSTERDAM,
+    /// Upcoming Bogotá execution fork (Hegotá): EIP-8141 Frame Transactions, EIP-8250 Keyed Nonces, EIP-8288.
+    BOGOTA,
 
     /// Default hardfork for new chains.
     /// Set to the latest stable fork (currently OSAKA).
@@ -259,6 +261,7 @@ pub const Hardfork = enum {
             .PRAGUE => "prague",
             .OSAKA => "osaka",
             .AMSTERDAM => "amsterdam",
+            .BOGOTA => "bogota",
         };
     }
 
@@ -268,7 +271,7 @@ pub const Hardfork = enum {
     }
 
     /// Get all hardfork names
-    pub fn allNames() [20][]const u8 {
+    pub fn allNames() [21][]const u8 {
         return [_][]const u8{
             "frontier",
             "homestead",
@@ -290,11 +293,12 @@ pub const Hardfork = enum {
             "prague",
             "osaka",
             "amsterdam",
+            "bogota",
         };
     }
 
     /// Get all hardfork enum values
-    pub fn allIds() [20]Hardfork {
+    pub fn allIds() [21]Hardfork {
         return [_]Hardfork{
             .FRONTIER,
             .HOMESTEAD,
@@ -316,6 +320,7 @@ pub const Hardfork = enum {
             .PRAGUE,
             .OSAKA,
             .AMSTERDAM,
+            .BOGOTA,
         };
     }
 
@@ -393,7 +398,7 @@ pub const Hardfork = enum {
             .SHANGHAI => 17034870,
             .CANCUN => 19426587,
             .PRAGUE => 22431084, // May 7, 2025 at 10:05:11 UTC
-            .OSAKA, .AMSTERDAM => null, // Timestamp-based forks
+            .OSAKA, .AMSTERDAM, .BOGOTA => null, // Timestamp-based forks
         };
     }
 
@@ -407,7 +412,7 @@ pub const Hardfork = enum {
             .CANCUN => 1710338135,
             .PRAGUE => 1746612311, // May 7, 2025 at 10:05:11 UTC
             .OSAKA => 1764798551, // December 3, 2025 at 21:49:11 UTC
-            .AMSTERDAM => null,
+            .AMSTERDAM, .BOGOTA => null,
         };
     }
 
@@ -459,6 +464,8 @@ pub const Hardfork = enum {
         if (std.ascii.eqlIgnoreCase(clean_name, "Osaka")) return .OSAKA;
         if (std.ascii.eqlIgnoreCase(clean_name, "Amsterdam")) return .AMSTERDAM;
         if (std.ascii.eqlIgnoreCase(clean_name, "Glamsterdam")) return .AMSTERDAM; // Alias for Amsterdam
+        if (std.ascii.eqlIgnoreCase(clean_name, "Bogota")) return .BOGOTA;
+        if (std.ascii.eqlIgnoreCase(clean_name, "Hegota")) return .BOGOTA; // Alias for Bogota
 
         return null;
     }
@@ -1307,11 +1314,12 @@ test "isValidName" {
 
 test "allNames" {
     const names = Hardfork.allNames();
-    try testing.expectEqual(@as(usize, 20), names.len);
+    try testing.expectEqual(@as(usize, 21), names.len);
     try testing.expectEqualStrings("frontier", names[0]);
     try testing.expectEqualStrings("cancun", names[16]);
     try testing.expectEqualStrings("osaka", names[18]);
     try testing.expectEqualStrings("amsterdam", names[19]);
+    try testing.expectEqualStrings("bogota", names[20]);
 
     // All names should be valid
     for (names) |name| {
@@ -1321,11 +1329,12 @@ test "allNames" {
 
 test "allIds" {
     const ids = Hardfork.allIds();
-    try testing.expectEqual(@as(usize, 20), ids.len);
+    try testing.expectEqual(@as(usize, 21), ids.len);
     try testing.expectEqual(Hardfork.FRONTIER, ids[0]);
     try testing.expectEqual(Hardfork.CANCUN, ids[16]);
     try testing.expectEqual(Hardfork.OSAKA, ids[18]);
     try testing.expectEqual(Hardfork.AMSTERDAM, ids[19]);
+    try testing.expectEqual(Hardfork.BOGOTA, ids[20]);
 }
 
 // ============================================================================
