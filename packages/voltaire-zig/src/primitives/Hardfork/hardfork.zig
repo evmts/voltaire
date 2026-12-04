@@ -41,6 +41,10 @@
 //! - **AMSTERDAM** (upcoming): Amsterdam execution fork (Glamsterdam)
 //! - **BOGOTA** (upcoming): Bogotá execution fork (Hegotá: EIP-8141, EIP-8250, EIP-8288)
 
+/// DAO hard fork (EIP-779) constants: fork block, extra-data range, refund
+/// contract, and the drain list.
+pub const Dao = @import("Dao.zig");
+
 /// Ethereum hardfork identifiers.
 ///
 /// Hardforks represent protocol upgrades that change EVM behavior,

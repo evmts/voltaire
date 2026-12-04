@@ -35,6 +35,14 @@ pub fn build(b: *std.Build) void {
     build_options.addOption(bool, "with_rust", with_rust);
     const build_options_mod = build_options.createModule();
 
+    // Disk-backed StateBackend support in the state-manager module. When false,
+    // JournaledState's backend fields are `void` and every backend branch is
+    // comptime-dead, so light builds pay nothing for it.
+    const state_backend = b.option(bool, "state-backend", "Enable StateBackend (disk-backed state) support in state-manager (default: true)") orelse true;
+    const voltaire_build_options = b.addOptions();
+    voltaire_build_options.addOption(bool, "state_backend", state_backend);
+    const voltaire_build_options_mod = voltaire_build_options.createModule();
+
     // STEP 1: Verify vendored dependencies exist
     lib_build.checkVendoredDeps(b);
 
@@ -124,6 +132,7 @@ pub fn build(b: *std.Build) void {
     });
     state_manager_mod.addImport("primitives", primitives_mod);
     state_manager_mod.addImport("crypto", crypto_mod);
+    state_manager_mod.addImport("voltaire_build_options", voltaire_build_options_mod);
 
     // Blockchain module
     const blockchain_mod = b.addModule("blockchain", .{
@@ -781,7 +790,7 @@ pub fn build(b: *std.Build) void {
         const ts_native_target = b.resolveTargetQuery(.{});
 
         // Cross-platform native builds for distribution
-        addCrossPlatformNativeBuilds(b, with_rust, build_options_mod, primitives_mod, crypto_mod, state_manager_mod, blockchain_mod, c_kzg_lib, blst_lib, rust_crypto);
+        addCrossPlatformNativeBuilds(b, with_rust, build_options_mod, primitives_mod, crypto_mod, state_manager_mod, blockchain_mod, c_kzg_lib, blst_lib, rust_crypto, voltaire_build_options_mod);
         _ = addTypeScriptNativeBuild(b, ts_native_target, primitives_mod, crypto_mod, state_manager_mod, blockchain_mod, c_kzg_lib, blst_lib, rust_crypto);
     }
 
@@ -849,6 +858,7 @@ pub fn build(b: *std.Build) void {
     });
     wasm_state_manager_mod.addImport("primitives", wasm_primitives_mod);
     wasm_state_manager_mod.addImport("crypto", wasm_crypto_mod);
+    wasm_state_manager_mod.addImport("voltaire_build_options", voltaire_build_options_mod);
 
     const wasm_blockchain_mod = b.addModule("blockchain_wasm", .{
         .root_source_file = b.path("packages/voltaire-zig/src/blockchain/root.zig"),
@@ -1309,6 +1319,7 @@ fn addCrossPlatformNativeBuilds(
     c_kzg_lib: *std.Build.Step.Compile,
     blst_lib: *std.Build.Step.Compile,
     rust_crypto: ?RustCrypto,
+    voltaire_build_options_mod: *std.Build.Module,
 ) void {
     // These params are kept for API compatibility but not used for cross-compilation
     // Cross-compilation requires rebuilding all libraries for each target
@@ -1395,6 +1406,7 @@ fn addCrossPlatformNativeBuilds(
         });
         target_state_manager_mod.addImport("primitives", target_primitives_mod);
         target_state_manager_mod.addImport("crypto", target_crypto_mod);
+        target_state_manager_mod.addImport("voltaire_build_options", voltaire_build_options_mod);
 
         // Create target-specific blockchain module
         const target_blockchain_mod = b.addModule(b.fmt("blockchain_{s}", .{platform.name}), .{
