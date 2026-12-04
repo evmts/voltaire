@@ -36,6 +36,9 @@ const Address = primitives.Address;
 const JournaledState = @import("JournaledState.zig");
 const StateCache = @import("StateCache.zig");
 const ForkBackend = @import("ForkBackend.zig");
+const StateBackendMod = @import("StateBackend.zig");
+const StateBackend = StateBackendMod.StateBackend;
+const AccountPresence = StateBackendMod.AccountPresence;
 
 /// A live named snapshot: its ID and the checkpoint depth recorded just
 /// before its checkpoint was pushed. The snapshot's own checkpoint sits at
@@ -153,6 +156,74 @@ pub const StateManager = struct {
     /// Return whether `address` has been marked as having cleared storage.
     pub fn isStorageCleared(self: *const StateManager, address: Address) bool {
         return self.journaled_state.isStorageCleared(address);
+    }
+
+    // Persistent backend (requires -Dstate-backend=true, the default)
+
+    /// Attach a read-only persistent backend. See `JournaledState.attachBackend`.
+    pub fn attachBackend(self: *StateManager, backend: StateBackend) void {
+        self.journaled_state.attachBackend(backend);
+    }
+
+    /// Detach the persistent backend. See `JournaledState.detachBackend`.
+    pub fn detachBackend(self: *StateManager) void {
+        self.journaled_state.detachBackend();
+    }
+
+    /// Return whether a persistent backend is attached.
+    pub fn hasBackend(self: *const StateManager) bool {
+        return self.journaled_state.hasBackend();
+    }
+
+    /// Delete an account with a journaled tombstone. See `JournaledState.deleteAccount`.
+    pub fn deleteAccount(self: *StateManager, address: Address) !void {
+        try self.journaled_state.deleteAccount(address);
+    }
+
+    /// Return whether `address` carries a tombstone from `deleteAccount`.
+    pub fn isAccountDeleted(self: *const StateManager, address: Address) bool {
+        return self.journaled_state.isAccountDeleted(address);
+    }
+
+    /// Classify an account as `absent`, `empty`, or `non_empty`.
+    /// See `JournaledState.accountPresence`.
+    pub fn accountPresence(self: *StateManager, address: Address) !AccountPresence {
+        return try self.journaled_state.accountPresence(address);
+    }
+
+    /// Return whether `address` has any nonzero storage. See `JournaledState.hasStorage`.
+    pub fn hasStorage(self: *StateManager, address: Address) !bool {
+        return try self.journaled_state.hasStorage(address);
+    }
+
+    // Dirty tracking: what was written, never what was only read from a backend
+
+    pub fn dirtyAccounts(self: *StateManager) std.AutoHashMap(Address, StateCache.AccountState).Iterator {
+        return self.journaled_state.dirtyAccounts();
+    }
+
+    pub fn dirtyStorage(self: *StateManager) JournaledState.DirtyStorageIterator {
+        return self.journaled_state.dirtyStorage();
+    }
+
+    pub fn dirtyCode(self: *StateManager) std.AutoHashMap(Address, []const u8).Iterator {
+        return self.journaled_state.dirtyCode();
+    }
+
+    pub fn clearedStorageAccounts(self: *StateManager) std.AutoHashMap(Address, void).KeyIterator {
+        return self.journaled_state.clearedStorageAccounts();
+    }
+
+    pub fn deletedAccounts(self: *StateManager) std.AutoHashMap(Address, void).KeyIterator {
+        return self.journaled_state.deletedAccounts();
+    }
+
+    /// Drop the overlay, backend read caches, every checkpoint, and every
+    /// snapshot, keeping `backend` and `fork_backend` attached. Snapshot IDs
+    /// issued before the reset become invalid; new IDs keep increasing.
+    pub fn resetOverlay(self: *StateManager) void {
+        self.journaled_state.resetOverlay();
+        self.snapshots.clearRetainingCapacity();
     }
 
     // Checkpoint operations
@@ -747,4 +818,274 @@ test "StateManager - fork read-only accessors and markStorageCleared" {
     try std.testing.expectEqual(@as(usize, 0), manager.journaled_state.account_cache.count());
     try std.testing.expectEqual(@as(u256, 0x2710), try manager.getBalanceReadOnly(addr));
     try std.testing.expectEqual(@as(u256, 0xdead), try manager.getStorageReadOnly(addr, 1));
+}
+
+// StateBackend tests
+const state_backend_enabled = JournaledState.state_backend_enabled;
+
+test "StateManager backend - accessors read the backend without dirtying the overlay" {
+    if (comptime !state_backend_enabled) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+
+    var memory = StateBackendMod.MemoryBackend.init(allocator);
+    defer memory.deinit();
+    const addr = Address{ .bytes = [_]u8{0x11} ++ [_]u8{0} ** 19 };
+    const bytecode = [_]u8{ 0x60, 0x60, 0x60, 0x40 };
+    const code_hash = try memory.putCode(&bytecode);
+    try memory.putAccount(addr, .{
+        .nonce = 5,
+        .balance = 1000,
+        .code_hash = code_hash,
+        .storage_root = primitives.Hash.ZERO,
+    });
+    try memory.putStorage(addr, 42, 9999);
+
+    var manager = try StateManager.init(allocator, null);
+    defer manager.deinit();
+    try std.testing.expect(!manager.hasBackend());
+    manager.attachBackend(memory.backend());
+    try std.testing.expect(manager.hasBackend());
+
+    try manager.checkpoint();
+    try std.testing.expectEqual(@as(u256, 1000), try manager.getBalance(addr));
+    try std.testing.expectEqual(@as(u64, 5), try manager.getNonce(addr));
+    try std.testing.expectEqual(@as(u256, 9999), try manager.getStorage(addr, 42));
+    try std.testing.expectEqualSlices(u8, &bytecode, try manager.getCode(addr));
+    try std.testing.expectEqual(@as(u256, 1000), try manager.getBalanceReadOnly(addr));
+    try std.testing.expectEqual(@as(u64, 5), try manager.getNonceReadOnly(addr));
+    try std.testing.expectEqual(@as(u256, 9999), try manager.getStorageReadOnly(addr, 42));
+    try std.testing.expectEqualSlices(u8, &bytecode, try manager.getCodeReadOnly(addr));
+    try std.testing.expectEqual(AccountPresence.non_empty, try manager.accountPresence(addr));
+    try std.testing.expect(try manager.hasStorage(addr));
+
+    var accounts = manager.dirtyAccounts();
+    try std.testing.expect(accounts.next() == null);
+    var storage = manager.dirtyStorage();
+    try std.testing.expect(storage.next() == null);
+    var code = manager.dirtyCode();
+    try std.testing.expect(code.next() == null);
+    var cleared = manager.clearedStorageAccounts();
+    try std.testing.expect(cleared.next() == null);
+    var deleted = manager.deletedAccounts();
+    try std.testing.expect(deleted.next() == null);
+    try std.testing.expectEqual(@as(usize, 0), manager.journaled_state.account_cache.undo_log.items.len);
+    try std.testing.expectEqual(@as(usize, 0), manager.journaled_state.storage_cache.undo_log.items.len);
+    try std.testing.expectEqual(@as(usize, 0), manager.journaled_state.contract_cache.undo_log.items.len);
+    manager.commit();
+
+    manager.detachBackend();
+    try std.testing.expect(!manager.hasBackend());
+    try std.testing.expectEqual(@as(u256, 0), try manager.getBalance(addr));
+}
+
+test "StateManager backend - setBalance and setNonce preserve the rest of a backend account" {
+    if (comptime !state_backend_enabled) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+
+    var memory = StateBackendMod.MemoryBackend.init(allocator);
+    defer memory.deinit();
+    const addr = Address{ .bytes = [_]u8{0x12} ++ [_]u8{0} ** 19 };
+    const bytecode = [_]u8{ 0x60, 0x0d };
+    const code_hash = try memory.putCode(&bytecode);
+    try memory.putAccount(addr, .{
+        .nonce = 5,
+        .balance = 1000,
+        .code_hash = code_hash,
+        .storage_root = primitives.Hash.ZERO,
+    });
+
+    var manager = try StateManager.init(allocator, null);
+    defer manager.deinit();
+    manager.attachBackend(memory.backend());
+
+    try manager.setBalance(addr, 2000);
+    try std.testing.expectEqual(@as(u256, 2000), try manager.getBalance(addr));
+    try std.testing.expectEqual(@as(u64, 5), try manager.getNonce(addr));
+    try manager.setNonce(addr, 6);
+    try std.testing.expectEqual(@as(u256, 2000), try manager.getBalance(addr));
+    try std.testing.expectEqual(@as(u64, 6), try manager.getNonce(addr));
+    // The code hash carried over, so the backend bytecode still resolves
+    try std.testing.expectEqualSlices(u8, &bytecode, try manager.getCode(addr));
+
+    // Exactly one dirty account, no dirty code or storage
+    var count: usize = 0;
+    var accounts = manager.dirtyAccounts();
+    while (accounts.next()) |entry| {
+        count += 1;
+        try std.testing.expectEqualSlices(u8, &code_hash, &entry.value_ptr.code_hash);
+    }
+    try std.testing.expectEqual(@as(usize, 1), count);
+    var code = manager.dirtyCode();
+    try std.testing.expect(code.next() == null);
+    var storage = manager.dirtyStorage();
+    try std.testing.expect(storage.next() == null);
+}
+
+test "StateManager backend - deleteAccount is undone by revert and revertToSnapshot, kept by commit" {
+    if (comptime !state_backend_enabled) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+
+    var memory = StateBackendMod.MemoryBackend.init(allocator);
+    defer memory.deinit();
+    const addr = Address{ .bytes = [_]u8{0x13} ++ [_]u8{0} ** 19 };
+    try memory.putAccount(addr, .{
+        .nonce = 1,
+        .balance = 777,
+        .code_hash = primitives.Hash.ZERO,
+        .storage_root = primitives.Hash.ZERO,
+    });
+    try memory.putStorage(addr, 1, 0x111);
+
+    var manager = try StateManager.init(allocator, null);
+    defer manager.deinit();
+    manager.attachBackend(memory.backend());
+
+    // revert
+    try manager.checkpoint();
+    try manager.deleteAccount(addr);
+    try std.testing.expect(manager.isAccountDeleted(addr));
+    try std.testing.expectEqual(@as(u256, 0), try manager.getBalance(addr));
+    try std.testing.expectEqual(@as(u256, 0), try manager.getStorage(addr, 1));
+    try std.testing.expectEqual(AccountPresence.absent, try manager.accountPresence(addr));
+    try std.testing.expect(!try manager.hasStorage(addr));
+    manager.revert();
+    try std.testing.expect(!manager.isAccountDeleted(addr));
+    try std.testing.expectEqual(@as(u256, 777), try manager.getBalance(addr));
+    try std.testing.expectEqual(@as(u256, 0x111), try manager.getStorage(addr, 1));
+
+    // revertToSnapshot through a nested snapshot
+    const outer = try manager.snapshot();
+    try manager.setBalance(addr, 888);
+    _ = try manager.snapshot();
+    try manager.deleteAccount(addr);
+    try std.testing.expectEqual(@as(u256, 0), try manager.getBalance(addr));
+    try manager.revertToSnapshot(outer);
+    try std.testing.expect(!manager.isAccountDeleted(addr));
+    try std.testing.expectEqual(@as(u256, 777), try manager.getBalance(addr));
+
+    // setBalance after a delete starts from the empty account, not the disk one
+    try manager.checkpoint();
+    try manager.deleteAccount(addr);
+    try manager.setBalance(addr, 5);
+    try std.testing.expectEqual(@as(u256, 5), try manager.getBalance(addr));
+    try std.testing.expectEqual(@as(u64, 0), try manager.getNonce(addr));
+    manager.revert();
+    try std.testing.expectEqual(@as(u64, 1), try manager.getNonce(addr));
+
+    // commit
+    try manager.checkpoint();
+    try manager.deleteAccount(addr);
+    manager.commit();
+    try std.testing.expect(manager.isAccountDeleted(addr));
+    try std.testing.expectEqual(@as(u256, 0), try manager.getBalance(addr));
+    var deleted = manager.deletedAccounts();
+    try std.testing.expectEqualSlices(u8, &addr.bytes, &deleted.next().?.bytes);
+    try std.testing.expect(deleted.next() == null);
+}
+
+test "StateManager backend - resetOverlay keeps the backend and invalidates snapshots" {
+    if (comptime !state_backend_enabled) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+
+    var memory = StateBackendMod.MemoryBackend.init(allocator);
+    defer memory.deinit();
+    const addr = Address{ .bytes = [_]u8{0x14} ++ [_]u8{0} ** 19 };
+    const other = Address{ .bytes = [_]u8{0x15} ++ [_]u8{0} ** 19 };
+    try memory.putAccount(addr, .{
+        .nonce = 1,
+        .balance = 100,
+        .code_hash = primitives.Hash.ZERO,
+        .storage_root = primitives.Hash.ZERO,
+    });
+    try memory.putStorage(addr, 1, 0x111);
+
+    var manager = try StateManager.init(allocator, null);
+    defer manager.deinit();
+    manager.attachBackend(memory.backend());
+
+    const snap0 = try manager.snapshot();
+    try manager.setBalance(addr, 200);
+    try manager.setStorage(addr, 1, 0x999);
+    try manager.setCode(other, &.{ 0x01, 0x02 });
+    const snap1 = try manager.snapshot();
+    try manager.markStorageCleared(addr);
+    try manager.deleteAccount(other);
+
+    // Simulate the persisting caller flushing the block to the backend
+    try memory.putAccount(addr, .{
+        .nonce = 1,
+        .balance = 200,
+        .code_hash = primitives.Hash.ZERO,
+        .storage_root = primitives.Hash.ZERO,
+    });
+    manager.resetOverlay();
+
+    try std.testing.expect(manager.hasBackend());
+    try std.testing.expectEqual(@as(usize, 0), manager.getCheckpointDepth());
+    try std.testing.expectEqual(@as(usize, 0), manager.snapshots.items.len);
+    try std.testing.expectError(error.InvalidSnapshot, manager.revertToSnapshot(snap1));
+    try std.testing.expectError(error.InvalidSnapshot, manager.revertToSnapshot(snap0));
+
+    var accounts = manager.dirtyAccounts();
+    try std.testing.expect(accounts.next() == null);
+    var storage = manager.dirtyStorage();
+    try std.testing.expect(storage.next() == null);
+    var code = manager.dirtyCode();
+    try std.testing.expect(code.next() == null);
+    var cleared = manager.clearedStorageAccounts();
+    try std.testing.expect(cleared.next() == null);
+    var deleted = manager.deletedAccounts();
+    try std.testing.expect(deleted.next() == null);
+
+    // Reads come from the backend's new committed state, not a stale read cache
+    try std.testing.expectEqual(@as(u256, 200), try manager.getBalance(addr));
+    try std.testing.expectEqual(@as(u256, 0x111), try manager.getStorage(addr, 1));
+    try std.testing.expect(!manager.isStorageCleared(addr));
+    try std.testing.expect(!manager.isAccountDeleted(other));
+
+    // New snapshots get fresh IDs and work normally
+    const snap2 = try manager.snapshot();
+    try std.testing.expect(snap2 > snap1);
+    try manager.setBalance(addr, 300);
+    try manager.revertToSnapshot(snap2);
+    try std.testing.expectEqual(@as(u256, 200), try manager.getBalance(addr));
+}
+
+test "StateManager - presence, hasStorage, dirty iterators, and resetOverlay work without a backend" {
+    // Runs in both -Dstate-backend modes
+    const allocator = std.testing.allocator;
+    var manager = try StateManager.init(allocator, null);
+    defer manager.deinit();
+
+    const addr = Address{ .bytes = [_]u8{0x16} ++ [_]u8{0} ** 19 };
+    try std.testing.expect(!manager.hasBackend());
+    try std.testing.expect(!manager.isAccountDeleted(addr));
+    try std.testing.expectEqual(AccountPresence.absent, try manager.accountPresence(addr));
+    try std.testing.expect(!try manager.hasStorage(addr));
+
+    const snap = try manager.snapshot();
+    try manager.setBalance(addr, 1);
+    try manager.setStorage(addr, 3, 4);
+    try manager.setCode(addr, &.{0x00});
+    try std.testing.expectEqual(AccountPresence.non_empty, try manager.accountPresence(addr));
+    try std.testing.expect(try manager.hasStorage(addr));
+
+    var accounts = manager.dirtyAccounts();
+    try std.testing.expect(accounts.next() != null);
+    try std.testing.expect(accounts.next() == null);
+    var storage = manager.dirtyStorage();
+    const entry = storage.next().?;
+    try std.testing.expectEqual(@as(u256, 3), entry.slot);
+    try std.testing.expectEqual(@as(u256, 4), entry.value);
+    try std.testing.expect(storage.next() == null);
+    var code = manager.dirtyCode();
+    try std.testing.expect(code.next() != null);
+    try std.testing.expect(code.next() == null);
+
+    manager.resetOverlay();
+    try std.testing.expectEqual(@as(usize, 0), manager.getCheckpointDepth());
+    try std.testing.expectError(error.InvalidSnapshot, manager.revertToSnapshot(snap));
+    try std.testing.expectEqual(AccountPresence.absent, try manager.accountPresence(addr));
+    try std.testing.expect(!try manager.hasStorage(addr));
+    try std.testing.expectEqual(@as(u256, 0), try manager.getBalance(addr));
 }

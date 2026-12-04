@@ -1132,7 +1132,7 @@ test "StateCache - revert allocates nothing under zero-budget FailingAllocator" 
     _ = contracts.delete(addr1);
     try contracts.put(addr3, &.{ 0x60, 0x03 });
     contracts.clear();
-    try contracts.put(addr2, &.{ 0xfe });
+    try contracts.put(addr2, &.{0xfe});
 
     try cleared.mark(addr2);
     cleared.clear();

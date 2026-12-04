@@ -40,6 +40,10 @@
 //! - **OSAKA** (December 2025): ModExp improvements and RLP block size limit
 //! - **AMSTERDAM** (upcoming): Amsterdam execution fork (Glamsterdam)
 
+/// DAO hard fork (EIP-779) constants: fork block, extra-data range, refund
+/// contract, and the drain list.
+pub const Dao = @import("Dao.zig");
+
 /// Ethereum hardfork identifiers.
 ///
 /// Hardforks represent protocol upgrades that change EVM behavior,

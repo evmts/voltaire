@@ -9,6 +9,7 @@
 //! ## Components
 //! - StateCache: Per-type caching (accounts, storage, contracts) with journaling
 //! - ForkBackend: Remote state fetcher with async request/continue bridge
+//! - StateBackend: Read-only persistent (disk-backed) state source vtable
 //! - JournaledState: Dual-cache orchestrator
 //! - StateManager: Main public API
 //! - ReceiptManager: Receipt store indexed by block and tx hash, with log filtering
@@ -31,6 +32,7 @@
 
 const StateCache = @import("StateCache.zig");
 const ForkBackendMod = @import("ForkBackend.zig");
+const StateBackendMod = @import("StateBackend.zig");
 const JournaledStateMod = @import("JournaledState.zig");
 const StateManagerMod = @import("StateManager.zig");
 const ReceiptManagerMod = @import("ReceiptManager.zig");
@@ -50,8 +52,18 @@ pub const CacheConfig = ForkBackendMod.CacheConfig;
 pub const Transport = ForkBackendMod.Transport;
 pub const RpcClient = ForkBackendMod.RpcClient;
 
+// Re-export StateBackend
+pub const StateBackend = StateBackendMod.StateBackend;
+pub const StateBackendError = StateBackendMod.Error;
+pub const AccountPresence = StateBackendMod.AccountPresence;
+pub const MemoryStateBackend = StateBackendMod.MemoryBackend;
+/// Whether StateBackend support is compiled in (`-Dstate-backend`).
+pub const state_backend_enabled = JournaledStateMod.state_backend_enabled;
+
 // Re-export JournaledState
 pub const JournaledState = JournaledStateMod.JournaledState;
+pub const DirtyStorageEntry = JournaledStateMod.DirtyStorageEntry;
+pub const DirtyStorageIterator = JournaledStateMod.DirtyStorageIterator;
 
 // Re-export StateManager
 pub const StateManager = StateManagerMod.StateManager;
@@ -67,6 +79,7 @@ test {
     // Run all tests in submodules
     _ = StateCache;
     _ = ForkBackendMod;
+    _ = StateBackendMod;
     _ = JournaledStateMod;
     _ = StateManagerMod;
     _ = ReceiptManagerMod;
