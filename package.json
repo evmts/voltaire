@@ -9,7 +9,7 @@
 		"build:zig": "zig build",
 		"test": "pnpm -r test",
 		"test:run": "pnpm -r test:run",
-		"format": "zig build format && pnpm -r format",
+		"format": "zig fmt build.zig packages/voltaire-zig/src packages/voltaire-zig/lib packages/voltaire-zig/examples && pnpm -r format",
 		"lint": "pnpm -r lint",
 		"typecheck": "pnpm -r typecheck",
 		"clean": "rm -rf zig-out .zig-cache target && pnpm -r clean",

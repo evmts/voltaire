@@ -246,6 +246,7 @@ bubblesort_bytecode.txt
 /native/
 dist/
 scripts/*.js
+scripts/dist-*/
 
 # Documentation build artifacts
 .astro/
