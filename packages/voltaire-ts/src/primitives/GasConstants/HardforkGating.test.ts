@@ -26,6 +26,7 @@ const ORDER: Gas.HardforkName[] = [
 	"prague",
 	"osaka",
 	"amsterdam",
+	"bogota",
 ];
 
 /** Forks that the old Cancun-ending allowlists did not know. */
@@ -34,9 +35,12 @@ const POST_CANCUN: Gas.Hardfork[] = [
 	"osaka",
 	"amsterdam",
 	"glamsterdam",
+	"bogota",
+	"hegota",
 	Hardfork.PRAGUE,
 	Hardfork.OSAKA,
 	Hardfork.AMSTERDAM,
+	Hardfork.BOGOTA,
 	Hardfork.DEFAULT,
 ];
 

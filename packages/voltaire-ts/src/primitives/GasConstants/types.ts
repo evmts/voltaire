@@ -3,7 +3,7 @@ import type { HardforkType } from "../Hardfork/HardforkType.js";
 /**
  * Canonical hardfork names and their accepted aliases
  * (`paris` = `merge`, `constantinoplefix` = `petersburg`,
- * `glamsterdam` = `amsterdam`).
+ * `glamsterdam` = `amsterdam`, `hegota` = `bogota`).
  */
 export type HardforkName =
 	| "frontier"
@@ -28,7 +28,9 @@ export type HardforkName =
 	| "prague"
 	| "osaka"
 	| "amsterdam"
-	| "glamsterdam";
+	| "glamsterdam"
+	| "bogota"
+	| "hegota";
 
 /**
  * Ethereum hardfork identifier: a hardfork name or a branded
