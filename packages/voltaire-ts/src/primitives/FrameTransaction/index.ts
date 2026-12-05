@@ -193,7 +193,11 @@ function codeToMode(code: number): FrameModeName {
 
 function create(input: FrameTransactionInput): FrameTransactionData {
 	assertUnsignedRange("chainId", input.chainId, MAX_U64);
-	assertUnsignedRange("maxPriorityFeePerGas", input.maxPriorityFeePerGas, MAX_U256);
+	assertUnsignedRange(
+		"maxPriorityFeePerGas",
+		input.maxPriorityFeePerGas,
+		MAX_U256,
+	);
 	assertUnsignedRange("maxFeePerGas", input.maxFeePerGas, MAX_U256);
 	validateAddress(input.sender);
 	if (input.frames.length === 0 || input.frames.length > MAX_FRAMES) {
@@ -320,7 +324,9 @@ function deserialize(bytes: Uint8Array): FrameTransactionData {
 			throw new RangeError("Invalid EIP-8141 frame tuple field types");
 		}
 		if (t.value.length !== 20) {
-			throw new RangeError("Invalid frame target length in EIP-8141 transaction");
+			throw new RangeError(
+				"Invalid frame target length in EIP-8141 transaction",
+			);
 		}
 		return {
 			mode: codeToMode(Number(minimalBytesToBigint(m.value))),

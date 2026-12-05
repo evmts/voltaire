@@ -142,10 +142,13 @@ describe("EIP-8141 FrameTransaction, EIP-8250 Keyed Nonces, EIP-8288 Claims, and
 			0xdd, // list of 29 bytes: 1 + 1 + 21 + 1 + 1 + 3 + 1 = 29
 			0x00, // NON-CANONICAL integer 0 (should be 0x80)
 			0x80, // keyedNonce = 0
-			0x94, ...new Uint8Array(20), // sender
+			0x94,
+			...new Uint8Array(20), // sender
 			0x80, // maxPriorityFeePerGas = 0
 			0x80, // maxFeePerGas = 0
-			0xc2, 0xc1, 0x80, // frames placeholder
+			0xc2,
+			0xc1,
+			0x80, // frames placeholder
 			0xc0, // empty claims
 		]);
 		const nonCanonical = new Uint8Array(1 + nonCanonicalBody.length);

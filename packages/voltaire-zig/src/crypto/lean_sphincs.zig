@@ -91,7 +91,7 @@ const Adrs = struct {
 fn deriveDomainSeed(pk_seed: *const [N]u8, preset: Preset) [N]u8 {
     var h = Keccak256.init(.{});
     h.update("LEANSPHINCS-V2-SEED");
-    h.update(&[_]u8{@intFromEnum(preset)});
+    h.update(&[_]u8{@backingInt(preset)});
     h.update(pk_seed);
     var out: [32]u8 = undefined;
     h.final(&out);
@@ -137,7 +137,7 @@ fn prfKey(sk_seed: *const [N]u8, pk_seed: *const [N]u8, adrs: Adrs) [N]u8 {
 fn prfMsg(sk_prf: *const [N]u8, opt_rand: *const [N]u8, msg: []const u8, preset: Preset) [N]u8 {
     var h = Keccak256.init(.{});
     h.update("LEANSPHINCS-R2");
-    h.update(&[_]u8{@intFromEnum(preset)});
+    h.update(&[_]u8{@backingInt(preset)});
     h.update(sk_prf);
     h.update(opt_rand);
     h.update(msg);
@@ -152,7 +152,7 @@ fn hMsgExpand(r: *const [N]u8, pk_seed: *const [N]u8, pk_root: *const [N]u8, msg
     while (offset < out.len) : (counter += 1) {
         var h = Keccak256.init(.{});
         h.update("LEANSPHINCS-M2");
-        h.update(&[_]u8{@intFromEnum(preset)});
+        h.update(&[_]u8{@backingInt(preset)});
         h.update(r);
         h.update(pk_seed);
         h.update(pk_root);

@@ -75,6 +75,16 @@ zig fetch --save git+https://github.com/evmts/voltaire
 
 The Zig core compiles out of the box with **only Zig 0.17.1** (pure-Zig BN254 + `blst` + `c-kzg-4844` + ARMv8.2/portable Keccak). Optional Rust `arkworks` / `keccak-asm` wrappers remain available via `-Dwith-rust=true`.
 
+## Post-Quantum Cryptography & Hegotá (EIP-8141)
+
+Voltaire ships production post-quantum cryptography and `Hardfork.BOGOTA` (`EIP-8141`, `EIP-8250`, `EIP-8288`) across both TypeScript (`@tevm/voltaire`) and Zig (`packages/voltaire-zig`):
+
+- **FIPS-204 `ML-DSA` (`44`, `65`, `87`)** & **FIPS-203 `ML-KEM` (`512`, `768`, `1024`)**
+- **Keccak-256 `LeanSphincs` V2 (`128f` / `128s`)** — 128-bit stateless hash-based signatures, byte-identical between Zig and TypeScript
+- **`FrameTransaction` & `Eip8288Claim`** — EIP-8141 Type `0x06` RLP serialization, EIP-8250 keyed nonces, and canonical `VERIFY`-masked signing hashes
+
+See [**Post-Quantum Cryptography Docs**](packages/voltaire-ts/docs/crypto/post-quantum/index.mdx).
+
 ## C FFI Recipes (C, C++, Rust, Go, Python, Swift)
 
 Download a prebuilt release tarball (`libprimitives_c`, `primitives.h`, `voltaire.pc`) from GitHub Releases or build from source:
