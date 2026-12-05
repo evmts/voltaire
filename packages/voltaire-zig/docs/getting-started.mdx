@@ -1,17 +1,16 @@
 ---
 title: Getting Started
-description: Install Voltaire in a Zig 0.15 project, wire modules in build.zig, and run tests.
+description: Install Voltaire in a Zig 0.17.1 project, wire modules in build.zig, and run tests.
 ---
 
-Voltaire declares `.minimum_zig_version = "0.15.1"` in `build.zig.zon`. Follow these steps to add Voltaire to a Zig project and verify your build.
+Voltaire declares `.minimum_zig_version = "0.17.1"` in `build.zig.zon`. Follow these steps to add Voltaire to a Zig project and verify your build.
 
 ## Prerequisites
 
 | Requirement | Version / Role |
 | :--- | :--- |
-| Zig | `0.15.1` or newer (tested with `0.15.2`) |
-| Rust (`cargo`) | Required by `build.zig` to compile `crypto_wrappers` (`bn254` arkworks + `keccak` FFI) |
-| C toolchain | Required to compile vendored `blst` and `c-kzg-4844` static libraries |
+| Zig | `0.17.1` or newer (compiles pure-Zig BN254/Keccak plus vendored `blst` and `c-kzg-4844` directly) |
+| Rust (`cargo`) | Optional — only required if opting into `-Dwith-rust=true` (`arkworks` BN254 + `keccak-asm`) |
 
 ## Installation
 
@@ -26,7 +25,7 @@ zig fetch --save=voltaire https://github.com/evmts/voltaire/archive/refs/heads/m
 .{
     .name = .my_eth_app,
     .version = "0.1.0",
-    .minimum_zig_version = "0.15.1",
+    .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .voltaire = .{
             .url = "https://github.com/evmts/voltaire/archive/refs/heads/main.tar.gz",
@@ -202,4 +201,4 @@ zig build -Dwith-c-api=true
 | Crypto | [secp256k1](/crypto/secp256k1) | ECDSA recovery, verification, curve point arithmetic |
 | EVM | [EVM & Precompiles](/evm) | 20 hardfork-gated precompiles and `Evm(config)` core |
 | Internals | [Architecture](/dev/architecture) | Build graph, vendored C/Rust crypto, C FFI, WASM |
-| Internals | [Zig 0.15 Patterns](/dev/zig-patterns) | Allocator conventions, unmanaged `ArrayList`, error unions |
+| Internals | [Zig 0.17 Patterns](/dev/zig-patterns) | Allocator conventions, unmanaged `ArrayList`, error unions |

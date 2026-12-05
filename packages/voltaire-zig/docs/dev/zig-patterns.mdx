@@ -1,9 +1,9 @@
 ---
-title: Zig 0.15 Patterns
-description: Allocator ownership rules, Zig 0.15 unmanaged ArrayList API, comptime validation, error unions, and testing conventions in Voltaire.
+title: Zig 0.17 Patterns
+description: Allocator ownership rules, Zig 0.17 unmanaged ArrayList API, comptime validation, error unions, and testing conventions in Voltaire.
 ---
 
-Voltaire targets Zig `0.15.1`+ (tested on `0.15.2`). This guide documents the idioms enforced across `packages/voltaire-zig/src/`.
+Voltaire targets Zig `0.17.1`+. This guide documents the idioms enforced across `packages/voltaire-zig/src/`.
 
 ## Allocator Ownership Matrix
 
@@ -57,13 +57,13 @@ var fba = std.heap.FixedBufferAllocator.init(&buf);
 const contract = try primitives.Address.calculateCreateAddress(fba.allocator(), deployer, nonce);
 ```
 
-## Zig 0.15 Unmanaged `ArrayList`
+## Zig 0.17 Unmanaged `ArrayList`
 
-Zig 0.15 defaults `std.ArrayList(T)` to the unmanaged representation. Initialize with `.{}` (or `std.ArrayList(T){}`) and pass `allocator` to every mutating call and `deinit`:
+Zig 0.17 defaults `std.ArrayList(T)` to the unmanaged representation. Initialize with `.empty` (`std.ArrayList(T).empty`) and pass `allocator` to every mutating call and `deinit`:
 
 ```zig
-// Zig 0.15 API
-var list = std.ArrayList(u8){};
+// Zig 0.17 API
+var list = std.ArrayList(u8).empty;
 defer list.deinit(allocator);
 
 try list.append(allocator, 0x60);
@@ -73,7 +73,7 @@ defer allocator.free(owned);
 ```
 
 <Note>
-Legacy `std.ArrayList(u8).init(allocator)` is removed in Zig 0.15. If a managed list is required for interoperability, use `std.array_list.AlignedManaged(u8, null).init(allocator)`, though new code should prefer unmanaged `std.ArrayList(T){}`.
+Legacy `std.ArrayList(u8).init(allocator)` and `std.ArrayList(u8){}` do not compile in Zig 0.17.1; always initialize unmanaged lists with `std.ArrayList(T).empty`.
 </Note>
 
 ## Comptime Validation

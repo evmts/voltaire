@@ -21,7 +21,7 @@ Smithers Cloud Land (person-approved Change)
         │           └──▶ Builds WASM + TS -> verify-packaging --load -> npm publish --provenance
         ├──▶ Docs Publishing (voltaire.tevm.sh via Mintlify + docs-check workflow + docs-publish flow)
         ├──▶ Playground Deploy (playground.tevm.sh via .github/workflows/deploy-playground.yml)
-        └──▶ Wiki & Feed Refresh (.smithers/flows/wiki-refresh/flow.ts -> smithers.sh feeds)
+        └──▶ Wiki & Feed Refresh (.smithers/flows/docs-publish/flow.ts -> smithers.sh feeds)
 ```
 
 ## Release Safety Gates

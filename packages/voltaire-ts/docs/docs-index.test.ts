@@ -209,3 +209,25 @@ describe("Osaka / Amsterdam docs parity", () => {
 		}
 	});
 });
+
+describe("Post-Quantum & Bogotá (Hegotá) docs parity", () => {
+	it("crypto/post-quantum/index exists, is in nav, and is in llms.txt", () => {
+		const page = "crypto/post-quantum/index";
+		expect(pageExists(tsDocs, page)).toBe(true);
+		expect(navPages(tsDocs)).toContain(page);
+		const links = markdownLinks(llms(tsDocs)).map((p) => p.slice(1));
+		expect(links).toContain("crypto/post-quantum");
+	});
+
+	it("hardfork docs document AMSTERDAM and BOGOTA (Hegotá)", () => {
+		for (const f of ["index.mdx", "hardforks.mdx"]) {
+			const text = readFileSync(
+				join(tsDocs, "primitives/hardfork", f),
+				"utf8",
+			);
+			expect(text, f).toContain("AMSTERDAM");
+			expect(text, f).toContain("BOGOTA");
+			expect(text, f).toContain("EIP-8141");
+		}
+	});
+});

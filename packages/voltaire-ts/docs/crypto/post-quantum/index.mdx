@@ -12,7 +12,7 @@ Voltaire provides production post-quantum cryptography across both TypeScript (`
 | **ML-DSA** (`44`, `65`, `87`) | NIST FIPS-204 lattice digital signatures (wallets, passkeys, `EIP-8051`/`8355`) | `MlDsa`, `MlDsa44`, `MlDsa65`, `MlDsa87` | `crypto.ml_dsa` (`std.crypto.sign.mldsa`) |
 | **ML-KEM** (`512`, `768`, `1024`) | NIST FIPS-203 lattice key encapsulation (keystores, P2P transport) | `MlKem`, `MlKem512`, `MlKem768`, `MlKem1024` | `crypto.ml_kem` (`std.crypto.kem.ml_kem`) |
 | **LeanSphincs** | Keccak-256 stateless hash-based signatures (WOTS+/XMSS/FORS, `sig.golf` / `EIP-8141`) | `LeanSphincs` (`LEAN_SPHINCS_128F`, `LEAN_SPHINCS_128S`) | `crypto.lean_sphincs` (byte-identical to TS) |
-| **EIP-8141 Frame Tx** | Type `0x06` native account abstraction + `EIP-8250` keyed nonces + `EIP-8288` claims | `FrameTransaction`, `Eip8288Claim`, `Hardfork.BOGOTA` | `primitives.transaction`, `primitives.Hardfork.BOGOTA` |
+| **EIP-8141 Frame Tx** | Type `0x06` native account abstraction + `EIP-8250` keyed nonces + `EIP-8288` claims | `FrameTransaction`, `Eip8288Claim`, `Hardfork.BOGOTA` | `primitives.Hardfork.BOGOTA`, `primitives.Eips` (`8141`, `8250`, `8288`) |
 
 ## ML-DSA (FIPS-204)
 
@@ -84,16 +84,23 @@ const encoded = FrameTransaction.serialize(frameTx); // 0x06 || RLP(...)
 ## Zig API
 
 ```zig
-const voltaire = @import("voltaire");
+const std = @import("std");
+const crypto = @import("crypto");
 
 // FIPS-204 ML-DSA-44
-const kp = try voltaire.crypto.ml_dsa.MLDSA44.keyGenFromSeed(seed);
-const sig = try voltaire.crypto.ml_dsa.MLDSA44.sign("hello", kp.secret_key, "ctx");
-try std.testing.expect(voltaire.crypto.ml_dsa.MLDSA44.verify(sig, "hello", kp.public_key, "ctx"));
+const kp = crypto.ml_dsa.MLDSA44.keyGenFromSeed(seed);
+const sig = try crypto.ml_dsa.MLDSA44.sign("hello", &kp.secret_key, "ctx", null);
+try std.testing.expect(crypto.ml_dsa.MLDSA44.verify(&sig, "hello", &kp.public_key, "ctx"));
+
+// FIPS-203 ML-KEM-768
+const kem_kp = try crypto.ml_kem.MLKem768.keyGenFromSeed(kem_seed);
+const enc = try crypto.ml_kem.MLKem768.encapsDeterministic(&kem_kp.public_key, &encaps_seed);
+const shared = try crypto.ml_kem.MLKem768.decaps(&enc.ciphertext, &kem_kp.secret_key);
+try std.testing.expectEqualSlices(u8, &enc.shared_secret, &shared);
 
 // Keccak-256 LeanSphincs
-const sphincs_kp = voltaire.crypto.lean_sphincs.keyGenFromSeed(seed48, .fast_128);
-const sphincs_sig = try voltaire.crypto.lean_sphincs.sign(allocator, "hello", sphincs_kp.secret_key, .fast_128);
+const sphincs_kp = crypto.lean_sphincs.keyGenFromSeed(seed48, .fast_128);
+const sphincs_sig = try crypto.lean_sphincs.sign(allocator, "hello", &sphincs_kp.secret_key, .fast_128, null);
 defer allocator.free(sphincs_sig);
-try std.testing.expect(voltaire.crypto.lean_sphincs.verify(sphincs_sig, "hello", sphincs_kp.public_key, .fast_128));
+try std.testing.expect(crypto.lean_sphincs.verify(sphincs_sig, "hello", &sphincs_kp.public_key, .fast_128));
 ```

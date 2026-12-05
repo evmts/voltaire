@@ -45,6 +45,7 @@ export const CANCUN: BrandedHardfork
 export const PRAGUE: BrandedHardfork
 export const OSAKA: BrandedHardfork
 export const AMSTERDAM: BrandedHardfork
+export const BOGOTA: BrandedHardfork
 
 export const DEFAULT: BrandedHardfork  // OSAKA
 ```
@@ -443,6 +444,34 @@ Activated on mainnet at timestamp `1764798551` (Dec 3, 2025 21:49:11 UTC, epoch 
 **Status:** Current default hardfork
 
 **Impact:** Raises blob throughput through BPO forks and adds native P-256 (passkey) signature verification
+
+---
+
+### AMSTERDAM (Upcoming)
+
+**Glamsterdam execution fork** (alias: `"glamsterdam"`).
+
+**Key Features:**
+- **EIP-7732**: Enshrined Proposer-Builder Separation (ePBS) — `ExecutionPayloadBid`
+- **EIP-7928**: Block-Level Access Lists (`BlockAccessList`)
+- **EIP-8037 / EIP-8038**: Two-dimensional state gas and state access repricing constants
+
+**Status:** Upcoming (not yet activated on mainnet)
+
+---
+
+### BOGOTA (Upcoming)
+
+**Hegotá execution fork** (alias: `"hegota"`).
+
+**Key Features:**
+- **EIP-8141**: Type `0x06` Frame Transactions (`FrameTransaction`) with canonical `VERIFY`-masked signing hashes
+- **EIP-8250**: 256-bit keyed nonces (`192`-bit `nonceKey` + `64`-bit `sequence`) for parallel transaction lanes
+- **EIP-8288**: Canonical 65-byte aggregation claims (`Eip8288Claim`)
+
+See [Post-Quantum Cryptography & Hegotá](/crypto/post-quantum) for `FrameTransaction`, `Eip8288Claim`, `ML-DSA`, `ML-KEM`, and `LeanSphincs` usage.
+
+**Status:** Upcoming (not yet activated on mainnet)
 
 ---
 

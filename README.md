@@ -113,7 +113,7 @@ Machine-readable indexes: [`voltaire.tevm.sh/llms.txt`](https://voltaire.tevm.sh
 
 ## Dependencies
 
-- **TypeScript:** `@noble/curves`, `@noble/hashes`, `@noble/ciphers`, `@scure/bip32`, `@scure/bip39`, `@adraffy/ens-normalize`, `abitype` (optional peer) — zero `ox`, zero `@tevm/chains`, zero UI deps
+- **TypeScript:** `@noble/curves`, `@noble/hashes`, `@noble/ciphers`, `@noble/post-quantum`, `@scure/bip32`, `@scure/bip39`, `@adraffy/ens-normalize`, `abitype` (optional peer) — zero `ox`, zero `@tevm/chains`, zero UI deps
 - **Native / WASM (default, zero Rust):** `blst`, `c-kzg-4844` (plus optional `-Dwith-rust=true` for `ark-bn254` / `ark-bls12-381` / `keccak-asm`)
 
 ## Links

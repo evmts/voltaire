@@ -107,12 +107,13 @@ Ethereum primitives and cryptography library for TypeScript and Zig. Multi-langu
 - [State](/primitives/state): State trie utilities
 - [State Root](/primitives/state-root): Merkle Patricia Trie state root hash
 
-### Osaka and Amsterdam
+### Osaka, Amsterdam, and Bogotá (Hegotá)
 - [Osaka (Fusaka)](/primitives/hardfork/osaka): Osaka activation (timestamp 1764798551), included EIPs, BPO blob schedule; `Hardfork.DEFAULT` is `OSAKA`
 - [Blob Schedules](/primitives/feemarket/blob-schedules): Cancun, Prague, Osaka, BPO1, BPO2 blob target/max/update fraction and the EIP-7918 reserve price rule
 - [RLP Block Size Limit](/primitives/rlp/block-size-limit): EIP-7934 8 MiB RLP block cap, `MAX_RLP_BLOCK_SIZE`, `exceedsMaxRlpBlockSize`
 - [ReceiptManager](/primitives/receipt/receipt-manager): In-memory receipt store by block hash and tx hash, eth_getLogs-style filters, reorg-safe deletion
 - [Block Access List](/primitives/block-access-list): EIP-7928 block-level access lists (Amsterdam) and Engine API fields
+- [Post-Quantum & Hegotá (EIP-8141)](/crypto/post-quantum): `Hardfork.BOGOTA` (`"hegota"`), `FrameTransaction` (Type `0x06`), `Eip8288Claim`, `ML-DSA`, `ML-KEM`, and `LeanSphincs`
 
 ## ENS
 

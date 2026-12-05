@@ -314,10 +314,16 @@ export const home = {
           title: "Releases",
           releases: [
             {
+              name: "@tevm/voltaire@0.6.1 · @tevm/zig@0.5.0",
+              url: "https://github.com/evmts/voltaire/blob/main/packages/voltaire-ts/CHANGELOG.md",
+              date: "2026-11-27",
+              summary: "Native optionalDependencies with OIDC publishing, Zig 0.17.1 zero-Rust core, C99 primitives.h ABI, Osaka defaults, and Smithers Cloud public coding factory."
+            },
+            {
               name: "@tevm/voltaire@0.5.1 · @tevm/zig@0.4.0",
               url: "https://github.com/evmts/voltaire/blob/main/packages/voltaire-ts/CHANGELOG.md",
               date: "2026-11-27",
-              summary: "Zig 0.17.1 core, C99 primitives.h ABI, Osaka hardfork defaults, and Smithers Cloud public coding factory."
+              summary: "Previous @tevm/voltaire and @tevm/zig release prior to native platform packages."
             },
             {
               name: "v0.2.27",

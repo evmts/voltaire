@@ -1,13 +1,13 @@
 ---
 title: Hardfork
-description: Ordered Ethereum hardfork identifiers from Frontier to Prague and Osaka with chronological comparisons and EIP feature predicates.
+description: Ordered Ethereum hardfork identifiers from Frontier through Osaka, Amsterdam, and Bogotá (Hegotá) with chronological comparisons and EIP feature predicates.
 ---
 
-`Hardfork` (`HardforkType`) represents an Ethereum protocol upgrade in chronological order from `FRONTIER` through `OSAKA` (`DEFAULT`) and `AMSTERDAM`, providing version comparisons, range queries, and EIP activation predicates.
+`Hardfork` (`HardforkType`) represents an Ethereum protocol upgrade in chronological order from `FRONTIER` through `OSAKA` (`DEFAULT`), `AMSTERDAM`, and `BOGOTA`, providing version comparisons, range queries, and EIP activation predicates.
 
 ```mermaid
 flowchart LR
-  F["FRONTIER"] --> B["BYZANTIUM"] --> I["ISTANBUL"] --> Be["BERLIN"] --> L["LONDON"] --> M["MERGE"] --> S["SHANGHAI"] --> C["CANCUN"] --> P["PRAGUE"] --> O["OSAKA (DEFAULT)"] --> A["AMSTERDAM"]
+  F["FRONTIER"] --> B["BYZANTIUM"] --> I["ISTANBUL"] --> Be["BERLIN"] --> L["LONDON"] --> M["MERGE"] --> S["SHANGHAI"] --> C["CANCUN"] --> P["PRAGUE"] --> O["OSAKA (DEFAULT)"] --> A["AMSTERDAM"] --> Bo["BOGOTA"]
 ```
 
 ## Hardfork Constants
@@ -29,11 +29,12 @@ flowchart LR
 | `CANCUN` | `"cancun"` | EIP-4844 blobs, EIP-1153 `TLOAD`/`TSTORE`, EIP-5656 `MCOPY` |
 | `PRAGUE` | `"prague"` | EIP-7702 EOA delegation, EIP-2537 BLS12-381 precompiles |
 | `OSAKA` (`DEFAULT`) | `"osaka"` | [Fusaka](/primitives/hardfork/osaka): EIP-7951 `P256VERIFY`, EIP-7823/7883 ModExp bounds and repricing, EIP-7918 blob reserve price, EIP-7934 RLP block size cap, EIP-7594 PeerDAS, EIP-7892 BPO blob schedules |
-| `AMSTERDAM` | `"amsterdam"` (`glamsterdam` alias) | Upcoming (Glamsterdam): EIP-7928 [block-level access lists](/primitives/block-access-list) |
+| `AMSTERDAM` | `"amsterdam"` (`glamsterdam` alias) | Upcoming (Glamsterdam): EIP-7928 [block-level access lists](/primitives/block-access-list), EIP-7732 ePBS, EIP-8037/8038 state gas repricing |
+| `BOGOTA` | `"bogota"` (`hegota` alias) | Upcoming (Hegotá): EIP-8141 `FrameTransaction` (Type `0x06`), EIP-8250 keyed nonces, EIP-8288 claims ([Post-Quantum Docs](/crypto/post-quantum)) |
 
 Difficulty-bomb forks also included: `MUIR_GLACIER`, `ARROW_GLACIER`, `GRAY_GLACIER`.
 
-`Hardfork.DEFAULT` is `OSAKA`, the latest activated mainnet fork. `AMSTERDAM` is defined for forward-looking feature checks but is not yet scheduled on mainnet.
+`Hardfork.DEFAULT` is `OSAKA`, the latest activated mainnet fork. `AMSTERDAM` and `BOGOTA` are defined for forward-looking feature checks and are not yet scheduled on mainnet.
 
 ## Quick Start
 

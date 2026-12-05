@@ -57,8 +57,8 @@ const calldata = erc20.encode("transfer", [recipient.toHex(), amount]);
 
 ## Included Modules
 
-- **Primitives:** `Address`, `Hash`, `Hex`, `Bytes` / `Bytes1`–`Bytes64`, `Uint` / `Uint8`–`Uint256`, `Int8`–`Int256`, `Wei` / `Gwei` / `Ether`, `Abi`, `Rlp`, `Ssz`, `Base64`, `Transaction` (Legacy, EIP-2930, EIP-1559, EIP-4844, EIP-7702), `AccessList`, `Authorization`, `Blob`, `Block`, `EventLog`, `Receipt`, `FeeMarket`, `Bytecode`, `Opcode`, `GasConstants`, `Hardfork`, `State`, `Trie`, `Siwe`, `Ens`, `Signature`
-- **Cryptography:** `Keccak256`, `SHA256`, `Blake2`, `Ripemd160`, `HMAC`, `Secp256k1`, `P256`, `Ed25519`, `Bls12381`, `BN254`, `X25519`, `EIP712`, `KZG`, `Bip39`, `HDWallet`, `Keystore`, `AesGcm`, `ChaCha20Poly1305`
+- **Primitives:** `Address`, `Hash`, `Hex`, `Bytes` / `Bytes1`–`Bytes64`, `Uint` / `Uint8`–`Uint256`, `Int8`–`Int256`, `Wei` / `Gwei` / `Ether`, `Abi`, `Rlp`, `Ssz`, `Base64`, `Transaction` (Legacy, EIP-2930, EIP-1559, EIP-4844, EIP-7702), `FrameTransaction` (EIP-8141 Type `0x06`, EIP-8250 keyed nonces), `Eip8288Claim`, `AccessList`, `Authorization`, `Blob`, `Block`, `EventLog`, `Receipt`, `FeeMarket`, `Bytecode`, `Opcode`, `GasConstants`, `Hardfork` (Frontier through Osaka, Amsterdam, and Bogotá/Hegotá), `State`, `Trie`, `Siwe`, `Ens`, `Signature`
+- **Cryptography:** `Keccak256`, `SHA256`, `Blake2`, `Ripemd160`, `HMAC`, `Secp256k1`, `P256`, `Ed25519`, `Bls12381`, `BN254`, `X25519`, `MlDsa` (`MlDsa44`/`65`/`87`), `MlKem` (`MlKem512`/`768`/`1024`), `LeanSphincs`, `EIP712`, `KZG`, `Bip39`, `HDWallet`, `Keystore`, `AesGcm`, `ChaCha20Poly1305`
 - **EVM & JSON-RPC:** `evm`, `precompiles`, `jsonrpc`, `provider`, `contract`, `stream`, `utils`
 
 ## License

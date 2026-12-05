@@ -3,7 +3,7 @@ title: Spec Compliance
 description: Live Ethereum hardfork, precompile, EIP, and Wycheproof compliance matrix verified by Voltaire's automated conformance suites.
 ---
 
-Voltaire verifies its TypeScript and Zig implementations against published Ethereum Execution Spec Tests (EEST), go-ethereum precompile fixtures, NIST/RFC cryptographic vectors, and Project Wycheproof edge cases across every Ethereum hardfork from Frontier through Osaka (Fusaka) and Amsterdam (Glamsterdam).
+Voltaire verifies its TypeScript and Zig implementations against published Ethereum Execution Spec Tests (EEST), go-ethereum precompile fixtures, NIST/RFC cryptographic vectors, and Project Wycheproof edge cases across every Ethereum hardfork from Frontier through Osaka (Fusaka), Amsterdam (Glamsterdam), and Bogotá (Hegotá).
 
 <Note>
 Every entry below is backed by executable tests in [`src/spec-compliance.test.ts`](https://github.com/evmts/voltaire/blob/main/packages/voltaire-ts/src/spec-compliance.test.ts) and the dedicated precompile vector suites under `packages/voltaire-ts/src/evm/precompiles/`.
@@ -11,7 +11,7 @@ Every entry below is backed by executable tests in [`src/spec-compliance.test.ts
 
 ## Ethereum Hardfork Matrix
 
-Voltaire sets `Hardfork.DEFAULT = Hardfork.OSAKA` and maintains strict chronological ordering and feature gating from Frontier through Amsterdam.
+Voltaire sets `Hardfork.DEFAULT = Hardfork.OSAKA` and maintains strict chronological ordering and feature gating from Frontier through Bogotá (Hegotá).
 
 | Hardfork | Upgrade / Meta | Key Verified EIPs & Surfaces | Status |
 |----------|----------------|------------------------------|--------|
@@ -26,6 +26,7 @@ Voltaire sets `Hardfork.DEFAULT = Hardfork.OSAKA` and maintains strict chronolog
 | **Prague (Pectra)** | EIP-2537 / 7691 / 7702 | BLS12-381 7-op precompiles (`0x0b`–`0x11`), blob schedule (`target=6, max=9, updateFraction=5_007_716`), Type 4 set-code transactions (`0x04`) & `Authorization` (`0x05` magic) | Verified |
 | **Osaka (Fusaka)** | EIP-7594 / 7823 / 7825 / 7883 / 7892 / 7918 / 7934 / 7939 / 7951 | `P256VERIFY` (`0x100`, `6,900` gas), ModExp `1024`-byte operand cap & `500` min gas, tx gas limit cap (`2^24 = 16,777,216`), BPO1 (`10/15`) & BPO2 (`14/21`) schedules, EIP-7918 reserve price (`BLOB_BASE_COST = 8,192`), `CLZ` (`0x1e`, `5` gas), `8 MiB` RLP block cap | Verified |
 | **Amsterdam (Glamsterdam)** | EIP-7732 / 7928 / 8037 / 8038 | `BlockAccessList` canonical RLP & hash (EIP-7928), ePBS `ExecutionPayloadBid` & `SignedExecutionPayloadBid` (EIP-7732), state gas & access repricing constants (EIP-8037/8038) | Verified |
+| **Bogotá (Hegotá)** | EIP-8141 / 8250 / 8288 | `Hardfork.BOGOTA` (`"hegota"` alias), Type `0x06` `FrameTransaction` RLP serialization & `VERIFY`-masked signing hash, 256-bit keyed nonces, 65-byte `Eip8288Claim`, post-quantum `ML-DSA` / `ML-KEM` / `LeanSphincs` | Verified |
 
 ## EVM Precompile Conformance (`0x01`..`0x11` + `0x100`)
 

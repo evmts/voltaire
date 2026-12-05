@@ -17,8 +17,12 @@ Cryptographic code in Voltaire (`packages/voltaire-zig/src/crypto/` and `package
   - P256 (`EIP-7951` / secp256r1) and Ed25519
   - BLS12-381 (`bls12_381.zig` over audited `blst`)
   - BN254 / alt_bn128 (`bn254.zig`, `bn254_arkworks.zig`, `bn254_wrapper.rs` via Cargo)
+- **Post-Quantum Cryptography:**
+  - FIPS-204 `ML-DSA` (`44`, `65`, `87` in `ml_dsa.zig` and `crypto/MlDsa`)
+  - FIPS-203 `ML-KEM` (`512`, `768`, `1024` in `ml_kem.zig` and `crypto/MlKem`)
+  - Keccak-256 `LeanSphincs` V2 (`128f` / `128s` in `lean_sphincs.zig` and `crypto/LeanSphincs`, byte-identical across Zig and TS)
 - **Commitments & Typed Data:** KZG 4844 (`c_kzg.zig` over `c-kzg-4844`), EIP-712 (`eip712.zig`), BIP-39 (`bip39.zig`), HDWallet
-- **Symmetric Encryption:** AES-GCM (`aes_gcm.zig`), ChaCha20-Poly1305 (`chacha20_poly1305.zig`)
+- **Symmetric Encryption:** AES-GCM (`aes_gcm.zig` with low-level and high-level auto-nonce/PBKDF2 APIs), ChaCha20-Poly1305 (`chacha20_poly1305.zig`)
 
 ## Safety Invariants
 

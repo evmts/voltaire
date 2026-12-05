@@ -30,7 +30,7 @@ flowchart LR
 | Module | Root Source | Contents |
 | :--- | :--- | :--- |
 | `primitives` | `packages/voltaire-zig/src/primitives/root.zig` | `Address`, `Hash`, `Bytes32`, `Hex`, `Rlp`, `AbiEncoding`, `Transaction`, `Bytecode`, `Opcode`, `Hardfork`, `Trie`, `Ssz`, `Uint`, `Denomination`, EIP-4844/7702 types |
-| `crypto` | `packages/voltaire-zig/src/crypto/root.zig` | `Keccak256`, `Hash`, `HashUtils`, `Keccak256_Accel`, `keccak_asm`, `Crypto`, `secp256k1`, `bls12_381`, `bn254`, `bn254_arkworks`, `c_kzg`, `ModExp`, `Blake2`, `Ripemd160`, `Eip712`, `bip39`, `p256`, `ed25519`, `aes_gcm` |
+| `crypto` | `packages/voltaire-zig/src/crypto/root.zig` | `Keccak256`, `Hash`, `HashUtils`, `Keccak256_Accel`, `keccak_asm`, `Crypto`, `secp256k1`, `bls12_381`, `bn254`, `bn254_arkworks`, `c_kzg`, `ModExp`, `Blake2`, `Ripemd160`, `Eip712`, `bip39`, `p256`, `ed25519`, `x25519`, `aes_gcm`, `chacha20_poly1305`, `ml_dsa`, `ml_kem`, `lean_sphincs` |
 | `precompiles` | `packages/voltaire-zig/src/evm/precompiles/root.zig` | Hardfork-gated EVM precompiles `0x01`–`0x11` (Frontier through Prague) and `0x0100` (`P256VERIFY`, Osaka) |
 | `state-manager` | `packages/voltaire-zig/src/state-manager/root.zig` | Account, storage, snapshot/revert, and fork state backend |
 | `blockchain` | `packages/voltaire-zig/src/blockchain/root.zig` | Block store, canonical chain tracking, and reorg handling |
@@ -182,7 +182,7 @@ zig build bench -Dwith-benches=true
 
 1. **Zero-allocation fixed types**: `Address` (`struct { bytes: [20]u8 }`), `Hash` (`[32]u8`), `Selector` (`[4]u8`), `Address.toHex`/`toChecksummed` (`[42]u8`), `crypto.Hash.toHex` (`[66]u8`), `Hex.hexToBytesFixed`, `Hex.bytesToHexFixed`, and `Address.getCreate2Address` operate entirely on the stack.
 2. **Explicit ownership**: Any function returning a slice (`[]u8`, `[]AbiValue`, `Rlp.Decoded`) takes an explicit `std.mem.Allocator` and transfers ownership to the caller.
-3. **Zig 0.17 unmanaged collections & explicit `std.Io`**: Internal code uses unmanaged `std.ArrayList(T){}` and passes `allocator` to `append`/`deinit`/`toOwnedSlice`; clock, randomness, and file APIs accept an explicit `io: std.Io`.
+3. **Zig 0.17 unmanaged collections & explicit `std.Io`**: Internal code uses unmanaged `std.ArrayList(T).empty` and passes `allocator` to `append`/`deinit`/`toOwnedSlice`; clock, randomness, and file APIs accept an explicit `io: std.Io`.
 4. **Audit boundaries**: Functions prefixed with `unaudited_` in `crypto.Crypto` and `crypto.secp256k1` are custom recovery/signing implementations that have not undergone an independent security audit. Production systems requiring audited native curves should use `blst` (BLS12-381), `c-kzg-4844` (KZG), `bn254_arkworks` (BN254), or `libsecp256k1`.
 
 ## Documentation
@@ -191,7 +191,7 @@ zig build bench -Dwith-benches=true
 - [Getting Started](./docs/getting-started.mdx)
 - [Tutorial: Build Your First Ethereum CLI Tool in Zig](./docs/tutorials/first-ethereum-tool.mdx)
 - [Architecture](./docs/dev/architecture.mdx)
-- [Zig 0.15 Patterns](./docs/dev/zig-patterns.mdx)
+- [Zig 0.17 Patterns](./docs/dev/zig-patterns.mdx)
 
 ## License
 
