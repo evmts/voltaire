@@ -549,6 +549,15 @@ test "Prague, Osaka, and Amsterdam EIP activation" {
         try std.testing.expect(!Hardfork.OSAKA.isEipActive(eip));
         try std.testing.expect(Hardfork.AMSTERDAM.isEipActive(eip));
     }
+
+    const amsterdam = Eips{ .hardfork = .AMSTERDAM };
+    for (amsterdam.get_active_eips()) |eip| {
+        try std.testing.expect(Hardfork.BOGOTA.isEipActive(eip));
+    }
+    for ([_]u16{ 8141, 8250, 8288 }) |eip| {
+        try std.testing.expect(!Hardfork.AMSTERDAM.isEipActive(eip));
+        try std.testing.expect(Hardfork.BOGOTA.isEipActive(eip));
+    }
 }
 
 test "sstore_gas_cost pre-Constantinople" {
@@ -770,7 +779,7 @@ test "max_initcode_size is absent before EIP-3860 and 49152 from Shanghai" {
         try std.testing.expectEqual(@as(u64, 0), eips.word_cost());
     }
 
-    const post = [_]Hardfork{ .SHANGHAI, .CANCUN, .PRAGUE, .OSAKA, .AMSTERDAM };
+    const post = [_]Hardfork{ .SHANGHAI, .CANCUN, .PRAGUE, .OSAKA, .AMSTERDAM, .BOGOTA };
     for (post) |fork| {
         const eips = Eips{ .hardfork = fork };
         try std.testing.expectEqual(@as(?u64, 49152), eips.max_initcode_size());

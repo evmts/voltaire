@@ -102,5 +102,25 @@ test "ML-KEM-512, 768, 1024 deterministic encaps/decaps roundtrip" {
         bad_ct[0] ^= 0xff;
         const bad_dec = try Kem.decaps(&bad_ct, &kp.secret_key);
         try testing.expect(!std.mem.eql(u8, &enc.shared_secret, &bad_dec));
+        // Implicit rejection is deterministic for the same (ciphertext, secret_key)
+        const bad_dec2 = try Kem.decaps(&bad_ct, &kp.secret_key);
+        try testing.expectEqualSlices(u8, &bad_dec, &bad_dec2);
+    }
+}
+
+test "ML-KEM-512, 768, 1024 randomized keyGen and encaps roundtrip and key isolation" {
+    const testing = std.testing;
+    inline for (.{ MLKem512, MLKem768, MLKem1024 }) |Kem| {
+        const kp_a = Kem.keyGen(testing.io);
+        const kp_b = Kem.keyGen(testing.io);
+        try testing.expect(!std.mem.eql(u8, &kp_a.public_key, &kp_b.public_key));
+
+        const enc = try Kem.encaps(&kp_a.public_key, testing.io);
+        const dec_a = try Kem.decaps(&enc.ciphertext, &kp_a.secret_key);
+        try testing.expectEqualSlices(u8, &enc.shared_secret, &dec_a);
+
+        // Decapsulating with a different secret key yields implicit rejection != shared_secret
+        const dec_b = try Kem.decaps(&enc.ciphertext, &kp_b.secret_key);
+        try testing.expect(!std.mem.eql(u8, &enc.shared_secret, &dec_b));
     }
 }

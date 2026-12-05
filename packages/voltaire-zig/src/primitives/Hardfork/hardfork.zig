@@ -39,6 +39,7 @@
 //! - **PRAGUE** (May 2025): BLS12-381 precompiles, EIP-7702
 //! - **OSAKA** (December 2025): ModExp improvements and RLP block size limit
 //! - **AMSTERDAM** (upcoming): Amsterdam execution fork (Glamsterdam)
+//! - **BOGOTA** (upcoming): Bogotá execution fork (Hegotá: EIP-8141, EIP-8250, EIP-8288)
 
 /// Ethereum hardfork identifiers.
 ///
@@ -661,6 +662,7 @@ test "all hardfork variants exist" {
     const prague = Hardfork.PRAGUE;
     const osaka = Hardfork.OSAKA;
     const amsterdam = Hardfork.AMSTERDAM;
+    const bogota = Hardfork.BOGOTA;
 
     // Verify each has a valid integer representation
     try testing.expectEqual(@as(u32, 0), frontier.toInt());
@@ -683,6 +685,7 @@ test "all hardfork variants exist" {
     try testing.expectEqual(@as(u32, 17), prague.toInt());
     try testing.expectEqual(@as(u32, 18), osaka.toInt());
     try testing.expectEqual(@as(u32, 19), amsterdam.toInt());
+    try testing.expectEqual(@as(u32, 20), bogota.toInt());
 }
 
 test "hardfork ordering is sequential" {
@@ -705,6 +708,8 @@ test "hardfork ordering is sequential" {
     try testing.expect(Hardfork.SHANGHAI.isBefore(.CANCUN));
     try testing.expect(Hardfork.CANCUN.isBefore(.PRAGUE));
     try testing.expect(Hardfork.PRAGUE.isBefore(.OSAKA));
+    try testing.expect(Hardfork.OSAKA.isBefore(.AMSTERDAM));
+    try testing.expect(Hardfork.AMSTERDAM.isBefore(.BOGOTA));
 }
 
 test "isAtLeast with same hardfork" {
@@ -782,6 +787,41 @@ test "fromString all hardforks" {
     try testing.expectEqual(Hardfork.AMSTERDAM, Hardfork.fromString("Amsterdam").?);
     try testing.expectEqual(Hardfork.AMSTERDAM, Hardfork.fromString("Glamsterdam").?);
     try testing.expectEqualStrings("amsterdam", Hardfork.AMSTERDAM.toString());
+    try testing.expectEqual(Hardfork.BOGOTA, Hardfork.fromString("Bogota").?);
+    try testing.expectEqual(Hardfork.BOGOTA, Hardfork.fromString("Hegota").?);
+    try testing.expectEqualStrings("bogota", Hardfork.BOGOTA.toString());
+}
+
+test "Hardfork total-order and string bijection invariants across all 21 forks" {
+    const ids = Hardfork.allIds();
+    const names = Hardfork.allNames();
+    try testing.expectEqual(ids.len, names.len);
+
+    for (ids, 0..) |a, i| {
+        try testing.expectEqualStrings(names[i], a.toString());
+        try testing.expectEqual(a, Hardfork.fromString(a.toString()).?);
+        try testing.expect(Hardfork.isValidName(names[i]));
+        try testing.expectEqual(@as(u32, @intCast(i)), a.toInt());
+        try testing.expect(a.isEqual(a));
+        try testing.expect(a.isAtLeast(a));
+        try testing.expect(!a.isBefore(a));
+        try testing.expect(!a.isAfter(a));
+        try testing.expectEqual(@as(i32, 0), Hardfork.compare(a, a));
+
+        for (ids, 0..) |b, j| {
+            const cmp_ab = Hardfork.compare(a, b);
+            const cmp_ba = Hardfork.compare(b, a);
+            try testing.expectEqual(-cmp_ba, cmp_ab);
+            try testing.expectEqual(i < j, a.isBefore(b));
+            try testing.expectEqual(i > j, a.isAfter(b));
+            try testing.expectEqual(i >= j, a.isAtLeast(b));
+            try testing.expectEqual(i <= j, a.lte(b));
+            try testing.expectEqual(a.isBefore(b), b.isAfter(a));
+        }
+    }
+
+    try testing.expectEqual(Hardfork.FRONTIER, Hardfork.min(&ids).?);
+    try testing.expectEqual(Hardfork.BOGOTA, Hardfork.max(&ids).?);
 }
 
 test "fromString aliases" {

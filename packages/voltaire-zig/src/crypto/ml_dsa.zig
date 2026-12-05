@@ -172,4 +172,33 @@ test "ML-DSA rejects context > 255 bytes" {
     const kp = MLDSA44.keyGenFromSeed(@splat(0x01));
     const long_ctx: [256]u8 = @splat('a');
     try testing.expectError(error.ContextTooLong, MLDSA44.sign("msg", &kp.secret_key, &long_ctx, null));
+    const sig = try MLDSA44.sign("msg", &kp.secret_key, "", null);
+    try testing.expect(!MLDSA44.verify(&sig, "msg", &kp.public_key, &long_ctx));
+}
+
+test "ML-DSA max 255-byte context, empty message, hedged signing, keyGen, and verifySlices bounds" {
+    const testing = std.testing;
+    const kp = MLDSA44.keyGen(testing.io);
+    const max_ctx: [255]u8 = @splat('z');
+
+    const sig_empty = try MLDSA44.sign("", &kp.secret_key, "", null);
+    try testing.expect(MLDSA44.verify(&sig_empty, "", &kp.public_key, ""));
+    try testing.expect(MLDSA44.verifySlices(&sig_empty, "", &kp.public_key, ""));
+
+    const sig_max = try MLDSA44.sign("bound", &kp.secret_key, &max_ctx, null);
+    try testing.expect(MLDSA44.verify(&sig_max, "bound", &kp.public_key, &max_ctx));
+    try testing.expect(!MLDSA44.verify(&sig_max, "bound", &kp.public_key, ""));
+
+    // Hedged signing with distinct noise produces distinct valid signatures
+    const noise_a: [MLDSA44.noise_length]u8 = @splat(0x11);
+    const noise_b: [MLDSA44.noise_length]u8 = @splat(0x22);
+    const sig_a = try MLDSA44.sign("hedged", &kp.secret_key, "ctx", noise_a);
+    const sig_b = try MLDSA44.sign("hedged", &kp.secret_key, "ctx", noise_b);
+    try testing.expect(!std.mem.eql(u8, &sig_a, &sig_b));
+    try testing.expect(MLDSA44.verify(&sig_a, "hedged", &kp.public_key, "ctx"));
+    try testing.expect(MLDSA44.verify(&sig_b, "hedged", &kp.public_key, "ctx"));
+
+    // verifySlices fails closed on short/mismatched slices
+    try testing.expect(!MLDSA44.verifySlices(sig_empty[0..100], "", &kp.public_key, ""));
+    try testing.expect(!MLDSA44.verifySlices(&sig_empty, "", kp.public_key[0..100], ""));
 }

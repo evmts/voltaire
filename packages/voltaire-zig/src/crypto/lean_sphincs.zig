@@ -663,3 +663,36 @@ test "LeanSphincs fast_128 and small_128 roundtrip and tamper rejection" {
         }
     }
 }
+
+test "LeanSphincs empty message, hedged opt_rand, and truncated signature rejection" {
+    const testing = std.testing;
+    const allocator = testing.allocator;
+
+    const seed: [SEED_LENGTH]u8 = @splat(0x33);
+    const kp = keyGenFromSeed(seed, .fast_128);
+
+    const sig_det = try sign(allocator, "", &kp.secret_key, .fast_128, null);
+    defer allocator.free(sig_det);
+    try testing.expect(verify(sig_det, "", &kp.public_key, .fast_128));
+
+    const opt_rand: [N]u8 = @splat(0xfe);
+    const sig_hedged = try sign(allocator, "", &kp.secret_key, .fast_128, opt_rand);
+    defer allocator.free(sig_hedged);
+    try testing.expect(!std.mem.eql(u8, sig_det, sig_hedged));
+    try testing.expect(verify(sig_hedged, "", &kp.public_key, .fast_128));
+
+    // Truncated and empty signatures fail closed
+    try testing.expect(!verify(&.{}, "", &kp.public_key, .fast_128));
+    try testing.expect(!verify(sig_det[0 .. sig_det.len - 1], "", &kp.public_key, .fast_128));
+
+    // Tamper first byte (R) and last byte (top auth path)
+    var bad_r = try allocator.dupe(u8, sig_det);
+    defer allocator.free(bad_r);
+    bad_r[0] ^= 0x01;
+    try testing.expect(!verify(bad_r, "", &kp.public_key, .fast_128));
+
+    var bad_end = try allocator.dupe(u8, sig_det);
+    defer allocator.free(bad_end);
+    bad_end[bad_end.len - 1] ^= 0x01;
+    try testing.expect(!verify(bad_end, "", &kp.public_key, .fast_128));
+}

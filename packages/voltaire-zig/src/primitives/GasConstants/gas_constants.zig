@@ -402,7 +402,7 @@ pub const ECRECOVER_COST: u64 = 3000;
 /// EIP-1108: Reduced from 500 gas to make zkSNARK operations more affordable
 pub const ECADD_GAS_COST: u64 = 150;
 
-/// Gas cost for ECADD precompile (address 0x06) - Byzantium to Berlin
+/// Gas cost for ECADD precompile (address 0x06) - Byzantium to Petersburg
 /// Original cost before EIP-1108 optimization
 pub const ECADD_GAS_COST_BYZANTIUM: u64 = 500;
 
@@ -410,7 +410,7 @@ pub const ECADD_GAS_COST_BYZANTIUM: u64 = 500;
 /// EIP-1108: Reduced from 40,000 gas to make zkSNARK operations more affordable
 pub const ECMUL_GAS_COST: u64 = 6000;
 
-/// Gas cost for ECMUL precompile (address 0x07) - Byzantium to Berlin
+/// Gas cost for ECMUL precompile (address 0x07) - Byzantium to Petersburg
 /// Original cost before EIP-1108 optimization
 pub const ECMUL_GAS_COST_BYZANTIUM: u64 = 40000;
 
@@ -422,11 +422,11 @@ pub const ECPAIRING_BASE_GAS_COST: u64 = 45000;
 /// EIP-1108: Reduced from 80,000 per pair to 34,000 per pair
 pub const ECPAIRING_PER_PAIR_GAS_COST: u64 = 34000;
 
-/// Base gas cost for ECPAIRING precompile (address 0x08) - Byzantium to Berlin
+/// Base gas cost for ECPAIRING precompile (address 0x08) - Byzantium to Petersburg
 /// Original cost before EIP-1108 optimization
 pub const ECPAIRING_BASE_GAS_COST_BYZANTIUM: u64 = 100000;
 
-/// Per-pair gas cost for ECPAIRING precompile - Byzantium to Berlin
+/// Per-pair gas cost for ECPAIRING precompile - Byzantium to Petersburg
 /// Original cost before EIP-1108 optimization
 pub const ECPAIRING_PER_PAIR_GAS_COST_BYZANTIUM: u64 = 80000;
 
