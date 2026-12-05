@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { hash as keccak256 } from "../crypto/Keccak256/hash.js";
+import * as Abi from "../primitives/Abi/index.js";
 import { Address } from "../primitives/Address/index.js";
 import * as Hex from "../primitives/Hex/index.js";
 import * as Uint256 from "../primitives/Uint/index.js";
@@ -156,7 +157,23 @@ describe("ERC1155", () => {
 	});
 
 	describe("encodeSafeTransferFrom", () => {
-		it("encodes safeTransferFrom calldata without data", () => {
+		const erc1155Abi = Abi.Abi([
+			{
+				type: "function",
+				name: "safeTransferFrom",
+				stateMutability: "nonpayable",
+				inputs: [
+					{ type: "address", name: "from" },
+					{ type: "address", name: "to" },
+					{ type: "uint256", name: "id" },
+					{ type: "uint256", name: "value" },
+					{ type: "bytes", name: "data" },
+				],
+				outputs: [],
+			},
+		] as const);
+
+		it("encodes safeTransferFrom calldata without data matching canonical ABI", () => {
 			const from = Address.fromHex(
 				"0x1111111111111111111111111111111111111111",
 			);
@@ -167,11 +184,22 @@ describe("ERC1155", () => {
 			const calldata = ERC1155.encodeSafeTransferFrom(from, to, id, amount);
 
 			expect(calldata).toMatch(/^0xf242432a/); // safeTransferFrom selector
-			// 10 (0x+selector) + 64 (from) + 64 (to) + 64 (id) + 64 (amount) + 2 (data offset "a0") + 64 (data length = 0) = 332
-			expect(calldata.length).toBe(332);
+			// 10 (0x+selector) + 64*4 (from, to, id, amount) + 64 (offset 0xa0) + 64 (length 0) = 394
+			expect(calldata.length).toBe(394);
+
+			const expected = Hex.fromBytes(
+				erc1155Abi.encode("safeTransferFrom", [
+					"0x1111111111111111111111111111111111111111",
+					"0x2222222222222222222222222222222222222222",
+					10n,
+					100n,
+					new Uint8Array(0),
+				]),
+			);
+			expect(calldata).toBe(expected);
 		});
 
-		it("encodes safeTransferFrom calldata with data", () => {
+		it("encodes safeTransferFrom calldata with data matching canonical ABI", () => {
 			const from = Address.fromHex(
 				"0x1111111111111111111111111111111111111111",
 			);
@@ -189,10 +217,19 @@ describe("ERC1155", () => {
 			);
 
 			expect(calldata).toMatch(/^0xf242432a/);
-			// Should include encoded data
-			expect(calldata).toContain(
-				"0000000000000000000000000000000000000000000000000000000000000005",
-			); // data length
+			// 394 + 64 (one padded 32-byte data word) = 458
+			expect(calldata.length).toBe(458);
+
+			const expected = Hex.fromBytes(
+				erc1155Abi.encode("safeTransferFrom", [
+					"0x1111111111111111111111111111111111111111",
+					"0x2222222222222222222222222222222222222222",
+					20n,
+					50n,
+					data,
+				]),
+			);
+			expect(calldata).toBe(expected);
 		});
 
 		it("encodes safeTransferFrom with large amounts", () => {

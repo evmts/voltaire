@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { hash as keccak256 } from "../crypto/Keccak256/hash.js";
+import * as Abi from "../primitives/Abi/index.js";
 import * as Hex from "../primitives/Hex/index.js";
 import * as ERC165 from "./ERC165.js";
 
@@ -31,23 +32,46 @@ describe("ERC165", () => {
 	});
 
 	describe("encodeSupportsInterface", () => {
-		it("encodes supportsInterface calldata", () => {
+		it("encodes supportsInterface calldata with ABI right-padded bytes4", () => {
 			const calldata = ERC165.encodeSupportsInterface(
 				ERC165.INTERFACE_IDS.ERC721,
 			);
 
-			expect(calldata).toMatch(/^0x01ffc9a7/); // supportsInterface selector
-			expect(calldata.length).toBe(74); // 10 (0x + selector) + 64 (interface id)
+			expect(calldata).toBe(
+				"0x01ffc9a780ac58cd00000000000000000000000000000000000000000000000000000000",
+			);
+			expect(calldata.length).toBe(74); // 10 (0x + selector) + 64 (right-padded bytes4)
+
+			// Cross-check against canonical ABI encoder
+			const abi = Abi.Abi([
+				{
+					type: "function",
+					name: "supportsInterface",
+					stateMutability: "view",
+					inputs: [{ type: "bytes4", name: "interfaceId" }],
+					outputs: [{ type: "bool" }],
+				},
+			] as const);
+			const expected = Hex.fromBytes(
+				abi.encode("supportsInterface", [
+					Hex.toBytes(ERC165.INTERFACE_IDS.ERC721),
+				]),
+			);
+			expect(calldata).toBe(expected);
 		});
 
 		it("handles interface ID with 0x prefix", () => {
 			const calldata = ERC165.encodeSupportsInterface("0x80ac58cd");
-			expect(calldata).toContain("80ac58cd");
+			expect(calldata).toBe(
+				"0x01ffc9a780ac58cd00000000000000000000000000000000000000000000000000000000",
+			);
 		});
 
 		it("handles interface ID without 0x prefix", () => {
 			const calldata = ERC165.encodeSupportsInterface("80ac58cd");
-			expect(calldata).toContain("80ac58cd");
+			expect(calldata).toBe(
+				"0x01ffc9a780ac58cd00000000000000000000000000000000000000000000000000000000",
+			);
 		});
 	});
 
@@ -159,11 +183,9 @@ describe("ERC165", () => {
 					// Extract the interface ID from the calldata (skip selector, get padded interface ID)
 					const interfaceIdInData = data.slice(10); // Skip 0x + 8 char selector
 
-					// Check each supported interface
+					// Check each supported interface (bytes4 is right-padded in Solidity ABI)
 					for (const interfaceId of supportedInterfaces) {
-						if (
-							interfaceIdInData.includes(interfaceId.slice(2).padStart(64, "0"))
-						) {
+						if (interfaceIdInData === interfaceId.slice(2).padEnd(64, "0")) {
 							return "0x0000000000000000000000000000000000000000000000000000000000000001";
 						}
 					}

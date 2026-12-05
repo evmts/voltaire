@@ -88,8 +88,8 @@ export function encodeSafeTransferFrom(
 	const idHex = id.toString(16).padStart(64, "0");
 	const amountHex = amount.toString(16).padStart(64, "0");
 
-	// Encode data as dynamic bytes
-	const dataOffset = "a0"; // 160 bytes offset (5 * 32)
+	// Encode data as dynamic bytes (offset is a 32-byte word: 5 * 32 = 160 = 0xa0)
+	const dataOffset = "a0".padStart(64, "0");
 	const dataLength = data.length.toString(16).padStart(64, "0");
 	const dataHex = encodeHexDigits(data).padEnd(
 		Math.ceil(data.length / 32) * 64,

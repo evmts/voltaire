@@ -40,8 +40,8 @@ export const INTERFACE_IDS = {
 export function encodeSupportsInterface(interfaceId: string): string {
 	// Remove 0x prefix if present
 	const id = interfaceId.startsWith("0x") ? interfaceId.slice(2) : interfaceId;
-	// Pad to 32 bytes (64 hex chars)
-	const paddedId = id.padStart(64, "0");
+	// Solidity ABI right-pads fixed-size bytesN values to 32 bytes (64 hex chars)
+	const paddedId = id.padEnd(64, "0");
 	return `${SELECTOR}${paddedId}`;
 }
 

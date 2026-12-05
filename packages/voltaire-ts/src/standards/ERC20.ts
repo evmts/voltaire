@@ -226,11 +226,13 @@ export function decodeBool(data: string): boolean {
  * Decode string return value
  */
 export function decodeString(data: string): string {
-	// ABI encoded string: offset (32 bytes) + length (32 bytes) + data
+	// ABI encoded string: offset (32 bytes) -> length (32 bytes) + UTF-8 data
 	const hex = data.startsWith("0x") ? data.slice(2) : data;
-	const _offset = Number.parseInt(hex.slice(0, 64), 16);
-	const length = Number.parseInt(hex.slice(64, 128), 16);
-	const stringData = hex.slice(128, 128 + length * 2);
+	const offset = Number.parseInt(hex.slice(0, 64), 16);
+	const lengthStart = offset * 2;
+	const length = Number.parseInt(hex.slice(lengthStart, lengthStart + 64), 16);
+	const dataStart = lengthStart + 64;
+	const stringData = hex.slice(dataStart, dataStart + length * 2);
 
 	// Convert hex to UTF-8 string manually
 	const bytes = new Uint8Array(stringData.length / 2);
