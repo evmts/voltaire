@@ -278,6 +278,44 @@ function getSigningHash(tx: FrameTransactionData): Uint8Array {
 	return keccak_256(encodePayload(tx, true));
 }
 
+function decodeFrameTuple(entry: Rlp.BrandedRlp): FrameCall {
+	if (entry.type !== "list" || entry.value.length !== 4) {
+		throw new RangeError("Invalid EIP-8141 frame tuple");
+	}
+	const [m, t, g, d] = entry.value;
+	if (
+		m?.type !== "bytes" ||
+		t?.type !== "bytes" ||
+		g?.type !== "bytes" ||
+		d?.type !== "bytes"
+	) {
+		throw new RangeError("Invalid EIP-8141 frame tuple field types");
+	}
+	if (t.value.length !== 20) {
+		throw new RangeError("Invalid frame target length in EIP-8141 transaction");
+	}
+	return {
+		mode: codeToMode(Number(minimalBytesToBigint(m.value))),
+		target: bytesToHex(t.value),
+		gasLimit: minimalBytesToBigint(g.value),
+		data: d.value,
+	};
+}
+
+function decodeClaimsList(
+	node: Rlp.BrandedRlp | undefined,
+): Eip8288ClaimData[] {
+	if (node?.type !== "list") {
+		throw new RangeError("Expected claims list in EIP-8141 transaction");
+	}
+	return node.value.map((entry) => {
+		if (entry.type !== "bytes") {
+			throw new RangeError("Expected bytes for EIP-8288 claim");
+		}
+		return decodeClaim(entry.value);
+	});
+}
+
 function deserialize(bytes: Uint8Array): FrameTransactionData {
 	if (bytes.length < 2 || bytes[0] !== FRAME_TX_TYPE) {
 		throw new RangeError("Expected EIP-8141 Type 0x06 FrameTransaction prefix");
@@ -302,60 +340,19 @@ function deserialize(bytes: Uint8Array): FrameTransactionData {
 	if (senderBytes.length !== 20) {
 		throw new RangeError("Invalid sender length in EIP-8141 transaction");
 	}
-	const sender = bytesToHex(senderBytes);
-	const maxPriorityFeePerGas = minimalBytesToBigint(readBytes(3));
-	const maxFeePerGas = minimalBytesToBigint(readBytes(4));
-
 	const framesNode = items[5];
 	if (framesNode?.type !== "list") {
 		throw new RangeError("Expected frames list in EIP-8141 transaction");
 	}
-	const frames: FrameCall[] = framesNode.value.map((entry) => {
-		if (entry.type !== "list" || entry.value.length !== 4) {
-			throw new RangeError("Invalid EIP-8141 frame tuple");
-		}
-		const [m, t, g, d] = entry.value;
-		if (
-			m?.type !== "bytes" ||
-			t?.type !== "bytes" ||
-			g?.type !== "bytes" ||
-			d?.type !== "bytes"
-		) {
-			throw new RangeError("Invalid EIP-8141 frame tuple field types");
-		}
-		if (t.value.length !== 20) {
-			throw new RangeError(
-				"Invalid frame target length in EIP-8141 transaction",
-			);
-		}
-		return {
-			mode: codeToMode(Number(minimalBytesToBigint(m.value))),
-			target: bytesToHex(t.value),
-			gasLimit: minimalBytesToBigint(g.value),
-			data: d.value,
-		};
-	});
-
-	const claimsNode = items[6];
-	if (claimsNode?.type !== "list") {
-		throw new RangeError("Expected claims list in EIP-8141 transaction");
-	}
-	const claims: Eip8288ClaimData[] = claimsNode.value.map((entry) => {
-		if (entry.type !== "bytes") {
-			throw new RangeError("Expected bytes for EIP-8288 claim");
-		}
-		return decodeClaim(entry.value);
-	});
-
 	return create({
 		chainId,
 		nonceKey,
 		nonce: sequence,
-		sender,
-		maxPriorityFeePerGas,
-		maxFeePerGas,
-		frames,
-		claims,
+		sender: bytesToHex(senderBytes),
+		maxPriorityFeePerGas: minimalBytesToBigint(readBytes(3)),
+		maxFeePerGas: minimalBytesToBigint(readBytes(4)),
+		frames: framesNode.value.map(decodeFrameTuple),
+		claims: decodeClaimsList(items[6]),
 	});
 }
 

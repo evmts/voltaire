@@ -540,6 +540,78 @@ function keygen(
 	return { publicKey, secretKey };
 }
 
+function signForsTrees(
+	p: LeanSphincsParams,
+	skSeed: Uint8Array,
+	domSeed: Uint8Array,
+	digest: Uint8Array,
+	treeAddr: bigint,
+	leafIdx: number,
+	sig: Uint8Array,
+	startPos: number,
+): { root: Uint8Array; nextPos: number } {
+	const forsParts: Uint8Array[] = [
+		encodeAdrsPrefix(domSeed, {
+			tag: TAG_FORS_ROOTS,
+			tree: treeAddr,
+			kp: leafIdx,
+		}),
+	];
+	let pos = startPos;
+	const forsTreeSigLen = (1 + p.forsA) * N;
+	for (let k = 0; k < p.forsK; k++) {
+		const idx = Number(extractBits(digest, k * p.forsA, p.forsA));
+		const rootK = forsTreeSign(
+			skSeed,
+			domSeed,
+			treeAddr,
+			leafIdx,
+			k,
+			p.forsA,
+			idx,
+			sig,
+			pos,
+		);
+		forsParts.push(rootK);
+		pos += forsTreeSigLen;
+	}
+	return { root: keccak_256(concatBytes(forsParts)).slice(0, N), nextPos: pos };
+}
+
+function signHypertree(
+	p: LeanSphincsParams,
+	skSeed: Uint8Array,
+	domSeed: Uint8Array,
+	initialRoot: Uint8Array,
+	treeAddr: bigint,
+	leafIdx: number,
+	sig: Uint8Array,
+	startPos: number,
+): void {
+	let pos = startPos;
+	let curRoot = initialRoot;
+	let curTree = treeAddr;
+	let curLeaf = leafIdx;
+	const leafMask = (1n << BigInt(p.hp)) - 1n;
+	for (let layer = 0; layer < p.d; layer++) {
+		wotsSign(skSeed, domSeed, curRoot, layer, curTree, curLeaf, sig, pos);
+		pos += WOTS_LEN * N;
+		curRoot = xmssRootAndAuth(
+			skSeed,
+			domSeed,
+			layer,
+			curTree,
+			p.hp,
+			curLeaf,
+			sig,
+			pos,
+		);
+		pos += p.hp * N;
+		curLeaf = Number(curTree & leafMask);
+		curTree >>= BigInt(p.hp);
+	}
+}
+
 function sign(
 	message: Uint8Array,
 	secretKey: Uint8Array,
@@ -583,11 +655,30 @@ function sign(
 	const leafIdx = Number(extractBits(digest, forsBits + treeBits, p.hp));
 
 	const sig = new Uint8Array(p.sigBytes);
-	let pos = 0;
-	sig.set(r, pos);
-	pos += N;
+	sig.set(r, 0);
+	const { root, nextPos } = signForsTrees(
+		p,
+		skSeed,
+		domSeed,
+		digest,
+		treeAddr,
+		leafIdx,
+		sig,
+		N,
+	);
+	signHypertree(p, skSeed, domSeed, root, treeAddr, leafIdx, sig, nextPos);
+	return sig;
+}
 
-	// 1. FORS
+function reconstructForsRoot(
+	p: LeanSphincsParams,
+	domSeed: Uint8Array,
+	digest: Uint8Array,
+	treeAddr: bigint,
+	leafIdx: number,
+	signature: Uint8Array,
+	startPos: number,
+): { root: Uint8Array; nextPos: number } {
 	const forsParts: Uint8Array[] = [
 		encodeAdrsPrefix(domSeed, {
 			tag: TAG_FORS_ROOTS,
@@ -595,49 +686,66 @@ function sign(
 			kp: leafIdx,
 		}),
 	];
+	let pos = startPos;
 	const forsTreeSigLen = (1 + p.forsA) * N;
 	for (let k = 0; k < p.forsK; k++) {
 		const idx = Number(extractBits(digest, k * p.forsA, p.forsA));
-		const rootK = forsTreeSign(
-			skSeed,
+		const rootK = forsTreeRootFromSig(
 			domSeed,
 			treeAddr,
 			leafIdx,
 			k,
 			p.forsA,
 			idx,
-			sig,
+			signature,
 			pos,
 		);
 		forsParts.push(rootK);
 		pos += forsTreeSigLen;
 	}
-	let curRoot: Uint8Array = keccak_256(concatBytes(forsParts)).slice(0, N);
+	return { root: keccak_256(concatBytes(forsParts)).slice(0, N), nextPos: pos };
+}
 
-	// 2. Hypertree XMSS
+function walkHypertree(
+	p: LeanSphincsParams,
+	domSeed: Uint8Array,
+	initialRoot: Uint8Array,
+	treeAddr: bigint,
+	leafIdx: number,
+	signature: Uint8Array,
+	startPos: number,
+): Uint8Array {
+	let pos = startPos;
+	let curRoot = initialRoot;
 	let curTree = treeAddr;
 	let curLeaf = leafIdx;
 	const leafMask = (1n << BigInt(p.hp)) - 1n;
 	for (let layer = 0; layer < p.d; layer++) {
-		wotsSign(skSeed, domSeed, curRoot, layer, curTree, curLeaf, sig, pos);
-		pos += WOTS_LEN * N;
-		const authLen = p.hp * N;
-		curRoot = xmssRootAndAuth(
-			skSeed,
+		const wotsPk = wotsPkFromSig(
 			domSeed,
+			curRoot,
+			signature,
+			pos,
 			layer,
 			curTree,
-			p.hp,
 			curLeaf,
-			sig,
-			pos,
 		);
-		pos += authLen;
+		pos += WOTS_LEN * N;
+		curRoot = xmssRootFromAuth(
+			domSeed,
+			wotsPk,
+			curLeaf,
+			signature,
+			pos,
+			p.hp,
+			layer,
+			curTree,
+		);
+		pos += p.hp * N;
 		curLeaf = Number(curTree & leafMask);
 		curTree >>= BigInt(p.hp);
 	}
-
-	return sig;
+	return curRoot;
 }
 
 function verify(
@@ -658,10 +766,7 @@ function verify(
 	const pkRoot = publicKey.subarray(N, 2 * N);
 	const domSeed = deriveDomainSeed(pkSeed, p.id);
 
-	let pos = 0;
-	const r = signature.subarray(pos, pos + N);
-	pos += N;
-
+	const r = signature.subarray(0, N);
 	const totalBits = p.forsK * p.forsA + p.h;
 	const digest = hMsgExpand(
 		r,
@@ -677,64 +782,25 @@ function verify(
 	const treeAddr = extractBits(digest, forsBits, treeBits);
 	const leafIdx = Number(extractBits(digest, forsBits + treeBits, p.hp));
 
-	// 1. Reconstruct FORS root
-	const forsParts: Uint8Array[] = [
-		encodeAdrsPrefix(domSeed, {
-			tag: TAG_FORS_ROOTS,
-			tree: treeAddr,
-			kp: leafIdx,
-		}),
-	];
-	const forsTreeSigLen = (1 + p.forsA) * N;
-	for (let k = 0; k < p.forsK; k++) {
-		const idx = Number(extractBits(digest, k * p.forsA, p.forsA));
-		const rootK = forsTreeRootFromSig(
-			domSeed,
-			treeAddr,
-			leafIdx,
-			k,
-			p.forsA,
-			idx,
-			signature,
-			pos,
-		);
-		forsParts.push(rootK);
-		pos += forsTreeSigLen;
-	}
-	let curRoot: Uint8Array = keccak_256(concatBytes(forsParts)).slice(0, N);
-
-	// 2. Walk hypertree
-	let curTree = treeAddr;
-	let curLeaf = leafIdx;
-	const leafMask = (1n << BigInt(p.hp)) - 1n;
-	for (let layer = 0; layer < p.d; layer++) {
-		const wotsPk = wotsPkFromSig(
-			domSeed,
-			curRoot,
-			signature,
-			pos,
-			layer,
-			curTree,
-			curLeaf,
-		);
-		pos += WOTS_LEN * N;
-		const authLen = p.hp * N;
-		curRoot = xmssRootFromAuth(
-			domSeed,
-			wotsPk,
-			curLeaf,
-			signature,
-			pos,
-			p.hp,
-			layer,
-			curTree,
-		);
-		pos += authLen;
-		curLeaf = Number(curTree & leafMask);
-		curTree >>= BigInt(p.hp);
-	}
-
-	return constantTimeEqual(curRoot, pkRoot);
+	const { root, nextPos } = reconstructForsRoot(
+		p,
+		domSeed,
+		digest,
+		treeAddr,
+		leafIdx,
+		signature,
+		N,
+	);
+	const computedRoot = walkHypertree(
+		p,
+		domSeed,
+		root,
+		treeAddr,
+		leafIdx,
+		signature,
+		nextPos,
+	);
+	return constantTimeEqual(computedRoot, pkRoot);
 }
 
 function deriveAddress(publicKey: Uint8Array): `0x${string}` {

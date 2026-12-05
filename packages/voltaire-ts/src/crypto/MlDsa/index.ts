@@ -38,6 +38,62 @@ function bytesToHexAddress(bytes: Uint8Array): `0x${string}` {
 	return hex as `0x${string}`;
 }
 
+interface MlDsaConfig {
+	readonly level: MlDsaLevel;
+	readonly impl: typeof ml_dsa44;
+	readonly publicKeyLength: number;
+	readonly secretKeyLength: number;
+	readonly signatureLength: number;
+}
+
+function signMlDsa(
+	cfg: MlDsaConfig,
+	message: Uint8Array,
+	secretKey: Uint8Array,
+	context?: Uint8Array,
+	extraEntropy?: Uint8Array | false,
+): Uint8Array {
+	if (secretKey.length !== cfg.secretKeyLength) {
+		throw new RangeError(
+			`ML-DSA-${cfg.level} secretKey must be ${cfg.secretKeyLength} bytes, got ${secretKey.length}`,
+		);
+	}
+	if (context !== undefined && context.length > 255) {
+		throw new RangeError(
+			`ML-DSA context must be <= 255 bytes, got ${context.length}`,
+		);
+	}
+	const opts: { context?: Uint8Array; extraEntropy?: Uint8Array | false } = {};
+	if (context !== undefined && context.length > 0) opts.context = context;
+	if (extraEntropy !== undefined) opts.extraEntropy = extraEntropy;
+	return cfg.impl.sign(message, secretKey, opts);
+}
+
+function verifyMlDsa(
+	cfg: MlDsaConfig,
+	signature: Uint8Array,
+	message: Uint8Array,
+	publicKey: Uint8Array,
+	context?: Uint8Array,
+): boolean {
+	if (
+		signature.length !== cfg.signatureLength ||
+		publicKey.length !== cfg.publicKeyLength
+	) {
+		return false;
+	}
+	if (context !== undefined && context.length > 255) {
+		return false;
+	}
+	try {
+		const opts: { context?: Uint8Array } = {};
+		if (context !== undefined && context.length > 0) opts.context = context;
+		return cfg.impl.verify(signature, message, publicKey, opts);
+	} catch {
+		return false;
+	}
+}
+
 function createMlDsaScheme(
 	level: MlDsaLevel,
 	impl: typeof ml_dsa44,
@@ -45,6 +101,13 @@ function createMlDsaScheme(
 	secretKeyLength: number,
 	signatureLength: number,
 ): MlDsaScheme {
+	const cfg: MlDsaConfig = {
+		level,
+		impl,
+		publicKeyLength,
+		secretKeyLength,
+		signatureLength,
+	};
 	return {
 		level,
 		publicKeyLength,
@@ -60,50 +123,11 @@ function createMlDsaScheme(
 			const kp = impl.keygen(seed);
 			return { publicKey: kp.publicKey, secretKey: kp.secretKey };
 		},
-		sign(
-			message: Uint8Array,
-			secretKey: Uint8Array,
-			context?: Uint8Array,
-			extraEntropy?: Uint8Array | false,
-		): Uint8Array {
-			if (secretKey.length !== secretKeyLength) {
-				throw new RangeError(
-					`ML-DSA-${level} secretKey must be ${secretKeyLength} bytes, got ${secretKey.length}`,
-				);
-			}
-			if (context !== undefined && context.length > 255) {
-				throw new RangeError(
-					`ML-DSA context must be <= 255 bytes, got ${context.length}`,
-				);
-			}
-			const opts: { context?: Uint8Array; extraEntropy?: Uint8Array | false } =
-				{};
-			if (context !== undefined && context.length > 0) opts.context = context;
-			if (extraEntropy !== undefined) opts.extraEntropy = extraEntropy;
-			return impl.sign(message, secretKey, opts);
+		sign(message, secretKey, context, extraEntropy) {
+			return signMlDsa(cfg, message, secretKey, context, extraEntropy);
 		},
-		verify(
-			signature: Uint8Array,
-			message: Uint8Array,
-			publicKey: Uint8Array,
-			context?: Uint8Array,
-		): boolean {
-			if (
-				signature.length !== signatureLength ||
-				publicKey.length !== publicKeyLength
-			) {
-				return false;
-			}
-			if (context !== undefined && context.length > 255) {
-				return false;
-			}
-			try {
-				const opts: { context?: Uint8Array } = {};
-				if (context !== undefined && context.length > 0) opts.context = context;
-				return impl.verify(signature, message, publicKey, opts);
-			} catch {
-				return false;
-			}
+		verify(signature, message, publicKey, context) {
+			return verifyMlDsa(cfg, signature, message, publicKey, context);
 		},
 		deriveAddress(publicKey: Uint8Array): `0x${string}` {
 			if (publicKey.length !== publicKeyLength) {

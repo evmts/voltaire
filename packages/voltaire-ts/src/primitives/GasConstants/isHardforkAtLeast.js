@@ -5,9 +5,9 @@ import { isAtLeast } from "../Hardfork/isAtLeast.js";
 /**
  * Check whether a hardfork is at or after a target hardfork.
  *
- * Resolves name aliases (`paris`, `constantinoplefix`, `glamsterdam`) and
- * compares with `Hardfork.isAtLeast`, so every fork after the
- * target (including `prague`, `osaka` and `amsterdam`) inherits its rules.
+ * Resolves name aliases (`paris`, `constantinoplefix`, `glamsterdam`, `hegota`)
+ * and compares with `Hardfork.isAtLeast`, so every fork after the target
+ * (including `prague`, `osaka`, `amsterdam`, and `bogota`) inherits its rules.
  *
  * @param {import('./types.js').Hardfork} hardfork - Hardfork to test
  * @param {import('../Hardfork/HardforkType.js').HardforkType} target - Fork that introduced the rule
