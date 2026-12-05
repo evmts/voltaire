@@ -26,31 +26,44 @@
 //! 3. **Forge arbitrary valid ciphertexts**: Complete authentication bypass
 //!
 //! Generate nonces using a cryptographically secure random number generator
-//! (e.g., std.crypto.random). With 96-bit random nonces, the birthday collision
-//! probability is negligible for up to 2^32 encryptions per key (NIST limit).
+//! (`io.randomSecure` or `aes_gcm.generateNonce(io)`). With 96-bit random nonces,
+//! the birthday collision probability is negligible for up to 2^32 encryptions
+//! per key (NIST limit).
 //!
 //! The nonce does not need to be secret - it can be stored with the ciphertext.
 //! Only uniqueness matters.
 //!
-//! ## Usage
+//! ## High-Level Usage (Recommended)
 //! ```zig
-//! const aes_gcm = @import("aes_gcm");
+//! const aes_gcm = @import("crypto").aes_gcm;
+//!
+//! var key = try aes_gcm.generateKey(io, .aes256);
+//! defer key.deinit();
+//!
+//! // Auto-generates a fresh 12-byte random nonce and prepends it to ciphertext||tag
+//! const sealed = try aes_gcm.encrypt(allocator, io, plaintext, &key, associated_data);
+//! defer allocator.free(sealed);
+//!
+//! const decrypted = try aes_gcm.decrypt(allocator, sealed, &key, associated_data);
+//! defer allocator.free(decrypted);
+//! ```
+//!
+//! ## Low-Level Usage
+//! ```zig
+//! const aes_gcm = @import("crypto").aes_gcm;
 //!
 //! // Encrypt - ALWAYS use a fresh random nonce
 //! const key: [16]u8 = ...;  // 128-bit key
-//! var nonce: [12]u8 = undefined;
-//! std.crypto.random.bytes(&nonce); // Cryptographically secure random nonce
+//! const nonce = try aes_gcm.generateNonce(io);
 //!
 //! const ciphertext = try aes_gcm.encrypt128(
 //!     allocator,
 //!     plaintext,
 //!     &key,
 //!     &nonce,
-//!     associated_data
+//!     associated_data,
 //! );
 //! defer allocator.free(ciphertext);
-//!
-//! // Store nonce with ciphertext (nonce is not secret)
 //!
 //! // Decrypt
 //! const plaintext = try aes_gcm.decrypt128(
@@ -58,7 +71,7 @@
 //!     ciphertext,
 //!     &key,
 //!     &nonce,
-//!     associated_data
+//!     associated_data,
 //! );
 //! defer allocator.free(plaintext);
 //! ```
@@ -75,6 +88,9 @@
 
 const std = @import("std");
 const crypto = std.crypto;
+const constant_time = @import("constant_time.zig");
+const pbkdf2 = crypto.pwhash.pbkdf2;
+const HmacSha256 = crypto.auth.hmac.sha2.HmacSha256;
 
 /// AES-GCM (Galois/Counter Mode) authenticated encryption
 /// Re-exports Zig's standard library AES-GCM implementation
@@ -86,6 +102,200 @@ pub const AES128_KEY_SIZE = 16;
 pub const AES256_KEY_SIZE = 32;
 pub const NONCE_SIZE = 12;
 pub const TAG_SIZE = 16;
+
+/// Error set for AES-GCM operations.
+pub const AesGcmError = error{
+    InvalidKeyLength,
+    InvalidNonceLength,
+    InvalidCiphertextLength,
+    AuthenticationFailed,
+    EntropyUnavailable,
+    InvalidIterations,
+    WeakParameters,
+    OutputTooLong,
+    OutOfMemory,
+};
+
+/// Supported AES-GCM key sizes in bits.
+pub const KeyBits = enum(u16) {
+    aes128 = 128,
+    aes256 = 256,
+
+    /// Return key size in bytes (16 or 32).
+    pub fn byteLen(self: KeyBits) usize {
+        return switch (self) {
+            .aes128 => AES128_KEY_SIZE,
+            .aes256 => AES256_KEY_SIZE,
+        };
+    }
+};
+
+/// High-level AES-GCM key supporting 128-bit and 256-bit keys.
+/// Call `deinit()` when finished to scrub key bytes from memory.
+pub const Key = union(KeyBits) {
+    aes128: [AES128_KEY_SIZE]u8,
+    aes256: [AES256_KEY_SIZE]u8,
+
+    /// Borrow the raw key bytes without allocating.
+    pub fn asBytes(self: *const Key) []const u8 {
+        return switch (self.*) {
+            .aes128 => |*k| k[0..],
+            .aes256 => |*k| k[0..],
+        };
+    }
+
+    /// Return the key size variant (`.aes128` or `.aes256`).
+    pub fn bits(self: Key) KeyBits {
+        return std.meta.activeTag(self);
+    }
+
+    /// Scrub key material in memory using volatile writes.
+    pub fn deinit(self: *Key) void {
+        switch (self.*) {
+            .aes128 => |*k| constant_time.secureZero(AES128_KEY_SIZE, k),
+            .aes256 => |*k| constant_time.secureZero(AES256_KEY_SIZE, k),
+        }
+    }
+};
+
+/// Generate a cryptographically secure random AES-GCM key (128 or 256 bits).
+pub fn generateKey(io: std.Io, key_bits: KeyBits) AesGcmError!Key {
+    return switch (key_bits) {
+        .aes128 => blk: {
+            var bytes: [AES128_KEY_SIZE]u8 = undefined;
+            io.randomSecure(&bytes) catch return error.EntropyUnavailable;
+            break :blk .{ .aes128 = bytes };
+        },
+        .aes256 => blk: {
+            var bytes: [AES256_KEY_SIZE]u8 = undefined;
+            io.randomSecure(&bytes) catch return error.EntropyUnavailable;
+            break :blk .{ .aes256 = bytes };
+        },
+    };
+}
+
+/// Import a raw 16-byte (AES-128) or 32-byte (AES-256) key.
+pub fn importKey(raw: []const u8) AesGcmError!Key {
+    return switch (raw.len) {
+        AES128_KEY_SIZE => .{ .aes128 = raw[0..AES128_KEY_SIZE].* },
+        AES256_KEY_SIZE => .{ .aes256 = raw[0..AES256_KEY_SIZE].* },
+        else => error.InvalidKeyLength,
+    };
+}
+
+/// Export key bytes into a newly allocated slice (caller owns and should scrub/free).
+pub fn exportKey(allocator: std.mem.Allocator, key: *const Key) std.mem.Allocator.Error![]u8 {
+    return allocator.dupe(u8, key.asBytes());
+}
+
+/// Generate a cryptographically secure random 12-byte (96-bit) nonce.
+pub fn generateNonce(io: std.Io) AesGcmError![NONCE_SIZE]u8 {
+    var nonce: [NONCE_SIZE]u8 = undefined;
+    io.randomSecure(&nonce) catch return error.EntropyUnavailable;
+    return nonce;
+}
+
+/// Derive an AES-128 or AES-256 key from a password and salt using PBKDF2-HMAC-SHA256.
+pub fn deriveKey(
+    password: []const u8,
+    salt: []const u8,
+    iterations: u32,
+    key_bits: KeyBits,
+) AesGcmError!Key {
+    if (iterations == 0) return error.InvalidIterations;
+    return switch (key_bits) {
+        .aes128 => blk: {
+            var out: [AES128_KEY_SIZE]u8 = undefined;
+            pbkdf2(&out, password, salt, iterations, HmacSha256) catch |err| {
+                return switch (err) {
+                    error.WeakParameters => error.WeakParameters,
+                    error.OutputTooLong => error.OutputTooLong,
+                };
+            };
+            break :blk .{ .aes128 = out };
+        },
+        .aes256 => blk: {
+            var out: [AES256_KEY_SIZE]u8 = undefined;
+            pbkdf2(&out, password, salt, iterations, HmacSha256) catch |err| {
+                return switch (err) {
+                    error.WeakParameters => error.WeakParameters,
+                    error.OutputTooLong => error.OutputTooLong,
+                };
+            };
+            break :blk .{ .aes256 = out };
+        },
+    };
+}
+
+/// Encrypt data with an explicit nonce using a high-level `Key`.
+/// Returns `ciphertext || tag` (length `plaintext.len + TAG_SIZE`).
+pub fn encryptWithNonce(
+    allocator: std.mem.Allocator,
+    plaintext: []const u8,
+    key: *const Key,
+    nonce: []const u8,
+    additional_data: []const u8,
+) AesGcmError![]u8 {
+    return switch (key.*) {
+        .aes128 => |*k| encrypt128(allocator, plaintext, k, nonce, additional_data),
+        .aes256 => |*k| encrypt256(allocator, plaintext, k, nonce, additional_data),
+    };
+}
+
+/// Decrypt `ciphertext || tag` with an explicit nonce using a high-level `Key`.
+pub fn decryptWithNonce(
+    allocator: std.mem.Allocator,
+    ciphertext_with_tag: []const u8,
+    key: *const Key,
+    nonce: []const u8,
+    additional_data: []const u8,
+) AesGcmError![]u8 {
+    return switch (key.*) {
+        .aes128 => |*k| decrypt128(allocator, ciphertext_with_tag, k, nonce, additional_data),
+        .aes256 => |*k| decrypt256(allocator, ciphertext_with_tag, k, nonce, additional_data),
+    };
+}
+
+/// High-level authenticated encryption with automatic fresh 12-byte random nonce.
+/// Returns `nonce (12 B) || ciphertext || tag (16 B)` (caller owns returned slice).
+pub fn encrypt(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    plaintext: []const u8,
+    key: *const Key,
+    additional_data: []const u8,
+) AesGcmError![]u8 {
+    const nonce = try generateNonce(io);
+    const total_len = NONCE_SIZE + plaintext.len + TAG_SIZE;
+    const result = try allocator.alloc(u8, total_len);
+    errdefer allocator.free(result);
+
+    @memcpy(result[0..NONCE_SIZE], &nonce);
+    const ciphertext = result[NONCE_SIZE .. NONCE_SIZE + plaintext.len];
+    var tag: [TAG_SIZE]u8 = undefined;
+
+    switch (key.*) {
+        .aes128 => |k| Aes128Gcm.encrypt(ciphertext, &tag, plaintext, additional_data, nonce, k),
+        .aes256 => |k| Aes256Gcm.encrypt(ciphertext, &tag, plaintext, additional_data, nonce, k),
+    }
+
+    @memcpy(result[NONCE_SIZE + plaintext.len ..], &tag);
+    return result;
+}
+
+/// High-level authenticated decryption of a payload produced by `encrypt`.
+/// Expects `nonce (12 B) || ciphertext || tag (16 B)` (caller owns returned plaintext).
+pub fn decrypt(
+    allocator: std.mem.Allocator,
+    sealed: []const u8,
+    key: *const Key,
+    additional_data: []const u8,
+) AesGcmError![]u8 {
+    if (sealed.len < NONCE_SIZE + TAG_SIZE) return error.InvalidCiphertextLength;
+    const nonce = sealed[0..NONCE_SIZE];
+    const ciphertext_with_tag = sealed[NONCE_SIZE..];
+    return decryptWithNonce(allocator, ciphertext_with_tag, key, nonce, additional_data);
+}
 
 /// Encrypt data with AES-128-GCM
 pub fn encrypt128(
@@ -610,4 +820,208 @@ test "aes256-gcm NIST vector: all zeros" {
 
     const expected_tag = [_]u8{ 0x53, 0x0f, 0x8a, 0xfb, 0xc7, 0x45, 0x36, 0xb9, 0xa9, 0x63, 0xb4, 0xf1, 0xc4, 0xcb, 0x73, 0x8b };
     try std.testing.expectEqualSlices(u8, &expected_tag, ciphertext);
+}
+
+test "high-level generateKey, exportKey, importKey, and deinit zeroize" {
+    const allocator = std.testing.allocator;
+
+    inline for (.{ KeyBits.aes128, KeyBits.aes256 }) |key_bits| {
+        var key1 = try generateKey(std.testing.io, key_bits);
+        defer key1.deinit();
+        var key2 = try generateKey(std.testing.io, key_bits);
+        defer key2.deinit();
+
+        try std.testing.expectEqual(key_bits, key1.bits());
+        try std.testing.expectEqual(key_bits.byteLen(), key1.asBytes().len);
+        try std.testing.expect(!std.mem.eql(u8, key1.asBytes(), key2.asBytes()));
+
+        const exported = try exportKey(allocator, &key1);
+        defer {
+            constant_time.secureZeroSlice(exported);
+            allocator.free(exported);
+        }
+        try std.testing.expectEqualSlices(u8, key1.asBytes(), exported);
+
+        var imported = try importKey(exported);
+        defer imported.deinit();
+        try std.testing.expectEqual(key_bits, imported.bits());
+        try std.testing.expectEqualSlices(u8, key1.asBytes(), imported.asBytes());
+
+        // Verify deinit scrubs key bytes in-place
+        imported.deinit();
+        const zeros = @as([AES256_KEY_SIZE]u8, @splat(0));
+        try std.testing.expectEqualSlices(u8, zeros[0..key_bits.byteLen()], imported.asBytes());
+    }
+}
+
+test "high-level importKey rejects invalid lengths" {
+    const bad_lengths = [_]usize{ 0, 1, 15, 17, 24, 31, 33, 64 };
+    const buf = @as([64]u8, @splat(0xab));
+    for (bad_lengths) |len| {
+        try std.testing.expectError(error.InvalidKeyLength, importKey(buf[0..len]));
+    }
+}
+
+test "high-level generateNonce produces unique 12-byte nonces" {
+    const n1 = try generateNonce(std.testing.io);
+    const n2 = try generateNonce(std.testing.io);
+    try std.testing.expectEqual(@as(usize, NONCE_SIZE), n1.len);
+    try std.testing.expect(!std.mem.eql(u8, &n1, &n2));
+}
+
+test "high-level encrypt and decrypt auto-nonce roundtrip (AES-128 & AES-256)" {
+    const allocator = std.testing.allocator;
+
+    inline for (.{ KeyBits.aes128, KeyBits.aes256 }) |key_bits| {
+        var key = try generateKey(std.testing.io, key_bits);
+        defer key.deinit();
+
+        const cases = [_]struct { pt: []const u8, aad: []const u8 }{
+            .{ .pt = "", .aad = "" },
+            .{ .pt = "", .aad = "header-only" },
+            .{ .pt = "Hello, high-level AES-GCM!", .aad = "" },
+            .{ .pt = "Authenticated payload", .aad = "chain=1;version=2" },
+        };
+
+        for (cases) |c| {
+            const sealed = try encrypt(allocator, std.testing.io, c.pt, &key, c.aad);
+            defer allocator.free(sealed);
+
+            try std.testing.expectEqual(NONCE_SIZE + c.pt.len + TAG_SIZE, sealed.len);
+
+            const decrypted = try decrypt(allocator, sealed, &key, c.aad);
+            defer allocator.free(decrypted);
+            try std.testing.expectEqualSlices(u8, c.pt, decrypted);
+
+            // Wire compatibility with explicit-nonce low-level API
+            const via_explicit = try decryptWithNonce(
+                allocator,
+                sealed[NONCE_SIZE..],
+                &key,
+                sealed[0..NONCE_SIZE],
+                c.aad,
+            );
+            defer allocator.free(via_explicit);
+            try std.testing.expectEqualSlices(u8, c.pt, via_explicit);
+        }
+    }
+}
+
+test "high-level encrypt uses fresh random nonce per call" {
+    const allocator = std.testing.allocator;
+    var key = try generateKey(std.testing.io, .aes256);
+    defer key.deinit();
+
+    const plaintext = "identical message";
+    const s1 = try encrypt(allocator, std.testing.io, plaintext, &key, "");
+    defer allocator.free(s1);
+    const s2 = try encrypt(allocator, std.testing.io, plaintext, &key, "");
+    defer allocator.free(s2);
+
+    try std.testing.expect(!std.mem.eql(u8, s1[0..NONCE_SIZE], s2[0..NONCE_SIZE]));
+    try std.testing.expect(!std.mem.eql(u8, s1, s2));
+
+    const p1 = try decrypt(allocator, s1, &key, "");
+    defer allocator.free(p1);
+    const p2 = try decrypt(allocator, s2, &key, "");
+    defer allocator.free(p2);
+    try std.testing.expectEqualSlices(u8, plaintext, p1);
+    try std.testing.expectEqualSlices(u8, plaintext, p2);
+}
+
+test "high-level decrypt rejects tampering, wrong key, wrong AAD, and truncated payloads" {
+    const allocator = std.testing.allocator;
+    var key = try generateKey(std.testing.io, .aes256);
+    defer key.deinit();
+    var wrong_key = try generateKey(std.testing.io, .aes256);
+    defer wrong_key.deinit();
+    var key128 = try generateKey(std.testing.io, .aes128);
+    defer key128.deinit();
+
+    const plaintext = "tamper sensitive";
+    const aad = "context-aad";
+    const sealed = try encrypt(allocator, std.testing.io, plaintext, &key, aad);
+    defer allocator.free(sealed);
+
+    // Flip nonce, ciphertext, and tag bytes
+    for ([_]usize{ 0, NONCE_SIZE - 1, NONCE_SIZE, sealed.len - TAG_SIZE, sealed.len - 1 }) |idx| {
+        const tampered = try allocator.dupe(u8, sealed);
+        defer allocator.free(tampered);
+        tampered[idx] ^= 0x01;
+        try std.testing.expectError(error.AuthenticationFailed, decrypt(allocator, tampered, &key, aad));
+    }
+
+    // Wrong key, wrong key size, wrong AAD
+    try std.testing.expectError(error.AuthenticationFailed, decrypt(allocator, sealed, &wrong_key, aad));
+    try std.testing.expectError(error.AuthenticationFailed, decrypt(allocator, sealed, &key128, aad));
+    try std.testing.expectError(error.AuthenticationFailed, decrypt(allocator, sealed, &key, "wrong-aad"));
+
+    // Truncated sealed payloads (< NONCE_SIZE + TAG_SIZE = 28 bytes)
+    for ([_]usize{ 0, 1, 11, 12, 27 }) |len| {
+        try std.testing.expectError(error.InvalidCiphertextLength, decrypt(allocator, sealed[0..len], &key, aad));
+    }
+}
+
+test "high-level encryptWithNonce matches low-level encrypt128 and encrypt256" {
+    const allocator = std.testing.allocator;
+    const nonce = @as([NONCE_SIZE]u8, @splat(0x42));
+    const pt = "parity check";
+    const aad = "aad";
+
+    const raw128 = @as([AES128_KEY_SIZE]u8, @splat(0x11));
+    var k128 = try importKey(&raw128);
+    defer k128.deinit();
+    const ct128_hi = try encryptWithNonce(allocator, pt, &k128, &nonce, aad);
+    defer allocator.free(ct128_hi);
+    const ct128_lo = try encrypt128(allocator, pt, &raw128, &nonce, aad);
+    defer allocator.free(ct128_lo);
+    try std.testing.expectEqualSlices(u8, ct128_lo, ct128_hi);
+
+    const raw256 = @as([AES256_KEY_SIZE]u8, @splat(0x22));
+    var k256 = try importKey(&raw256);
+    defer k256.deinit();
+    const ct256_hi = try encryptWithNonce(allocator, pt, &k256, &nonce, aad);
+    defer allocator.free(ct256_hi);
+    const ct256_lo = try encrypt256(allocator, pt, &raw256, &nonce, aad);
+    defer allocator.free(ct256_lo);
+    try std.testing.expectEqualSlices(u8, ct256_lo, ct256_hi);
+}
+
+test "high-level deriveKey PBKDF2-HMAC-SHA256 matches standard vectors" {
+    // Vectors verified against Python hashlib.pbkdf2_hmac('sha256', b'password', b'salt', c, dklen)
+    const expected_1_256 = [_]u8{
+        0x12, 0x0f, 0xb6, 0xcf, 0xfc, 0xf8, 0xb3, 0x2c, 0x43, 0xe7, 0x22, 0x52, 0x56, 0xc4, 0xf8, 0x37,
+        0xa8, 0x65, 0x48, 0xc9, 0x2c, 0xcc, 0x35, 0x48, 0x08, 0x05, 0x98, 0x7c, 0xb7, 0x0b, 0xe1, 0x7b,
+    };
+    const expected_2_128 = [_]u8{
+        0xae, 0x4d, 0x0c, 0x95, 0xaf, 0x6b, 0x46, 0xd3, 0x2d, 0x0a, 0xdf, 0xf9, 0x28, 0xf0, 0x6d, 0xd0,
+    };
+    const expected_4096_256 = [_]u8{
+        0xc5, 0xe4, 0x78, 0xd5, 0x92, 0x88, 0xc8, 0x41, 0xaa, 0x53, 0x0d, 0xb6, 0x84, 0x5c, 0x4c, 0x8d,
+        0x96, 0x28, 0x93, 0xa0, 0x01, 0xce, 0x4e, 0x11, 0xa4, 0x96, 0x38, 0x73, 0xaa, 0x98, 0x13, 0x4a,
+    };
+
+    var dk1 = try deriveKey("password", "salt", 1, .aes256);
+    defer dk1.deinit();
+    try std.testing.expectEqualSlices(u8, &expected_1_256, dk1.asBytes());
+
+    var dk2 = try deriveKey("password", "salt", 2, .aes128);
+    defer dk2.deinit();
+    try std.testing.expectEqualSlices(u8, &expected_2_128, dk2.asBytes());
+
+    var dk4096 = try deriveKey("password", "salt", 4096, .aes256);
+    defer dk4096.deinit();
+    try std.testing.expectEqualSlices(u8, &expected_4096_256, dk4096.asBytes());
+
+    // Zero iterations rejected
+    try std.testing.expectError(error.InvalidIterations, deriveKey("password", "salt", 0, .aes256));
+
+    // End-to-end password-derived encryption roundtrip
+    const allocator = std.testing.allocator;
+    const secret = "wallet seed backup";
+    const sealed = try encrypt(allocator, std.testing.io, secret, &dk4096, "keystore-v1");
+    defer allocator.free(sealed);
+    const recovered = try decrypt(allocator, sealed, &dk4096, "keystore-v1");
+    defer allocator.free(recovered);
+    try std.testing.expectEqualSlices(u8, secret, recovered);
 }
