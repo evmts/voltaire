@@ -59,19 +59,16 @@ zig build -Dwith-benches=true      # Include zbench benchmark executables
 zig build test               # All Zig tests (primitives, crypto, precompiles, state-manager, blockchain)
 zig build test-state-manager # State-manager unit tests
 zig build test-c-api -Dwith-c-api=true
-zig build test-go -Dwith-c-api=true # Go CGo tests
-zig build test-ts            # Every workspace test:run (pnpm -r test:run)
-zig build test-all           # Same as test-ts; runs no Zig or Go tests
-zig build lint               # Every workspace lint (pnpm -r lint)
+zig build clean              # Clean zig-out, .zig-cache, dist, types, target (keeps node_modules)
 ```
 
-`build.zig` has no test filter option. Its `format`, `format-check`, `check`, `ci`, and `pre-commit` steps are broken (`zig build format` and root `pnpm format` recurse forever), so format and check with the tools directly:
+`build.zig` has no test filter option; format, lint, and test TypeScript using `zig fmt` and `pnpm`:
 
 ```bash
 zig fmt build.zig packages/voltaire-zig/src packages/voltaire-zig/lib packages/voltaire-zig/examples  # Format Zig (add --check to verify only)
 pnpm --filter @tevm/voltaire format         # Format TS (format:check to verify only)
-pnpm --filter voltaire-effect format        # Format voltaire-effect
 pnpm -r run lint:check                      # Check lint without fixing
+pnpm -r run test:run                        # Run all workspace TypeScript tests
 ```
 
 ## pnpm Workspace Scripts

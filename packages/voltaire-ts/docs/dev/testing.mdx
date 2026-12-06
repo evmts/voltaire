@@ -28,7 +28,7 @@ flowchart LR
 | Effect package tests | `pnpm --filter voltaire-effect test:run` | Effect 4 transports & primitives |
 | Go binding tests | `zig build test-go -Dwith-c-api=true` | CGo suite |
 | Swift binding tests | `cd packages/voltaire-swift && swift test` | XCTest suite (run `zig build build-ts-native -Dwith-c-api=true` first) |
-| Every workspace `test:run` | `zig build test-all` | Runs `pnpm -r test:run` only; no Zig or Go tests |
+| Every workspace `test:run` | `pnpm -r test:run` | Runs all workspace TypeScript test suites |
 
 ## Test File Organization
 

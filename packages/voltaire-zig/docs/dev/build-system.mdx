@@ -37,7 +37,7 @@ zig build -Doptimize=ReleaseSafe    # Safety checks enabled
 zig build test
 
 # TypeScript tests
-zig build test-ts                                              # Every workspace test:run (pnpm -r test:run)
+pnpm -r test:run                                               # Every workspace test:run
 pnpm --filter @tevm/voltaire test:run src/primitives/Address   # Filter by path
 pnpm --filter @tevm/voltaire test:wasm                         # WASM tests only
 ```
@@ -57,12 +57,12 @@ zig build crypto-wasm          # Individual crypto modules (tree-shaking)
 ### Quality Checks
 
 ```bash
-# Formatting (zig build format recurses forever; call the formatters directly)
+# Formatting
 zig fmt build.zig packages/voltaire-zig/src packages/voltaire-zig/lib packages/voltaire-zig/examples  # Zig (add --check to verify only)
 pnpm --filter @tevm/voltaire format    # TS (format:check to verify only)
 
 # Linting
-zig build lint                 # Lint TS (auto-fix)
+pnpm -r lint                   # Lint TS (auto-fix)
 pnpm -r run lint:check         # Check linting (no changes)
 
 # Typecheck
@@ -102,7 +102,7 @@ zig build example-eip7702
 ```bash
 # Clean build artifacts
 zig build clean                # Keep node_modules
-zig build clean-all            # Root pnpm clean (also removes package dist/ and types/)
+pnpm clean                     # Root pnpm clean (also removes package dist/ and types/)
 
 # Dependencies
 pnpm install                   # JS dependencies (Zig and Cargo deps are fetched by zig build)
@@ -300,7 +300,7 @@ zig build test 2>&1 | head -200
 
 ## CI Pipeline
 
-`zig build ci` is broken (it calls root scripts that do not exist). `.github/workflows/ci.yml` runs:
+`.github/workflows/ci.yml` runs:
 
 1. `zig build` and `zig build test` per optimize mode
 2. Zig examples and the `wasm32-wasi` build

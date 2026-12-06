@@ -191,7 +191,7 @@ These steps exist only with `-Dwith-c-api=true`.
 | Command | Description |
 |---------|-------------|
 | `zig build test` | All Zig tests (`build.zig` has no test filter) |
-| `zig build test-ts` | TypeScript tests (`pnpm -r test:run`) |
+| `pnpm -r test:run` | All workspace TypeScript tests |
 | `pnpm --filter @tevm/voltaire test:run src/primitives/Address` | TypeScript tests filtered by path |
 
 ## WASM Build Modes

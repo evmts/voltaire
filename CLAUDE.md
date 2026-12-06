@@ -119,7 +119,7 @@ zig build clean               # Clean zig-out, .zig-cache, target (keep node_mod
 zig build generate-header     # Regenerate packages/voltaire-zig/src/primitives.h from c_api.zig
 ```
 
-Broken `zig build` TS wrappers (they call root `bun run` scripts that don't exist, or recurse): `format`, `format-check`, `lint-check`, `lint-deps`, `lint-pkg`, `check`, `ci`, `pre-commit`, `build-ts`, `build-ts-full`, `test-ts-native`, `test-ts-wasm`, `test-integration`, `test-security`. Use the pnpm scripts below.
+Use the pnpm scripts below for TypeScript build, test, lint, and format tasks (`build.zig` exposes Zig, WASM, native FFI, C API, example, benchmark, and `clean` steps only).
 
 ### Package Scripts
 

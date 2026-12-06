@@ -332,7 +332,7 @@ pnpm typecheck                             # Typecheck every TypeScript package
 pnpm --filter @tevm/voltaire lint:package  # Validate package.json (publint)
 ```
 
-Use the pnpm commands above, not the `zig build` TypeScript wrappers. `zig build format-check`, `lint-check`, `lint-deps`, `lint-pkg`, `check`, `ci`, `test-ts-native`, `test-ts-wasm`, `test-integration`, `test-security`, `build-ts`, and `build-ts-full` call root `bun run` scripts that do not exist. `zig build format`, `pre-commit`, root `pnpm format`, and `pnpm -r format` loop, because `@tevm/zig`'s `format` script calls `zig build format` again.
+Use the pnpm commands above for TypeScript formatting, linting, typechecking, and tests (`build.zig` exposes Zig, WASM, native FFI, C API, example, benchmark, and `clean` steps only).
 
 ### Benchmarks
 
