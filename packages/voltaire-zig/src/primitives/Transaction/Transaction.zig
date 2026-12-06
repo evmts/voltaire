@@ -254,6 +254,14 @@ fn appendLegacyBaseFields(allocator: Allocator, tx: LegacyTransaction, list: *st
     }
 }
 
+// EIP-2718 envelope: `tx_type || payload` in one allocation. Caller owns it.
+fn typedEnvelope(allocator: Allocator, tx_type: TransactionType, payload: []const u8) ![]u8 {
+    const out = try allocator.alloc(u8, payload.len + 1);
+    out[0] = @backingInt(tx_type);
+    @memcpy(out[1..], payload);
+    return out;
+}
+
 // Wrap an RLP payload in a list header. Caller owns the returned slice.
 fn wrapRlpList(allocator: Allocator, payload: []const u8) ![]u8 {
     var result = std.array_list.AlignedManaged(u8, null).init(allocator);
@@ -419,11 +427,7 @@ pub fn encodeEip2930ForSigning(allocator: Allocator, tx: Eip2930Transaction) ![]
     }
     try rlp_wrapped.appendSlice(list.items);
 
-    var result = std.array_list.AlignedManaged(u8, null).init(allocator);
-    try result.append(@backingInt(TransactionType.eip2930));
-    try result.appendSlice(rlp_wrapped.items);
-
-    return result.toOwnedSlice();
+    return typedEnvelope(allocator, .eip2930, rlp_wrapped.items);
 }
 
 // Encode EIP-1559 transaction for signing
@@ -519,11 +523,7 @@ pub fn encodeEip1559ForSigning(allocator: Allocator, tx: Eip1559Transaction) ![]
     try rlp_wrapped.appendSlice(list.items);
 
     // Prepend transaction type
-    var result = std.array_list.AlignedManaged(u8, null).init(allocator);
-    try result.append(@backingInt(TransactionType.eip1559));
-    try result.appendSlice(rlp_wrapped.items);
-
-    return result.toOwnedSlice();
+    return typedEnvelope(allocator, .eip1559, rlp_wrapped.items);
 }
 
 // Encode access list (public wrapper for external use)
@@ -752,11 +752,7 @@ pub fn encodeEip4844ForSigning(allocator: Allocator, tx: Eip4844Transaction) ![]
     try rlp_wrapped.appendSlice(list.items);
 
     // Prepend transaction type
-    var result = std.array_list.AlignedManaged(u8, null).init(allocator);
-    try result.append(@backingInt(TransactionType.eip4844));
-    try result.appendSlice(rlp_wrapped.items);
-
-    return result.toOwnedSlice();
+    return typedEnvelope(allocator, .eip4844, rlp_wrapped.items);
 }
 
 // Encode EIP-7702 transaction for signing
@@ -853,11 +849,7 @@ pub fn encodeEip7702ForSigning(allocator: Allocator, tx: Eip7702Transaction) ![]
     try rlp_wrapped.appendSlice(list.items);
 
     // Prepend transaction type
-    var result = std.array_list.AlignedManaged(u8, null).init(allocator);
-    try result.append(@backingInt(TransactionType.eip7702));
-    try result.appendSlice(rlp_wrapped.items);
-
-    return result.toOwnedSlice();
+    return typedEnvelope(allocator, .eip7702, rlp_wrapped.items);
 }
 
 // Compute EIP-4844 transaction hash
@@ -3107,4 +3099,86 @@ test "computeEip1559TransactionHash" {
 
     const tx_hash = try computeEip1559TransactionHash(allocator, tx);
     try testing.expect(tx_hash.len == 32);
+}
+
+test "typed signing encoders leak nothing under allocation failure" {
+    const to = Address{ .bytes = @splat(0x70) };
+    const keys = [_][32]u8{ @splat(0x01), @splat(0x02) };
+    const access = [_]AccessListItem{.{ .address = to, .storage_keys = &keys }};
+    const data: [80]u8 = @splat(0xab); // forces long-form RLP headers
+    const hashes = [_]VersionedHash{.{ .bytes = @splat(0x01) }};
+    const auths = [_]Authorization{.{ .chain_id = 1, .address = to, .nonce = 3, .v = 1, .r = @splat(0x12), .s = @splat(0x34) }};
+    const Ctx = struct {
+        fn eip2930(a: Allocator, tx: Eip2930Transaction) !void {
+            a.free(try encodeEip2930ForSigning(a, tx));
+        }
+        fn eip1559(a: Allocator, tx: Eip1559Transaction) !void {
+            a.free(try encodeEip1559ForSigning(a, tx));
+        }
+        fn eip4844(a: Allocator, tx: Eip4844Transaction) !void {
+            a.free(try encodeEip4844ForSigning(a, tx));
+        }
+        fn eip7702(a: Allocator, tx: Eip7702Transaction) !void {
+            a.free(try encodeEip7702ForSigning(a, tx));
+        }
+    };
+    const zero: [32]u8 = @splat(0);
+    try testing.checkAllAllocationFailures(testing.allocator, Ctx.eip2930, .{Eip2930Transaction{
+        .chain_id = 1,
+        .nonce = 9,
+        .gas_price = 7,
+        .gas_limit = 50_000,
+        .to = to,
+        .value = 5,
+        .data = &data,
+        .access_list = &access,
+        .y_parity = 0,
+        .r = zero,
+        .s = zero,
+    }});
+    try testing.checkAllAllocationFailures(testing.allocator, Ctx.eip1559, .{Eip1559Transaction{
+        .chain_id = 1,
+        .nonce = 9,
+        .max_priority_fee_per_gas = 1,
+        .max_fee_per_gas = 2,
+        .gas_limit = 50_000,
+        .to = to,
+        .value = 5,
+        .data = &data,
+        .access_list = &access,
+        .y_parity = 0,
+        .r = zero,
+        .s = zero,
+    }});
+    try testing.checkAllAllocationFailures(testing.allocator, Ctx.eip4844, .{Eip4844Transaction{
+        .chain_id = 1,
+        .nonce = 9,
+        .max_priority_fee_per_gas = 1,
+        .max_fee_per_gas = 2,
+        .gas_limit = 50_000,
+        .to = to,
+        .value = 5,
+        .data = &data,
+        .access_list = &access,
+        .max_fee_per_blob_gas = 3,
+        .blob_versioned_hashes = &hashes,
+        .y_parity = 0,
+        .r = zero,
+        .s = zero,
+    }});
+    try testing.checkAllAllocationFailures(testing.allocator, Ctx.eip7702, .{Eip7702Transaction{
+        .chain_id = 1,
+        .nonce = 9,
+        .max_priority_fee_per_gas = 1,
+        .max_fee_per_gas = 2,
+        .gas_limit = 50_000,
+        .to = to,
+        .value = 5,
+        .data = &data,
+        .access_list = &access,
+        .authorization_list = &auths,
+        .y_parity = 0,
+        .r = zero,
+        .s = zero,
+    }});
 }

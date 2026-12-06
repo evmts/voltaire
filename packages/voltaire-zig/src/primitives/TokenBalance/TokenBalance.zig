@@ -103,22 +103,19 @@ pub fn fromBaseUnit(allocator: std.mem.Allocator, amount: []const u8, decimals: 
         var int_value: u256 = 0;
         for (integer_part) |c| {
             if (c < '0' or c > '9') return error.InvalidNumber;
-            int_value = int_value * 10 + (c - '0');
+            int_value = try std.math.add(u256, try std.math.mul(u256, int_value, 10), c - '0');
         }
 
         // Scale integer part
-        var scale: u256 = 1;
-        for (0..decimals) |_| {
-            scale *= 10;
-        }
-        var result = int_value * scale;
+        const scale = try std.math.powi(u256, 10, decimals);
+        var result = try std.math.mul(u256, int_value, scale);
 
         // Parse and add fractional part
         var frac_scale = scale / 10;
         for (fractional_part) |c| {
             if (c < '0' or c > '9') return error.InvalidNumber;
             if (frac_scale > 0) {
-                result += @as(u256, c - '0') * frac_scale;
+                result = try std.math.add(u256, result, @as(u256, c - '0') * frac_scale);
                 frac_scale /= 10;
             }
         }
@@ -129,16 +126,11 @@ pub fn fromBaseUnit(allocator: std.mem.Allocator, amount: []const u8, decimals: 
         var value: u256 = 0;
         for (amount) |c| {
             if (c < '0' or c > '9') return error.InvalidNumber;
-            value = value * 10 + (c - '0');
+            value = try std.math.add(u256, try std.math.mul(u256, value, 10), c - '0');
         }
 
         // Scale by decimals
-        var scale: u256 = 1;
-        for (0..decimals) |_| {
-            scale *= 10;
-        }
-
-        return value * scale;
+        return std.math.mul(u256, value, try std.math.powi(u256, 10, decimals));
     }
 }
 
@@ -193,14 +185,19 @@ pub fn toBaseUnit(allocator: std.mem.Allocator, self: TokenBalance, decimals: u8
         return result;
     }
 
-    // Calculate scale
+    // 10^77 is the largest power of ten in u256. With 78+ decimals every
+    // u256 is below the scale, so the integer part is 0 and the whole value
+    // is the (zero-padded) fraction.
+    const fits = decimals <= 77;
     var scale: u256 = 1;
-    for (0..decimals) |_| {
-        scale *= 10;
+    if (fits) {
+        for (0..decimals) |_| {
+            scale *= 10;
+        }
     }
 
-    const integer_part = self / scale;
-    const fractional_part = self % scale;
+    const integer_part = if (fits) self / scale else 0;
+    const fractional_part = if (fits) self % scale else self;
 
     // Convert integer part to string
     var int_digits: [78]u8 = undefined; // Max u256 is 78 digits
@@ -217,8 +214,8 @@ pub fn toBaseUnit(allocator: std.mem.Allocator, self: TokenBalance, decimals: u8
         }
     }
 
-    // Convert fractional part to string (padded)
-    var frac_digits: [78]u8 = undefined;
+    // Convert fractional part to string (padded to `decimals` digits, <= 255)
+    var frac_digits: [std.math.maxInt(u8)]u8 = undefined;
     temp = fractional_part;
     for (0..decimals) |i| {
         frac_digits[decimals - 1 - i] = @truncate((temp % 10) + '0');
@@ -622,4 +619,42 @@ test "TokenBalance complete workflow" {
     const other = from(5000000); // 5 USDC
     try std.testing.expect(!equals(balance, other));
     try std.testing.expectEqual(@as(i8, 1), compare(balance, other));
+}
+
+test "TokenBalance.toBaseUnit handles every u8 decimals value" {
+    // Regression: decimals >= 78 overflowed the u256 scale and decimals >= 79
+    // wrote past the 78-byte fractional digit buffer (stack overflow in
+    // ReleaseFast). ERC-20 decimals is an untrusted on-chain uint8.
+    const allocator = std.testing.allocator;
+
+    const d77 = try toBaseUnit(allocator, from(1), 77);
+    defer allocator.free(d77);
+    try std.testing.expectEqualStrings(&("0.".* ++ @as([76]u8, @splat('0')) ++ "1".*), d77);
+
+    const d78 = try toBaseUnit(allocator, from(1), 78);
+    defer allocator.free(d78);
+    try std.testing.expectEqualStrings(&("0.".* ++ @as([77]u8, @splat('0')) ++ "1".*), d78);
+
+    const d255 = try toBaseUnit(allocator, from(1), 255);
+    defer allocator.free(d255);
+    try std.testing.expectEqualStrings(&("0.".* ++ @as([254]u8, @splat('0')) ++ "1".*), d255);
+
+    const max = try toBaseUnit(allocator, from(std.math.maxInt(u256)), 100);
+    defer allocator.free(max);
+    try std.testing.expectEqualStrings(&("0.".* ++ @as([22]u8, @splat('0')) ++
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935".*), max);
+
+    const rich = try RichTokenBalance.init(@as([20]u8, @splat(0)), 1, 255).format_balance(allocator);
+    defer allocator.free(rich);
+    try std.testing.expectEqualStrings(d255, rich);
+}
+
+test "TokenBalance.fromBaseUnit reports overflow instead of wrapping" {
+    // Regression: unchecked `* 10` and the 10^decimals scale overflowed u256.
+    const allocator = std.testing.allocator;
+    try std.testing.expectError(error.Overflow, fromBaseUnit(allocator, "1", 78));
+    try std.testing.expectError(error.Overflow, fromBaseUnit(allocator, "1.5", 255));
+    try std.testing.expectError(error.Overflow, fromBaseUnit(allocator, &("1".* ++ @as([78]u8, @splat('0'))), 0));
+    try std.testing.expectEqual(try std.math.powi(u256, 10, 77), try fromBaseUnit(allocator, "1", 77));
+    try std.testing.expectEqual(@as(u256, 1_500_000), try fromBaseUnit(allocator, "1.5", 6));
 }

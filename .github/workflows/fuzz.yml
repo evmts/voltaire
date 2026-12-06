@@ -1,0 +1,129 @@
+name: Fuzz
+
+# Smoke (push/PR): Zig fuzz corpora + exhaustive OOM sweeps (`zig build fuzz`)
+# and a short fixed-seed havoc campaign, with and without the Rust
+# (arkworks + keccak-asm) backends so the differential checks run.
+# Long (nightly / manual): configurable threads, iterations, seed and seconds.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      threads:
+        description: 'Worker threads (0 = nproc)'
+        required: false
+        default: '0'
+      iters:
+        description: 'Iterations per thread (0 = bounded by seconds only)'
+        required: false
+        default: '0'
+      seconds:
+        description: 'Wall-clock bound in seconds'
+        required: false
+        default: '1800'
+      seed:
+        description: 'PRNG seed (empty = run id)'
+        required: false
+        default: ''
+      target:
+        description: 'Target name substring (empty = all)'
+        required: false
+        default: ''
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    name: Fuzz smoke (${{ matrix.rust && 'with Rust backends' || 'pure Zig' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        rust: [false, true]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Setup Zig
+        uses: goto-bus-stop/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Setup Rust
+        if: matrix.rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Corpus regression + OOM sweeps
+        run: zig build fuzz -Dwith-rust=${{ matrix.rust }}
+
+      - name: Havoc campaign (fixed seed, deterministic counts)
+        run: |
+          set -euo pipefail
+          zig build fuzz-campaign -Doptimize=ReleaseSafe -Dwith-rust=${{ matrix.rust }} -- \
+            --threads "$(nproc)" --iters 1500 --seed 1 | tee campaign.txt
+          grep -q '^failures 0$' campaign.txt
+          grep -q '^leaks 0$' campaign.txt
+
+  long:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    name: Long havoc campaign
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Setup Zig
+        uses: goto-bus-stop/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: OOM sweeps
+        run: zig build fuzz-oom -Dwith-rust=true
+
+      - name: Campaign
+        env:
+          THREADS_IN: ${{ inputs.threads || '0' }}
+          ITERS_IN: ${{ inputs.iters || '0' }}
+          SECONDS_IN: ${{ inputs.seconds || '1800' }}
+          SEED_IN: ${{ inputs.seed }}
+          TARGET_IN: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          for v in "$THREADS_IN" "$ITERS_IN" "$SECONDS_IN"; do
+            case "$v" in ''|*[!0-9]*) echo "::error::threads/iters/seconds must be non-negative integers"; exit 1 ;; esac
+          done
+          THREADS="$THREADS_IN"; [ "$THREADS" = 0 ] && THREADS="$(nproc)"
+          SEED="${SEED_IN:-${{ github.run_id }}}"
+          case "$SEED" in *[!0-9]*) echo "::error::seed must be an integer"; exit 1 ;; esac
+          ARGS=(--threads "$THREADS" --seed "$SEED" --seconds "$SECONDS_IN")
+          [ "$ITERS_IN" != 0 ] && ARGS+=(--iters "$ITERS_IN")
+          [ -n "$TARGET_IN" ] && ARGS+=(--target "$TARGET_IN")
+          echo "seed=$SEED"
+          zig build fuzz-campaign -Doptimize=ReleaseSafe -Dwith-rust=true -- "${ARGS[@]}" | tee campaign.txt
+
+      - name: Upload campaign summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-campaign-summary
+          path: campaign.txt
+          if-no-files-found: ignore

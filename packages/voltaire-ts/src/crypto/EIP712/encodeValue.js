@@ -114,10 +114,11 @@ export function EncodeValue({ keccak256, hashStruct }) {
 						},
 					);
 				}
-				// Convert negative to two's complement for the declared bit width
-				// Then zero-extend to 256 bits for proper encoding
+				// EIP-712 encodes atomic values exactly as the ABI does: intN is
+				// sign-extended to 256 bits, i.e. 256-bit two's complement whatever
+				// the declared width (int8 -1 => 0xff..ff, not 0x00..00ff).
 				if (num < 0n) {
-					num = (1n << BigInt(bits)) + num;
+					num = (1n << 256n) + num;
 				}
 			}
 

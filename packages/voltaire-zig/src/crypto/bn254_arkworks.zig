@@ -41,6 +41,19 @@ fn bls12381ResultToError(result: c_int) BLS12381Error!void {
     };
 }
 
+/// Narrow a caller-supplied input length to the Rust ABI's `unsigned int`.
+/// Lengths above `maxInt(c_uint)` would truncate and make Rust process a
+/// different prefix than the caller passed, so reject them.
+fn inputLen(len: usize) error{InvalidInput}!c_uint {
+    return std.math.cast(c_uint, len) orelse error.InvalidInput;
+}
+
+/// Output buffers only ever receive at most 256 bytes, so clamping a larger
+/// caller buffer to `maxInt(c_uint)` is lossless.
+fn outputLen(len: usize) c_uint {
+    return @intCast(@min(len, std.math.maxInt(c_uint)));
+}
+
 /// Initialize the BN254 library (idempotent)
 pub fn init() BN254Error!void {
     const result = c.bn254_init();
@@ -55,9 +68,9 @@ pub fn ecmul(input: []const u8, output: []u8) BN254Error!void {
 
     const result = c.bn254_ecmul(
         input.ptr,
-        @intCast(input.len),
+        try inputLen(input.len),
         output.ptr,
-        @intCast(output.len),
+        outputLen(output.len),
     );
     try bn254ResultToError(result);
 }
@@ -70,9 +83,9 @@ pub fn ecpairing(input: []const u8, output: []u8) BN254Error!void {
 
     const result = c.bn254_ecpairing(
         input.ptr,
-        @intCast(input.len),
+        try inputLen(input.len),
         output.ptr,
-        @intCast(output.len),
+        outputLen(output.len),
     );
     try bn254ResultToError(result);
 }
@@ -89,13 +102,13 @@ pub fn ecpairingOutputSize() u32 {
 
 /// Validate ECMUL input format
 pub fn validateEcmulInput(input: []const u8) BN254Error!void {
-    const result = c.bn254_ecmul_validate_input(input.ptr, @intCast(input.len));
+    const result = c.bn254_ecmul_validate_input(input.ptr, try inputLen(input.len));
     try bn254ResultToError(result);
 }
 
 /// Validate ECPAIRING input format
 pub fn validateEcpairingInput(input: []const u8) BN254Error!void {
-    const result = c.bn254_ecpairing_validate_input(input.ptr, @intCast(input.len));
+    const result = c.bn254_ecpairing_validate_input(input.ptr, try inputLen(input.len));
     try bn254ResultToError(result);
 }
 
@@ -109,9 +122,9 @@ pub fn bls12381G1Add(input: []const u8, output: []u8) BLS12381Error!void {
 
     const result = c.bls12_381_g1_add(
         input.ptr,
-        @intCast(input.len),
+        try inputLen(input.len),
         output.ptr,
-        @intCast(output.len),
+        outputLen(output.len),
     );
     try bls12381ResultToError(result);
 }
@@ -124,9 +137,9 @@ pub fn bls12381G1Mul(input: []const u8, output: []u8) BLS12381Error!void {
 
     const result = c.bls12_381_g1_mul(
         input.ptr,
-        @intCast(input.len),
+        try inputLen(input.len),
         output.ptr,
-        @intCast(output.len),
+        outputLen(output.len),
     );
     try bls12381ResultToError(result);
 }
@@ -139,9 +152,9 @@ pub fn bls12381G1Multiexp(input: []const u8, output: []u8) BLS12381Error!void {
 
     const result = c.bls12_381_g1_multiexp(
         input.ptr,
-        @intCast(input.len),
+        try inputLen(input.len),
         output.ptr,
-        @intCast(output.len),
+        outputLen(output.len),
     );
     try bls12381ResultToError(result);
 }
@@ -154,9 +167,9 @@ pub fn bls12381Pairing(input: []const u8, output: []u8) BLS12381Error!void {
 
     const result = c.bls12_381_pairing(
         input.ptr,
-        @intCast(input.len),
+        try inputLen(input.len),
         output.ptr,
-        @intCast(output.len),
+        outputLen(output.len),
     );
     try bls12381ResultToError(result);
 }
@@ -176,4 +189,34 @@ test "constants are correct" {
     try std.testing.expect(ecpairingOutputSize() == 32);
     try std.testing.expect(bls12381G1OutputSize() == 128);
     try std.testing.expect(bls12381PairingOutputSize() == 32);
+}
+
+test "length narrowing rejects inputs beyond c_uint instead of truncating" {
+    const max = std.math.maxInt(c_uint);
+    try std.testing.expectEqual(@as(c_uint, 192), try inputLen(192));
+    try std.testing.expectEqual(@as(c_uint, max), try inputLen(max));
+    if (@bitSizeOf(usize) > @bitSizeOf(c_uint)) {
+        const too_long: usize = @as(usize, max) + 1 + 192;
+        try std.testing.expectError(error.InvalidInput, inputLen(too_long));
+        try std.testing.expectEqual(@as(c_uint, max), outputLen(too_long));
+        // A huge slice header (never dereferenced) is rejected before FFI.
+        const fake: [*]const u8 = @ptrFromInt(0x1000);
+        var out: [32]u8 = undefined;
+        try std.testing.expectError(error.InvalidInput, ecpairing(fake[0..too_long], &out));
+        try std.testing.expectError(error.InvalidInput, validateEcpairingInput(fake[0..too_long]));
+    }
+    try std.testing.expectEqual(@as(c_uint, 64), outputLen(64));
+}
+
+test "bn254_wrapper.h declares the Rust BLS12-381 G2 exports" {
+    // Fails to compile if the header drifts from bn254_wrapper.rs.
+    try std.testing.expectEqual(@as(c_uint, 256), c.bls12_381_g2_output_size());
+
+    // Two EIP-2537 points at infinity (all zero) sum to infinity.
+    const input: [512]u8 = @splat(0);
+    var output: [256]u8 = @splat(0xff);
+    try std.testing.expectEqual(@as(c_int, 0), c.bls12_381_g2_add(&input, input.len, &output, output.len));
+    try std.testing.expect(std.mem.allEqual(u8, &output, 0));
+    _ = &c.bls12_381_g2_mul;
+    _ = &c.bls12_381_g2_multiexp;
 }

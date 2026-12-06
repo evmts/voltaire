@@ -9,7 +9,8 @@ pub const BloomFilter = struct {
     m: usize, // num bits
 
     pub fn init(allocator: std.mem.Allocator, m: usize, k: usize) !BloomFilter {
-        const bytes = (m + 7) / 8;
+        if (m == 0) return error.InvalidBloomSize;
+        const bytes = byteCount(m);
         const bits = try allocator.alloc(u8, bytes);
         @memset(bits, 0);
         return .{
@@ -17,6 +18,11 @@ pub const BloomFilter = struct {
             .k = k,
             .m = m,
         };
+    }
+
+    /// Bytes needed for `m` bits; overflow-free for every usize.
+    fn byteCount(m: usize) usize {
+        return m / 8 + @intFromBool(m % 8 != 0);
     }
 
     pub fn deinit(self: *BloomFilter, allocator: std.mem.Allocator) void {
@@ -158,8 +164,9 @@ pub const BloomFilter = struct {
     /// Create bloom filter from hex string (with or without 0x prefix)
     pub fn fromHex(allocator: std.mem.Allocator, hex: []const u8, m: usize, k: usize) !BloomFilter {
         const clean_hex = if (std.mem.startsWith(u8, hex, "0x")) hex[2..] else hex;
-        const expected_bytes = (m + 7) / 8;
-        const expected_hex_len = expected_bytes * 2;
+        if (m == 0) return error.InvalidBloomSize;
+        const expected_bytes = byteCount(m);
+        const expected_hex_len = std.math.mul(usize, expected_bytes, 2) catch return error.InvalidHexLength;
 
         if (clean_hex.len != expected_hex_len) {
             return error.InvalidHexLength;
@@ -489,4 +496,18 @@ test "fromHex - handles hex without 0x prefix" {
     defer bf.deinit(testing.allocator);
 
     try testing.expectEqual(@as(usize, 8), bf.bits.len);
+}
+
+test "BloomFilter rejects zero-bit size instead of dividing by zero" {
+    try testing.expectError(error.InvalidBloomSize, BloomFilter.init(testing.allocator, 0, 1));
+    try testing.expectError(error.InvalidBloomSize, BloomFilter.fromHex(testing.allocator, "0x", 0, 1));
+}
+
+test "BloomFilter.fromHex rejects maxInt bit size without overflowing" {
+    // (m + 7) / 8 used to overflow here and accept the empty hex string.
+    try testing.expectError(error.InvalidHexLength, BloomFilter.fromHex(testing.allocator, "0x", std.math.maxInt(usize), 1));
+    try testing.expectEqual(@as(usize, std.math.maxInt(usize) / 8 + 1), BloomFilter.byteCount(std.math.maxInt(usize)));
+    try testing.expectEqual(@as(usize, 1), BloomFilter.byteCount(1));
+    try testing.expectEqual(@as(usize, 1), BloomFilter.byteCount(8));
+    try testing.expectEqual(@as(usize, 2), BloomFilter.byteCount(9));
 }

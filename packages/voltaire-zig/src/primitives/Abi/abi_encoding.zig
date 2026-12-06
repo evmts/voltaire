@@ -949,13 +949,26 @@ fn encode_fixed_array_parameter(allocator: std.mem.Allocator, value: AbiValue) !
 }
 
 // Encode a dynamic parameter
+// Checked encoded-size arithmetic: overflow means the input cannot fit.
+fn sizeAdd(a: usize, b: usize) AbiError!usize {
+    return std.math.add(usize, a, b) catch AbiError.MaxLengthExceeded;
+}
+
+fn sizeMul(a: usize, b: usize) AbiError!usize {
+    return std.math.mul(usize, a, b) catch AbiError.MaxLengthExceeded;
+}
+
+/// `len` rounded up to a 32-byte word boundary.
+fn paddedSize(len: usize) AbiError!usize {
+    return (try sizeAdd(len, 31)) / 32 * 32;
+}
+
 fn encode_dynamic_parameter(allocator: std.mem.Allocator, value: AbiValue) ![]u8 {
     switch (value) {
         .string => |val| {
             // Length + data, padded to 32-byte boundary
             const length = val.len;
-            const padded_length = ((length + 31) / 32) * 32;
-            const total_size = 32 + padded_length;
+            const total_size = try sizeAdd(32, try paddedSize(length));
 
             try validateAllocationSize(total_size);
 
@@ -978,8 +991,7 @@ fn encode_dynamic_parameter(allocator: std.mem.Allocator, value: AbiValue) ![]u8
         .bytes => |val| {
             // Same as string
             const length = val.len;
-            const padded_length = ((length + 31) / 32) * 32;
-            const total_size = 32 + padded_length;
+            const total_size = try sizeAdd(32, try paddedSize(length));
 
             try validateAllocationSize(total_size);
 
@@ -1079,18 +1091,17 @@ fn encode_dynamic_parameter(allocator: std.mem.Allocator, value: AbiValue) ![]u8
             const length = val.len;
 
             // First pass: calculate total size needed
-            var total_size: usize = 32; // For array length
-            total_size += length * 32; // For offset pointers
+            // Array length word + one offset word per element (checked: on
+            // wasm32 aliased element slices can otherwise wrap usize)
+            var total_size: usize = try sizeAdd(32, try sizeMul(length, 32));
 
-            try validateAllocationSize(length * @sizeOf(usize));
+            try validateAllocationSize(try sizeMul(length, @sizeOf(usize)));
             var string_sizes = try allocator.alloc(usize, length);
             defer allocator.free(string_sizes);
 
             for (val, 0..) |str, i| {
-                const str_len = str.len;
-                const padded_len = ((str_len + 31) / 32) * 32;
-                string_sizes[i] = 32 + padded_len; // Length + data
-                total_size += string_sizes[i];
+                string_sizes[i] = try sizeAdd(32, try paddedSize(str.len)); // Length + data
+                total_size = try sizeAdd(total_size, string_sizes[i]);
             }
 
             try validateAllocationSize(total_size);
@@ -1165,17 +1176,15 @@ fn encode_dynamic_parameter(allocator: std.mem.Allocator, value: AbiValue) ![]u8
             const length = val.len;
 
             // First pass: calculate total size needed
-            var total_size: usize = 32; // For array length
-            total_size += length * 32; // For offset pointers
+            var total_size: usize = try sizeAdd(32, try sizeMul(length, 32));
 
-            try validateAllocationSize(length * @sizeOf(usize));
+            try validateAllocationSize(try sizeMul(length, @sizeOf(usize)));
             var array_sizes = try allocator.alloc(usize, length);
             defer allocator.free(array_sizes);
 
             for (val, 0..) |arr, i| {
-                const arr_len = arr.len;
-                array_sizes[i] = 32 + (arr_len * 32); // Length + data
-                total_size += array_sizes[i];
+                array_sizes[i] = try sizeAdd(32, try sizeMul(arr.len, 32)); // Length + data
+                total_size = try sizeAdd(total_size, array_sizes[i]);
             }
 
             try validateAllocationSize(total_size);
@@ -6326,6 +6335,8 @@ pub fn decodeEventLog(
     if (non_indexed_types.items.len > 0) {
         const decoded = try decodeAbiParameters(allocator, data, non_indexed_types.items);
         defer allocator.free(decoded);
+        // Decoded values (e.g. string payloads) move into the result only on success
+        errdefer for (decoded) |value| freeAbiValue(allocator, value);
 
         // Insert decoded values in the correct positions
         var decoded_idx: usize = 0;
@@ -7439,4 +7450,42 @@ test "encodePackedStrict rejects nested arrays and arrays of dynamic types" {
     const ok = try encodePackedStrict(allocator, &[_]AbiValue{.{ .@"uint256[]" = &row }});
     defer allocator.free(ok);
     try std.testing.expectEqualSlices(u8, &(testWord(1) ++ testWord(2)), ok);
+}
+
+test "decodeEventLog leaks no decoded string under allocation failure" {
+    const allocator = std.testing.allocator;
+    const params = [_]EventParameter{
+        .{ .type_name = "address", .indexed = true, .name = "a" },
+        .{ .type_name = "string", .indexed = false, .name = "s" },
+    };
+    const event = EventDefinition{ .name = "E", .inputs = &params };
+    const indexed = [_]AbiValue{addressValue(address.Address{ .bytes = @splat(0x11) })};
+    const topics = try encodeEventTopicsFromDef(allocator, event, &indexed);
+    defer {
+        for (topics) |topic| allocator.free(topic);
+        allocator.free(topics);
+    }
+    const data = try encodeAbiParameters(allocator, &[_]AbiValue{.{ .string = "hello event" }});
+    defer allocator.free(data);
+
+    try std.testing.checkAllAllocationFailures(allocator, struct {
+        fn run(a: std.mem.Allocator, ev: EventDefinition, d: []const u8, t: []const []const u8) !void {
+            const decoded = try decodeEventLog(a, ev, d, t);
+            freeAbiValues(a, decoded);
+        }
+    }.run, .{ event, @as([]const u8, data), @as([]const []const u8, topics) });
+}
+
+test "encodeAbiParameters rejects dynamic sizes that overflow usize" {
+    // Slice headers only: the size check must fail before any byte is read.
+    const fake_bytes: [*]const u8 = @ptrFromInt(0x10000);
+    const huge = fake_bytes[0 .. std.math.maxInt(usize) - 8];
+    const allocator = std.testing.allocator;
+    try std.testing.expectError(AbiError.MaxLengthExceeded, encodeAbiParameters(allocator, &[_]AbiValue{.{ .string = huge }}));
+    const names = [_][]const u8{ "ok", huge };
+    try std.testing.expectError(AbiError.MaxLengthExceeded, encodeAbiParameters(allocator, &[_]AbiValue{.{ .@"string[]" = &names }}));
+
+    const fake_words: [*]const u256 = @ptrFromInt(0x10000);
+    const inner = [_][]const u256{fake_words[0 .. std.math.maxInt(usize) / 16]};
+    try std.testing.expectError(AbiError.MaxLengthExceeded, encodeAbiParameters(allocator, &[_]AbiValue{.{ .@"uint256[][]" = &inner }}));
 }

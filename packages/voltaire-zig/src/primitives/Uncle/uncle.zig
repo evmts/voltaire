@@ -201,88 +201,30 @@ fn encodeU256(allocator: std.mem.Allocator, value: u256) ![]u8 {
     return result;
 }
 
-/// Helper to encode u64 as big-endian bytes without leading zeros
-fn encodeU64(allocator: std.mem.Allocator, value: u64) ![]u8 {
-    if (value == 0) {
-        return allocator.alloc(u8, 0);
-    }
-
-    var bytes: [8]u8 = undefined;
-    std.mem.writeInt(u64, &bytes, value, .big);
-
-    // Find first non-zero byte
-    var start: usize = 0;
-    while (start < 8 and bytes[start] == 0) : (start += 1) {}
-
-    const result = try allocator.alloc(u8, 8 - start);
-    @memcpy(result, bytes[start..]);
-    return result;
-}
-
 /// RLP encode the uncle header (pre-merge format, 15 fields)
 pub fn rlpEncode(uncle: *const Uncle, allocator: std.mem.Allocator) ![]u8 {
     var fields = std.ArrayList([]u8).empty;
     defer {
-        for (fields.items) |item| {
-            allocator.free(item);
-        }
+        for (fields.items) |item| allocator.free(item);
         fields.deinit(allocator);
     }
+    try fields.ensureTotalCapacity(allocator, 15); // no encoded field is orphaned by a failed append
 
-    // 1. parentHash (32 bytes)
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, &uncle.parent_hash));
+    // 1-7. parentHash, ommersHash, beneficiary, stateRoot, transactionsRoot, receiptsRoot, logsBloom
+    const leading = [_][]const u8{ &uncle.parent_hash, &uncle.ommers_hash, &uncle.beneficiary.bytes, &uncle.state_root, &uncle.transactions_root, &uncle.receipts_root, &uncle.logs_bloom };
+    for (leading) |bytes| fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, bytes));
 
-    // 2. ommersHash (32 bytes)
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, &uncle.ommers_hash));
+    // 8-12. difficulty, number, gasLimit, gasUsed, timestamp as minimal big-endian integers
+    const scalars = [_]u256{ uncle.difficulty, uncle.number, uncle.gas_limit, uncle.gas_used, uncle.timestamp };
+    for (scalars) |value| {
+        const minimal = try encodeU256(allocator, value);
+        defer allocator.free(minimal);
+        fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, minimal));
+    }
 
-    // 3. beneficiary (20 bytes)
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, &uncle.beneficiary.bytes));
-
-    // 4. stateRoot (32 bytes)
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, &uncle.state_root));
-
-    // 5. transactionsRoot (32 bytes)
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, &uncle.transactions_root));
-
-    // 6. receiptsRoot (32 bytes)
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, &uncle.receipts_root));
-
-    // 7. logsBloom (256 bytes)
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, &uncle.logs_bloom));
-
-    // 8. difficulty (u256)
-    const difficulty_bytes = try encodeU256(allocator, uncle.difficulty);
-    defer allocator.free(difficulty_bytes);
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, difficulty_bytes));
-
-    // 9. number (u64)
-    const number_bytes = try encodeU64(allocator, uncle.number);
-    defer allocator.free(number_bytes);
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, number_bytes));
-
-    // 10. gasLimit (u256)
-    const gas_limit_bytes = try encodeU256(allocator, uncle.gas_limit);
-    defer allocator.free(gas_limit_bytes);
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, gas_limit_bytes));
-
-    // 11. gasUsed (u256)
-    const gas_used_bytes = try encodeU256(allocator, uncle.gas_used);
-    defer allocator.free(gas_used_bytes);
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, gas_used_bytes));
-
-    // 12. timestamp (u256)
-    const timestamp_bytes = try encodeU256(allocator, uncle.timestamp);
-    defer allocator.free(timestamp_bytes);
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, timestamp_bytes));
-
-    // 13. extraData (variable)
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, uncle.extra_data));
-
-    // 14. mixHash (32 bytes)
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, &uncle.mix_hash));
-
-    // 15. nonce (8 bytes)
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, &uncle.nonce));
+    // 13-15. extraData, mixHash, nonce
+    const trailing = [_][]const u8{ uncle.extra_data, &uncle.mix_hash, &uncle.nonce };
+    for (trailing) |bytes| fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, bytes));
 
     // Calculate total payload length
     var total_len: usize = 0;
@@ -1147,4 +1089,29 @@ test "Uncle.getNephewReward" {
     const nephew_frontier = getNephewReward(100);
     const expected_frontier: u256 = BASE_REWARD_FRONTIER / 32;
     try std.testing.expectEqual(expected_frontier, nephew_frontier);
+}
+
+test "rlpEncode leaks nothing under allocation failure" {
+    const uncle = Uncle{
+        .parent_hash = @splat(0x01),
+        .ommers_hash = @splat(0x02),
+        .beneficiary = .{ .bytes = @splat(0x03) },
+        .state_root = @splat(0x04),
+        .transactions_root = @splat(0x05),
+        .receipts_root = @splat(0x06),
+        .logs_bloom = @splat(0),
+        .difficulty = 131_072,
+        .number = 1,
+        .gas_limit = 5000,
+        .gas_used = 0,
+        .timestamp = 1_438_269_973,
+        .extra_data = "extra",
+        .mix_hash = @splat(0x07),
+        .nonce = @splat(0x08),
+    };
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, struct {
+        fn run(allocator: std.mem.Allocator, u: *const Uncle) !void {
+            allocator.free(try rlpEncode(u, allocator));
+        }
+    }.run, .{&uncle});
 }

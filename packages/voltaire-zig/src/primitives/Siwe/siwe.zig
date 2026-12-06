@@ -36,6 +36,24 @@ pub const SiweMessage = struct {
     request_id: ?[]const u8,
     resources: ?[]const []const u8,
 
+    /// Free a message returned by parseSiweMessage. Only valid when every
+    /// string field (and resources) was allocated with `allocator`.
+    pub fn deinit(self: *const SiweMessage, allocator: Allocator) void {
+        allocator.free(self.domain);
+        if (self.statement) |s| allocator.free(s);
+        allocator.free(self.uri);
+        allocator.free(self.version);
+        allocator.free(self.nonce);
+        allocator.free(self.issued_at);
+        if (self.expiration_time) |s| allocator.free(s);
+        if (self.not_before) |s| allocator.free(s);
+        if (self.request_id) |s| allocator.free(s);
+        if (self.resources) |list| {
+            for (list) |r| allocator.free(r);
+            allocator.free(list);
+        }
+    }
+
     pub fn format(self: *const SiweMessage, allocator: Allocator) ![]u8 {
         var result = std.ArrayList(u8).empty;
         errdefer result.deinit(allocator);
@@ -248,21 +266,46 @@ pub fn parseSiweMessage(allocator: Allocator, text: []const u8) !SiweMessage {
     if (!std.mem.startsWith(u8, issued_line, "Issued At: ")) return SiweError.InvalidFormat;
     const issued_at = issued_line[11..];
 
-    // Allocate copies
-    return SiweMessage{
-        .domain = try allocator.dupe(u8, domain),
+    const borrowed = SiweMessage{
+        .domain = domain,
         .address = addr,
-        .statement = if (statement) |s| try allocator.dupe(u8, s) else null,
-        .uri = try allocator.dupe(u8, uri),
-        .version = try allocator.dupe(u8, version),
+        .statement = statement,
+        .uri = uri,
+        .version = version,
         .chain_id = chain_id,
-        .nonce = try allocator.dupe(u8, nonce),
-        .issued_at = try allocator.dupe(u8, issued_at),
+        .nonce = nonce,
+        .issued_at = issued_at,
         .expiration_time = null,
         .not_before = null,
         .request_id = null,
         .resources = null,
     };
+    return dupeParsed(allocator, &borrowed);
+}
+
+/// Copy the text fields parseSiweMessage reads into allocator-owned memory.
+/// On OutOfMemory every copy made so far is freed.
+fn dupeParsed(allocator: Allocator, m: *const SiweMessage) Allocator.Error!SiweMessage {
+    const domain = try allocator.dupe(u8, m.domain);
+    errdefer allocator.free(domain);
+    const statement = if (m.statement) |s| try allocator.dupe(u8, s) else null;
+    errdefer if (statement) |s| allocator.free(s);
+    const uri = try allocator.dupe(u8, m.uri);
+    errdefer allocator.free(uri);
+    const version = try allocator.dupe(u8, m.version);
+    errdefer allocator.free(version);
+    const nonce = try allocator.dupe(u8, m.nonce);
+    errdefer allocator.free(nonce);
+    const issued_at = try allocator.dupe(u8, m.issued_at);
+
+    var owned = m.*;
+    owned.domain = domain;
+    owned.statement = statement;
+    owned.uri = uri;
+    owned.version = version;
+    owned.nonce = nonce;
+    owned.issued_at = issued_at;
+    return owned;
 }
 
 // Tests
@@ -1051,4 +1094,29 @@ test "format() matches EIP-4361 layout exactly" {
             "URI: https://example.com\nVersion: 1\nChain ID: 1\nNonce: 32891756\nIssued At: 2021-09-30T16:25:24Z",
         without_statement,
     );
+}
+
+fn parseAndFree(allocator: Allocator, text: []const u8) !void {
+    const parsed = try parseSiweMessage(allocator, text);
+    defer parsed.deinit(allocator);
+    try testing.expectEqualStrings("Sign in to Example", parsed.statement.?);
+    try testing.expectEqualStrings("2021-09-30T16:25:24Z", parsed.issued_at);
+}
+
+test "parseSiweMessage frees earlier copies when a later copy fails" {
+    // Regression: the six dupes ran with no errdefer, so an OOM on any copy
+    // after the first leaked the copies already made.
+    const text =
+        \\example.com wants you to sign in with your Ethereum account:
+        \\0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2
+        \\
+        \\Sign in to Example
+        \\
+        \\URI: https://example.com
+        \\Version: 1
+        \\Chain ID: 1
+        \\Nonce: 32891756
+        \\Issued At: 2021-09-30T16:25:24Z
+    ;
+    try std.testing.checkAllAllocationFailures(testing.allocator, parseAndFree, .{text});
 }

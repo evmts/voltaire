@@ -175,24 +175,16 @@ export fn primitives_hex_to_bytes(
     buf_len: usize,
 ) c_int {
     const hex_slice = std.mem.span(hex);
-
-    // We need an allocator for temporary conversion
-    // Since we can't use C allocator easily, use a stack buffer for small conversions
-    // 4KB buffer supports hex strings up to ~8KB (2 chars per byte)
-    var stack_buf: [4096]u8 = undefined;
-    var fba = std.heap.FixedBufferAllocator.init(&stack_buf);
-    const allocator = fba.allocator();
-
-    const bytes = primitives.Hex.hexToBytes(allocator, hex_slice) catch {
-        return PRIMITIVES_ERROR_INVALID_HEX;
-    };
-    defer allocator.free(bytes);
-
-    if (bytes.len > buf_len) {
-        return PRIMITIVES_ERROR_INVALID_LENGTH;
-    }
-
-    @memcpy(out_buf[0..bytes.len], bytes);
+    // Decode straight into the caller's buffer: no intermediate copy and no
+    // size cap other than buf_len (a 4 KiB scratch buffer used to reject
+    // valid inputs above 4096 bytes as INVALID_HEX).
+    if (hex_slice.len < 2 or hex_slice[0] != '0' or hex_slice[1] != 'x') return PRIMITIVES_ERROR_INVALID_HEX;
+    const digits = hex_slice[2..];
+    if (digits.len % 2 != 0) return PRIMITIVES_ERROR_INVALID_HEX;
+    const n = digits.len / 2;
+    if (n > buf_len) return PRIMITIVES_ERROR_INVALID_LENGTH;
+    if (n > std.math.maxInt(c_int)) return PRIMITIVES_ERROR_INVALID_LENGTH;
+    const bytes = std.fmt.hexToBytes(out_buf[0..n], digits) catch return PRIMITIVES_ERROR_INVALID_HEX;
     return @intCast(bytes.len);
 }
 
@@ -430,64 +422,20 @@ export fn primitives_secp256k1_validate_signature(
 // WASM-specific secp256k1 functions (inline to avoid module conflicts)
 // ============================================================================
 
-/// Sign message hash with private key (WASM variant)
+/// Sign message hash with private key (WASM + native FFI variant).
+/// Delegates to the RFC 6979 signer so every backend (Pure TS, WASM, native,
+/// viem/ox/ethers) produces the same low-s signature for the same input.
+/// Writes r || s to sig_ptr and the recovery id (0/1) to recid_ptr.
 export fn secp256k1Sign(
     msgHash_ptr: [*]const u8,
     privKey_ptr: [*]const u8,
     sig_ptr: [*]u8,
     recid_ptr: [*]u8,
 ) c_int {
-    const msgHash = msgHash_ptr[0..32];
-    const privKey = privKey_ptr[0..32];
-
-    const priv = std.mem.readInt(u256, privKey[0..32], .big);
-    if (priv == 0 or priv >= crypto.secp256k1.SECP256K1_N) return 1;
-
-    var hasher = std.crypto.hash.sha3.Keccak256.init(.{});
-    hasher.update(privKey);
-    hasher.update(msgHash);
-    var k_hash: [32]u8 = undefined;
-    hasher.final(&k_hash);
-
-    const n = crypto.secp256k1.SECP256K1_N;
-    var k = std.mem.readInt(u256, &k_hash, .big);
-    if (k == 0 or k >= n) {
-        // 2^256 - 1 < 2 * (n - 1), so a single subtraction computes k % (n - 1)
-        const n_minus_1 = n - 1;
-        k = (if (k >= n_minus_1) k - n_minus_1 else k) + 1;
-    }
-
-    const R = crypto.secp256k1.AffinePoint.generator().scalarMul(k);
-    if (R.infinity or !R.isOnCurve()) return 1;
-
-    // R.x < SECP256K1_P < 2 * n, so a single subtraction computes R.x % n
-    const r = if (R.x >= n) R.x - n else R.x;
-    if (r == 0) return 1;
-
-    const e = std.mem.readInt(u256, msgHash[0..32], .big);
-
-    const k_inv = crypto.secp256k1.unauditedInvmod(k, n) orelse return 1;
-    const r_priv = crypto.secp256k1.unauditedMulmod(r, priv, n);
-    const e_plus_r_priv = crypto.secp256k1.unauditedAddmod(e, r_priv, n);
-    var s = crypto.secp256k1.unauditedMulmod(k_inv, e_plus_r_priv, n);
-
-    const half_n = n >> 1;
-    var s_negated: bool = false;
-    if (s > half_n) {
-        s = n - s;
-        s_negated = true;
-    }
-
-    // Recovery ID: R.y parity XOR s_negated
-    var recovery_id: u8 = if ((R.y & 1) == 1) 1 else 0;
-    if (s_negated) {
-        recovery_id = 1 - recovery_id;
-    }
-
-    std.mem.writeInt(u256, sig_ptr[0..32], r, .big);
-    std.mem.writeInt(u256, sig_ptr[32..64], s, .big);
-    recid_ptr[0] = recovery_id;
-
+    const sig = crypto.Crypto.unaudited_signHash(msgHash_ptr[0..32].*, privKey_ptr[0..32].*) catch return 1;
+    std.mem.writeInt(u256, sig_ptr[0..32], sig.r, .big);
+    std.mem.writeInt(u256, sig_ptr[32..64], sig.s, .big);
+    recid_ptr[0] = sig.recoveryId();
     return 0;
 }
 
@@ -1244,7 +1192,9 @@ fn parseAbiValue(allocator: std.mem.Allocator, abi_type: primitives.Abi.AbiType,
             return .{ .int256 = val };
         },
         .string => {
-            return .{ .string = value_str };
+            // value_str borrows the caller's JSON; freeAbiValue frees through
+            // `allocator`, so the value must own an allocator copy.
+            return .{ .string = try allocator.dupe(u8, value_str) };
         },
         .bytes => {
             var stack_buf: [1024]u8 = undefined;
@@ -3577,6 +3527,49 @@ test "primitives_bytes_to_hex requires room for the NUL terminator" {
     try std.testing.expectEqualStrings("0xdead\x00", &buf);
 }
 
+test "secp256k1Sign export is RFC 6979 (matches noble/viem/ox/ethers and the core signer)" {
+    // Vector: private key 1, digest below; reference signature agreed byte-for-byte
+    // by Voltaire Pure TS, viem, ox and ethers (scripts/run-benchmarks.ts parity gate).
+    var priv = @as([32]u8, @splat(0));
+    priv[31] = 1;
+    var hash: [32]u8 = undefined;
+    _ = try std.fmt.hexToBytes(&hash, "219bbbe59eff67cf52a3d812a0163c8d9fb3f45bb4511e0d64864fadf4bfd024");
+    var expected: [64]u8 = undefined;
+    _ = try std.fmt.hexToBytes(&expected, "5906f23accba9ace46908e98b3af11aa7abbd524539995246143494bf6666a54" ++
+        "53a0aa129822efcb94d9b4870fb8e49be5cbe3091b4f5feb70446215a8a41a53");
+    var sig: [64]u8 = undefined;
+    var recid: [1]u8 = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), secp256k1Sign(&hash, &priv, &sig, &recid));
+    try std.testing.expectEqualSlices(u8, &expected, &sig);
+    try std.testing.expectEqual(@as(u8, 1), recid[0]);
+    const core = try crypto.Crypto.unaudited_signHash(hash, priv);
+    try std.testing.expectEqual(core.r, std.mem.readInt(u256, sig[0..32], .big));
+    try std.testing.expectEqual(core.s, std.mem.readInt(u256, sig[32..64], .big));
+    // Zero and >= n private keys are rejected.
+    const zero = @as([32]u8, @splat(0));
+    try std.testing.expectEqual(@as(c_int, 1), secp256k1Sign(&hash, &zero, &sig, &recid));
+}
+
+test "primitives_hex_to_bytes decodes inputs larger than 4096 bytes and rejects malformed hex" {
+    const n = 5000;
+    var hex: [2 + 2 * n + 1]u8 = undefined;
+    hex[0] = '0';
+    hex[1] = 'x';
+    for (0..n) |i| {
+        hex[2 + 2 * i] = "0123456789abcdef"[(i >> 4) & 0xf];
+        hex[3 + 2 * i] = "0123456789ABCDEF"[i & 0xf];
+    }
+    hex[2 + 2 * n] = 0;
+    var out: [n]u8 = undefined;
+    try std.testing.expectEqual(@as(c_int, n), primitives_hex_to_bytes(@ptrCast(&hex), &out, out.len));
+    for (out, 0..) |b, i| try std.testing.expectEqual(@as(u8, @truncate(i)), b);
+    try std.testing.expectEqual(PRIMITIVES_ERROR_INVALID_LENGTH, primitives_hex_to_bytes(@ptrCast(&hex), &out, n - 1));
+    try std.testing.expectEqual(PRIMITIVES_ERROR_INVALID_HEX, primitives_hex_to_bytes("0x123", &out, out.len));
+    try std.testing.expectEqual(PRIMITIVES_ERROR_INVALID_HEX, primitives_hex_to_bytes("0xzz", &out, out.len));
+    try std.testing.expectEqual(PRIMITIVES_ERROR_INVALID_HEX, primitives_hex_to_bytes("abcd", &out, out.len));
+    try std.testing.expectEqual(@as(c_int, 0), primitives_hex_to_bytes("0x", &out, out.len));
+}
+
 test "primitives_blob_from_data writes the field-element-safe layout of Blob.encodeBlobData" {
     const blob_module = primitives.Blob;
     const allocator = std.testing.allocator;
@@ -3767,4 +3760,29 @@ comptime {
         // This is required for WASM executable format but never actually called
         @export(&wasmMain, .{ .name = "main", .linkage = .strong });
     }
+}
+
+test "ABI encode exports accept string values without freeing caller JSON" {
+    const allocator = std.testing.allocator;
+    const values = [_]primitives.Abi.AbiValue{.{ .string = "hi" }};
+    var out: [256]u8 = undefined;
+
+    const params = try primitives.Abi.encodeAbiParameters(allocator, &values);
+    defer allocator.free(params);
+    const n_params = primitives_abi_encode_parameters("[\"string\"]", "[\"hi\"]", &out, out.len);
+    try std.testing.expectEqual(@as(c_int, @intCast(params.len)), n_params);
+    try std.testing.expectEqualSlices(u8, params, out[0..params.len]);
+
+    const selector = primitives.Abi.computeSelector("f(string)");
+    const call = try primitives.Abi.encodeFunctionData(allocator, selector, &values);
+    defer allocator.free(call);
+    const n_call = primitives_abi_encode_function_data("f(string)", "[\"string\"]", "[\"hi\"]", &out, out.len);
+    try std.testing.expectEqual(@as(c_int, @intCast(call.len)), n_call);
+    try std.testing.expectEqualSlices(u8, call, out[0..call.len]);
+
+    const packed_bytes = try primitives.Abi.encodePacked(allocator, &values);
+    defer allocator.free(packed_bytes);
+    const n_packed = primitives_abi_encode_packed("[\"string\"]", "[\"hi\"]", &out, out.len);
+    try std.testing.expectEqual(@as(c_int, @intCast(packed_bytes.len)), n_packed);
+    try std.testing.expectEqualSlices(u8, packed_bytes, out[0..packed_bytes.len]);
 }

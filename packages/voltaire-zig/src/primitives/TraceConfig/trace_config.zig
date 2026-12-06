@@ -156,12 +156,16 @@ pub const TraceConfig = struct {
         return buf.toOwnedSlice(allocator);
     }
 
-    /// Decode from JSON
+    /// Decode from JSON. A non-object root is error.InvalidJson. A decoded
+    /// `tracer` and `timeout` are allocated with `allocator` and caller-owned.
     pub fn fromJson(allocator: Allocator, json_str: []const u8) !Self {
         const parsed = try json.parseFromSlice(json.Value, allocator, json_str, .{});
         defer parsed.deinit();
 
-        const obj = parsed.value.object;
+        const obj = switch (parsed.value) {
+            .object => |o| o,
+            else => return error.InvalidJson,
+        };
 
         var result = Self.from();
 
@@ -183,6 +187,7 @@ pub const TraceConfig = struct {
         if (obj.get("tracer")) |val| {
             if (val == .string) result.tracer = try allocator.dupe(u8, val.string);
         }
+        errdefer if (result.tracer) |t| allocator.free(t);
         if (obj.get("timeout")) |val| {
             if (val == .string) result.timeout = try allocator.dupe(u8, val.string);
         }
@@ -327,4 +332,26 @@ test "TraceConfig: JSON roundtrip" {
     try testing.expectEqual(config.disable_memory, decoded.disable_memory);
     try testing.expectEqualStrings("callTracer", decoded.tracer.?);
     try testing.expectEqualStrings("30s", decoded.timeout.?);
+}
+
+fn decodeTracerAndTimeout(allocator: Allocator) !void {
+    const decoded = try TraceConfig.fromJson(allocator,
+        \\{"tracer":"callTracer","timeout":"5s"}
+    );
+    defer if (decoded.tracer) |t| allocator.free(t);
+    defer if (decoded.timeout) |t| allocator.free(t);
+    try testing.expectEqualStrings("callTracer", decoded.tracer.?);
+    try testing.expectEqualStrings("5s", decoded.timeout.?);
+}
+
+test "TraceConfig.fromJson frees the tracer when the timeout copy fails" {
+    // Regression: an OOM duplicating timeout leaked the tracer copy.
+    try std.testing.checkAllAllocationFailures(testing.allocator, decodeTracerAndTimeout, .{});
+}
+
+test "TraceConfig.fromJson rejects a non-object root" {
+    // Regression: `parsed.value.object` on a non-object root panicked in safe
+    // builds and was illegal behavior in ReleaseFast.
+    try testing.expectError(error.InvalidJson, TraceConfig.fromJson(testing.allocator, "1"));
+    try testing.expectError(error.InvalidJson, TraceConfig.fromJson(testing.allocator, "[]"));
 }

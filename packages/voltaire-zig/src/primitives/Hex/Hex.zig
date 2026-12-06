@@ -138,7 +138,8 @@ pub fn hexToBytes(allocator: std.mem.Allocator, hex: []const u8) ![]u8 {
 // Bytes to hex conversion
 pub fn bytesToHex(allocator: std.mem.Allocator, bytes: []const u8) ![]u8 {
     const hex_chars = "0123456789abcdef";
-    const result = try allocator.alloc(u8, 2 + bytes.len * 2);
+    const digits = std.math.mul(usize, bytes.len, 2) catch return error.OutOfMemory;
+    const result = try allocator.alloc(u8, std.math.add(usize, digits, 2) catch return error.OutOfMemory);
 
     result[0] = '0';
     result[1] = 'x';
@@ -224,7 +225,7 @@ pub fn slice(bytes: []const u8, start: usize, end: usize) []const u8 {
 pub fn concat(allocator: std.mem.Allocator, arrays: []const []const u8) ![]u8 {
     var total_len: usize = 0;
     for (arrays) |arr| {
-        total_len += arr.len;
+        total_len = std.math.add(usize, total_len, arr.len) catch return error.OutOfMemory;
     }
 
     const result = try allocator.alloc(u8, total_len);
@@ -1341,4 +1342,14 @@ test "fromBoolean and toBoolean round-trip" {
     const hex_false = try fromBoolean(allocator, false);
     defer allocator.free(hex_false);
     try testing.expect(!try toBoolean(hex_false));
+}
+
+test "concat and bytesToHex reject length overflow instead of under-allocating" {
+    const one = [_]u8{0};
+    // Slice headers only; both functions must fail before reading them.
+    const half: []const u8 = @as([*]const u8, &one)[0 .. std.math.maxInt(usize) / 2 + 1];
+    try std.testing.expectError(error.OutOfMemory, concat(std.testing.allocator, &.{ half, half }));
+    try std.testing.expectError(error.OutOfMemory, bytesToHex(std.testing.allocator, half));
+    const near: []const u8 = @as([*]const u8, &one)[0 .. std.math.maxInt(usize) / 2];
+    try std.testing.expectError(error.OutOfMemory, bytesToHex(std.testing.allocator, near));
 }

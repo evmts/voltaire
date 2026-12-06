@@ -71,47 +71,39 @@ pub fn encodeContainer(allocator: std.mem.Allocator, comptime T: type, value: T)
     // Allocate result
     const result = try allocator.alloc(u8, fixed_part_size);
     errdefer allocator.free(result);
-
-    // Serialize fixed fields
-    var offset: usize = 0;
-    inline for (struct_info.field_names, struct_info.field_types) |field_name, FieldType| {
-        const field_value = @field(value, field_name);
-        const field_size = try fixedSize(FieldType);
-
-        switch (@typeInfo(FieldType)) {
-            .int => |int| {
-                if (int.bits == 8) {
-                    result[offset] = field_value;
-                } else if (int.bits == 16) {
-                    const bytes = basicTypes.encodeUint16(field_value);
-                    @memcpy(result[offset..][0..2], &bytes);
-                } else if (int.bits == 32) {
-                    const bytes = basicTypes.encodeUint32(field_value);
-                    @memcpy(result[offset..][0..4], &bytes);
-                } else if (int.bits == 64) {
-                    const bytes = basicTypes.encodeUint64(field_value);
-                    @memcpy(result[offset..][0..8], &bytes);
-                } else if (int.bits == 256) {
-                    const bytes = basicTypes.encodeUint256(field_value);
-                    @memcpy(result[offset..][0..32], &bytes);
-                } else {
-                    return error.UnsupportedIntSize;
-                }
-            },
-            .bool => {
-                result[offset] = if (field_value) 1 else 0;
-            },
-            .array => {
-                const field_bytes = std.mem.asBytes(&field_value);
-                @memcpy(result[offset..][0..field_size], field_bytes);
-            },
-            else => return error.UnsupportedFieldType,
-        }
-
-        offset += field_size;
-    }
-
+    try encodeFixedInto(T, value, result);
     return result;
+}
+
+pub const EncodeFixedError = error{ NotFixedSize, UnsupportedType, UnsupportedIntSize, UnsupportedFieldType };
+
+/// Serialize a fixed-size SSZ value into `out` (exactly `fixedSize(T)` bytes):
+/// unsigned ints little-endian, bools as one byte, arrays and nested
+/// containers element by element with no padding.
+fn encodeFixedInto(comptime T: type, value: T, out: []u8) EncodeFixedError!void {
+    switch (@typeInfo(T)) {
+        .int => |int| {
+            if (int.signedness != .unsigned) return error.UnsupportedIntSize;
+            switch (int.bits) {
+                8, 16, 32, 64, 128, 256 => std.mem.writeInt(T, out[0 .. int.bits / 8], value, .little),
+                else => return error.UnsupportedIntSize,
+            }
+        },
+        .bool => out[0] = @intFromBool(value),
+        .array => |arr| {
+            const step = try fixedSize(arr.child);
+            for (value, 0..) |item, i| try encodeFixedInto(arr.child, item, out[i * step ..][0..step]);
+        },
+        .@"struct" => |info| {
+            var offset: usize = 0;
+            inline for (info.field_names, info.field_types) |name, FieldType| {
+                const size = try fixedSize(FieldType);
+                try encodeFixedInto(FieldType, @field(value, name), out[offset..][0..size]);
+                offset += size;
+            }
+        },
+        else => return error.UnsupportedFieldType,
+    }
 }
 
 test "isFixedSize" {
@@ -184,4 +176,27 @@ test "encodeContainer with bool" {
     try std.testing.expectEqual(@as(usize, 2), result.len);
     try std.testing.expectEqual(@as(u8, 1), result[0]);
     try std.testing.expectEqual(@as(u8, 42), result[1]);
+}
+
+test "encodeContainer serializes array elements packed and little-endian" {
+    const allocator = std.testing.allocator;
+    const Inner = struct { a: u8, b: u64 };
+    const S = struct { words: [2]u16, inner: [2]Inner, flags: [3]bool };
+    const result = try encodeContainer(allocator, S, .{
+        .words = .{ 0x0102, 0x0304 },
+        .inner = .{ .{ .a = 0xaa, .b = 0x0807060504030201 }, .{ .a = 0xbb, .b = 1 } },
+        .flags = .{ true, false, true },
+    });
+    defer allocator.free(result);
+    const expected = [_]u8{ 0x02, 0x01, 0x04, 0x03 } ++
+        [_]u8{ 0xaa, 1, 2, 3, 4, 5, 6, 7, 8 } ++
+        [_]u8{ 0xbb, 1, 0, 0, 0, 0, 0, 0, 0 } ++
+        [_]u8{ 1, 0, 1 };
+    try std.testing.expectEqualSlices(u8, &expected, result);
+}
+
+test "encodeContainer rejects array elements with non-SSZ integer widths" {
+    const allocator = std.testing.allocator;
+    try std.testing.expectError(error.UnsupportedIntSize, encodeContainer(allocator, struct { a: [2]u24 }, .{ .a = .{ 1, 2 } }));
+    try std.testing.expectError(error.UnsupportedIntSize, encodeContainer(allocator, struct { a: [4]u1 }, .{ .a = .{ 1, 0, 1, 0 } }));
 }

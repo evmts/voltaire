@@ -1,0 +1,22 @@
+name = "VoltaireVerify"
+version = "0.2.0"
+defaultTargets = ["VoltaireVerify", "VoltaireSpec", "voltaire-lean-ref"]
+# Every warning (including unused variables and deprecated lemmas) fails the build.
+moreLeanArgs = ["-DwarningAsError=true"]
+
+# Kernel-checked proofs about Voltaire's production Zig/TS primitives.
+# Core Lean + Std only: no Mathlib, no external packages, hermetic `lake build`.
+[[lean_lib]]
+name = "VoltaireVerify"
+globs = ["VoltaireVerify.+"]
+
+# Executable reference specification and the oracle's protocol layer.
+# Every operation is defined in terms of the `VoltaireVerify` definitions the theorems are about.
+[[lean_lib]]
+name = "VoltaireSpec"
+globs = ["VoltaireSpec.+"]
+
+# Streaming differential-fuzz oracle: `lake exe voltaire-lean-ref` (see VoltaireSpec/Main.lean).
+[[lean_exe]]
+name = "voltaire-lean-ref"
+root = "VoltaireSpec.Main"

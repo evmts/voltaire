@@ -210,7 +210,8 @@ pub const Proof = struct {
 
     /// Compute the root hash from this proof.
     /// Returns the computed root (which can be compared to an expected root).
-    pub fn computeRoot(self: *const Self, leaf_position: u256) Hash.Hash {
+    /// Returns error.InvalidSiblingLength if any sibling is not Hash.SIZE bytes.
+    pub fn computeRoot(self: *const Self, leaf_position: u256) error{InvalidSiblingLength}!Hash.Hash {
         if (self.proof.len == 0) {
             // Empty proof - return hash of value or value itself if already a hash
             if (self.value.len == Hash.SIZE) {
@@ -230,6 +231,10 @@ pub const Proof = struct {
         // Walk up the tree
         var pos = leaf_position;
         for (self.proof) |sibling| {
+            // Mirror verify(): a short sibling is an out-of-bounds slice and a
+            // long one would be silently truncated into a different proof.
+            if (sibling.len != Hash.SIZE) return error.InvalidSiblingLength;
+
             var combined: [Hash.SIZE * 2]u8 = undefined;
             if (pos & 1 == 0) {
                 @memcpy(combined[0..Hash.SIZE], &current);
@@ -766,8 +771,21 @@ test "Proof.computeRoot - matches verify" {
     const sibling = [_][]const u8{&leaf1};
     const proof = Proof.init(&leaf0, &sibling);
 
-    const computed = proof.computeRoot(0);
+    const computed = try proof.computeRoot(0);
     try std.testing.expect(std.mem.eql(u8, &computed, &expected_root));
+}
+
+test "Proof.computeRoot - rejects siblings that are not 32 bytes" {
+    // Regression: computeRoot sliced sibling[0..32] unchecked, so a 1-byte
+    // sibling was an out-of-bounds read and a 33-byte one was truncated.
+    const short_sibling = [_]u8{0xaa};
+    const short = Proof.init(&[_]u8{1}, &[_][]const u8{&short_sibling});
+    try std.testing.expectError(error.InvalidSiblingLength, short.computeRoot(0));
+    try std.testing.expectError(error.InvalidSiblingLength, short.computeRoot(1));
+
+    const long_sibling = @as([33]u8, @splat(0xbb));
+    const long = Proof.init(&[_]u8{1}, &[_][]const u8{&long_sibling});
+    try std.testing.expectError(error.InvalidSiblingLength, long.computeRoot(0));
 }
 
 test "Proof.from - rejects too deep proof" {

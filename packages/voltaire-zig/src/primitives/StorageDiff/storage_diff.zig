@@ -192,7 +192,8 @@ const json = std.json;
 const Hex = @import("../Hex/Hex.zig");
 
 /// Parse storage diff from JSON object (subset of prestateTracer format)
-/// Format: { "storage": { slot: value, ... } }
+/// Format: { "pre": { "storage": { slot: value, ... } }, "post": { ... } }
+/// A value of the wrong JSON type returns error.InvalidJson.
 pub fn fromJson(allocator: std.mem.Allocator, address: Address.Address, json_str: []const u8) !StorageDiff {
     const parsed = try json.parseFromSlice(json.Value, allocator, json_str, .{});
     defer parsed.deinit();
@@ -200,58 +201,62 @@ pub fn fromJson(allocator: std.mem.Allocator, address: Address.Address, json_str
     var diff = init(allocator, address);
     errdefer diff.deinit();
 
-    const obj = parsed.value.object;
+    const obj = try jsonObject(parsed.value);
+    const pre_storage = try storageOf(obj, "pre");
+    const post_storage = try storageOf(obj, "post");
 
-    // Pre storage (from values)
-    if (obj.get("pre")) |pre| {
-        if (pre.object.get("storage")) |storage| {
-            var storage_it = storage.object.iterator();
-            while (storage_it.next()) |entry| {
-                const slot_hex = entry.key_ptr.*;
-                const from_val_hex = entry.value_ptr.string;
+    // Pre storage (from values), with 'to' values from post
+    if (pre_storage) |storage| {
+        var storage_it = storage.iterator();
+        while (storage_it.next()) |entry| {
+            const slot = try Hex.hexToBytesFixed(32, entry.key_ptr.*);
+            const from_val = try Hex.hexToBytesFixed(32, try jsonString(entry.value_ptr.*));
 
-                var slot: [32]u8 = undefined;
-                slot = try Hex.hexToBytesFixed(32, slot_hex);
-
-                var from_val: [32]u8 = undefined;
-                from_val = try Hex.hexToBytesFixed(32, from_val_hex);
-
-                // Check for 'to' value in post
-                var to_val: ?[32]u8 = null;
-                if (obj.get("post")) |post| {
-                    if (post.object.get("storage")) |post_storage| {
-                        if (post_storage.object.get(slot_hex)) |pv| {
-                            to_val = try Hex.hexToBytesFixed(32, pv.string);
-                        }
-                    }
+            var to_val: ?[32]u8 = null;
+            if (post_storage) |ps| {
+                if (ps.get(entry.key_ptr.*)) |pv| {
+                    to_val = try Hex.hexToBytesFixed(32, try jsonString(pv));
                 }
-
-                try setChange(&diff, slot, from_val, to_val);
             }
+
+            try setChange(&diff, slot, from_val, to_val);
         }
     }
 
     // Post storage for new slots
-    if (obj.get("post")) |post| {
-        if (post.object.get("storage")) |storage| {
-            var storage_it = storage.object.iterator();
-            while (storage_it.next()) |entry| {
-                const slot_hex = entry.key_ptr.*;
+    if (post_storage) |storage| {
+        var storage_it = storage.iterator();
+        while (storage_it.next()) |entry| {
+            // Skip if already processed from pre
+            const slot = try Hex.hexToBytesFixed(32, entry.key_ptr.*);
+            if (diff.changes.contains(slot)) continue;
 
-                // Skip if already processed from pre
-                var slot: [32]u8 = undefined;
-                slot = try Hex.hexToBytesFixed(32, slot_hex);
-                if (diff.changes.contains(slot)) continue;
-
-                var to_val: [32]u8 = undefined;
-                to_val = try Hex.hexToBytesFixed(32, entry.value_ptr.string);
-
-                try setChange(&diff, slot, null, to_val);
-            }
+            const to_val = try Hex.hexToBytesFixed(32, try jsonString(entry.value_ptr.*));
+            try setChange(&diff, slot, null, to_val);
         }
     }
 
     return diff;
+}
+
+fn jsonObject(value: json.Value) !json.ObjectMap {
+    return switch (value) {
+        .object => |o| o,
+        else => error.InvalidJson,
+    };
+}
+
+fn jsonString(value: json.Value) ![]const u8 {
+    return switch (value) {
+        .string => |str| str,
+        else => error.InvalidJson,
+    };
+}
+
+/// The `storage` object under `obj[key]`, or null when either is absent.
+fn storageOf(obj: json.ObjectMap, key: []const u8) !?json.ObjectMap {
+    const section = try jsonObject(obj.get(key) orelse return null);
+    return try jsonObject(section.get("storage") orelse return null);
 }
 
 /// Encode StorageDiff to JSON
@@ -559,4 +564,29 @@ test "StorageDiff.toJson produces valid output" {
     try std.testing.expect(std.mem.indexOf(u8, json_output, "\"address\":\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, json_output, "\"pre\":{\"storage\":{") != null);
     try std.testing.expect(std.mem.indexOf(u8, json_output, "\"post\":{\"storage\":{") != null);
+}
+
+test "StorageDiff.fromJson rejects wrong JSON types with an error" {
+    // Regression: unchecked `.object` / `.string` reads panicked in safe
+    // builds and were type-confused reads in ReleaseFast.
+    const allocator = std.testing.allocator;
+    const address = Address.Address{ .bytes = @as([20]u8, @splat(0xaa)) };
+    const cases = [_][]const u8{
+        "[]",
+        "1",
+        "{\"pre\":1}",
+        "{\"pre\":{\"storage\":[]}}",
+        "{\"pre\":{\"storage\":{\"0x0000000000000000000000000000000000000000000000000000000000000001\":5}}}",
+        "{\"post\":{\"storage\":{\"0x0000000000000000000000000000000000000000000000000000000000000001\":null}}}",
+        "{\"pre\":{\"storage\":{\"0x0000000000000000000000000000000000000000000000000000000000000001\":\"0x0000000000000000000000000000000000000000000000000000000000000001\"}},\"post\":{\"storage\":{\"0x0000000000000000000000000000000000000000000000000000000000000001\":true}}}",
+        "{\"post\":\"x\"}",
+    };
+    for (cases) |case| {
+        try std.testing.expectError(error.InvalidJson, fromJson(allocator, address, case));
+    }
+
+    // Well-formed input still parses, and absent sections are allowed.
+    var diff = try fromJson(allocator, address, "{\"pre\":{\"storage\":{\"0x0000000000000000000000000000000000000000000000000000000000000001\":\"0x0000000000000000000000000000000000000000000000000000000000000001\"}},\"post\":{}}");
+    defer diff.deinit();
+    try std.testing.expectEqual(@as(usize, 1), diff.changes.count());
 }

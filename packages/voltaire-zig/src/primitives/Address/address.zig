@@ -131,8 +131,13 @@ pub fn toAbiEncoded(address: Address) [32]u8 {
     return result;
 }
 
+/// Decode an ABI-encoded address word. Strict per the Solidity ABI: the
+/// 12 leading padding bytes must be zero (matches TS `fromAbiEncoded`).
 pub fn fromAbiEncoded(bytes: []const u8) !Address {
     if (bytes.len != 32) return error.InvalidAbiEncodedLength;
+    for (bytes[0..12]) |b| {
+        if (b != 0) return error.InvalidAbiEncodedPadding;
+    }
     return fromBytes(bytes[12..32]);
 }
 
@@ -1189,6 +1194,27 @@ test "Address - toBytes" {
     try std.testing.expect(bytes.len == 20);
     try std.testing.expect(bytes[0] == 0x74);
     try std.testing.expect(bytes[19] == 0xe3);
+}
+
+test "Address - fromAbiEncoded rejects non-zero padding" {
+    // Regression: the 12 padding bytes were ignored, so dirty words decoded
+    // to an address instead of failing (TS fromAbiEncoded rejects them).
+    const addr = try fromHex("0x742d35Cc6634C0532925a3b844Bc9e7595f251e3");
+    const word = toAbiEncoded(addr);
+    try std.testing.expect(equals(addr, try fromAbiEncoded(&word)));
+
+    var i: usize = 0;
+    while (i < 12) : (i += 1) {
+        var dirty = word;
+        dirty[i] = 0x01;
+        try std.testing.expectError(error.InvalidAbiEncodedPadding, fromAbiEncoded(&dirty));
+    }
+    var high: [32]u8 = @as([32]u8, @splat(0xff));
+    try std.testing.expectError(error.InvalidAbiEncodedPadding, fromAbiEncoded(&high));
+    @memset(high[0..12], 0);
+    const max = try fromAbiEncoded(&high);
+    try std.testing.expectEqualSlices(u8, &(@as([20]u8, @splat(0xff))), &max.bytes);
+    try std.testing.expectError(error.InvalidAbiEncodedLength, fromAbiEncoded(word[0..31]));
 }
 
 test "Address - is type guard" {

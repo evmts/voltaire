@@ -169,8 +169,8 @@ pub fn failure(allocator: std.mem.Allocator, revert_data: []const u8) Error!Cont
         @memcpy(result_data, revert_data);
     }
 
-    // Parse revert reason
-    const reason = parseRevertReason(revert_data);
+    // Parse revert reason from the owned copy so its slices live as long as the result
+    const reason = parseRevertReason(result_data);
 
     return ContractResult{
         .success = false,
@@ -242,7 +242,7 @@ pub fn failureWithMessage(allocator: std.mem.Allocator, message: []const u8) Err
     return ContractResult{
         .success = false,
         .data = data,
-        .revert_reason = .{ .error_message = message },
+        .revert_reason = .{ .error_message = data },
         .allocator = allocator,
     };
 }
@@ -371,12 +371,11 @@ fn parseRevertReason(data: []const u8) ?RevertReason {
         // Try to decode the string
         // ABI encoding: offset (32 bytes) + length (32 bytes) + string data
         if (data.len >= 68) { // 4 + 32 + 32
-            const offset = std.mem.readInt(u32, data[32..36], .big);
-            if (offset == 32 and data.len >= 68) {
-                const str_len = std.mem.readInt(u32, data[64..68], .big);
-                if (data.len >= 68 + str_len) {
-                    return .{ .error_message = data[68 .. 68 + str_len] };
-                }
+            const offset = std.mem.readInt(u256, data[4..36], .big);
+            const str_len = std.mem.readInt(u256, data[36..68], .big);
+            if (offset == 32 and str_len <= data.len - 68) {
+                const end = 68 + @as(usize, @intCast(str_len));
+                return .{ .error_message = data[68..end] };
             }
         }
         return .{ .raw = data };
@@ -494,4 +493,66 @@ test "clone - failure" {
     defer copy.deinit();
 
     try std.testing.expect(copy.isFailure());
+}
+
+fn errorStringRevert(comptime msg: []const u8) [68 + msg.len]u8 {
+    var data: [68 + msg.len]u8 = @splat(0);
+    @memcpy(data[0..4], &ERROR_SELECTOR);
+    data[35] = 32;
+    data[67] = msg.len;
+    @memcpy(data[68..], msg);
+    return data;
+}
+
+test "failure - revert reason survives freeing the caller's input" {
+    const allocator = std.testing.allocator;
+    const encoded = errorStringRevert("boom");
+    const buf = try allocator.dupe(u8, &encoded);
+    var result = try failure(allocator, buf);
+    defer result.deinit();
+    @memset(buf, 0xaa);
+    allocator.free(buf);
+
+    try std.testing.expectEqualStrings("boom", result.getRevertReason().?.getMessage().?);
+}
+
+test "failureWithMessage - message survives freeing the caller's input" {
+    const allocator = std.testing.allocator;
+    const buf = try allocator.dupe(u8, "Insufficient balance");
+    var result = try failureWithMessage(allocator, buf);
+    defer result.deinit();
+    @memset(buf, 0xaa);
+    allocator.free(buf);
+
+    try std.testing.expectEqualStrings("Insufficient balance", result.getRevertReason().?.getMessage().?);
+}
+
+test "clone - revert reason survives deinit of the original" {
+    const allocator = std.testing.allocator;
+    const encoded = errorStringRevert("boom");
+    var original = try failure(allocator, &encoded);
+    var copy = try clone(allocator, &original);
+    defer copy.deinit();
+    @memset(original.data, 0xaa);
+    original.deinit();
+
+    try std.testing.expectEqualStrings("boom", copy.getRevertReason().?.getMessage().?);
+}
+
+test "parseRevertReason - huge Error(string) length is raw, not an overflowing slice" {
+    var data = errorStringRevert("");
+    @memset(data[64..68], 0xff); // length word low bytes = 0xFFFFFFFF
+    switch (parseRevertReason(&data).?) {
+        .raw => |raw| try std.testing.expectEqual(@as(usize, 68), raw.len),
+        else => return error.TestUnexpectedResult,
+    }
+    // High bytes of the offset/length words are no longer ignored.
+    var high_len = errorStringRevert("hi");
+    high_len[36] = 0x01;
+    try std.testing.expect(parseRevertReason(&high_len).? == .raw);
+    var high_offset = errorStringRevert("hi");
+    high_offset[4] = 0x01;
+    try std.testing.expect(parseRevertReason(&high_offset).? == .raw);
+    const ok = errorStringRevert("hi");
+    try std.testing.expectEqualStrings("hi", parseRevertReason(&ok).?.getMessage().?);
 }

@@ -1,0 +1,117 @@
+name: Formal Verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - 'packages/voltaire-zig/src/**'
+      - 'packages/voltaire-zig/lib/*.zig'
+      - 'packages/voltaire-ts/src/primitives/**'
+      - 'packages/voltaire-ts/src/crypto/**'
+      - 'verify/**'
+      - 'scripts/check-memory-audit.py'
+      - 'scripts/check-lean-hygiene.py'
+      - 'scripts/test_*.py'
+      - 'MEMORY.md'
+      - 'build.zig'
+      - '.github/workflows/verify.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  smt:
+    name: SMT-LIB2 proofs & source-span pins (Z3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Z3
+        run: sudo apt-get update && sudo apt-get install -y z3
+      - name: Model pins and committed proof files are current (fail closed on drift)
+        run: python3 verify/smt/run_smt_suite.py --check-pins
+      - name: Solve every theorem (unsat) and vacuity check (sat)
+        run: python3 verify/smt/run_smt_suite.py --solver z3
+      - name: SMT suite unit tests (extractor, pins, fail-closed mutation)
+        run: python3 -m unittest scripts/test_smt_suite.py
+
+  lean:
+    name: Lean 4.35.0 kernel proofs (VoltaireVerify, VoltaireSpec)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Lean proof hygiene (zero sorry/admit/axiom/native_decide)
+        run: |
+          python3 scripts/check-lean-hygiene.py --stats
+          python3 -m unittest scripts/test_check_lean_hygiene.py
+      - name: Install elan and the pinned Lean toolchain
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain "$(cat verify/lean/lean-toolchain)"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Cache .lake build
+        uses: actions/cache@v4
+        with:
+          path: verify/lean/.lake
+          key: ${{ runner.os }}-lean-${{ hashFiles('verify/lean/lean-toolchain', 'verify/lean/lakefile.toml', 'verify/lean/**/*.lean') }}
+      - name: Build and kernel-check every module and the oracle executable
+        working-directory: verify/lean
+        run: lake build
+
+  memory-audit:
+    name: MEMORY.md zero-drift audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Linter self-test
+        run: python3 scripts/check-memory-audit.py --self-test
+      - name: Every allocation, free, and Rust FFI export is audited in MEMORY.md
+        run: python3 scripts/check-memory-audit.py --stats
+
+  lean-differential:
+    name: Lean spec vs Zig vs TypeScript differential oracle
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Install Zig 0.17.1
+        uses: goto-bus-stop/setup-zig@v2
+        with:
+          version: 0.17.1
+      - uses: oven-sh/setup-bun@v2
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+      - name: Install TypeScript dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install elan and the pinned Lean toolchain
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain "$(cat verify/lean/lean-toolchain)"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build the Lean oracle
+        working-directory: verify/lean
+        run: lake build voltaire-lean-ref
+      - name: Build the Zig oracle
+        run: zig build lean-diff-oracle
+      - name: Three-way byte-for-byte differential (0 mismatches required)
+        run: python3 verify/diff/run_lean_diff.py --seed 1 --count 20000

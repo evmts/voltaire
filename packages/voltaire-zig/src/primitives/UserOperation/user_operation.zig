@@ -304,39 +304,34 @@ pub const UserOperation = struct {
         offset += 32;
 
         // initCode offset
-        const init_code_offset = @as(usize, @intCast(readU256(data[offset .. offset + 32])));
+        const init_code_offset = try readOffset(data, data[offset .. offset + 32]);
         offset += 32;
 
         // callData offset
-        const call_data_offset = @as(usize, @intCast(readU256(data[offset .. offset + 32])));
+        const call_data_offset = try readOffset(data, data[offset .. offset + 32]);
         offset += 32;
 
-        // callGasLimit
         const call_gas_limit = readU256(data[offset .. offset + 32]);
         offset += 32;
 
-        // verificationGasLimit
         const verification_gas_limit = readU256(data[offset .. offset + 32]);
         offset += 32;
 
-        // preVerificationGas
         const pre_verification_gas = readU256(data[offset .. offset + 32]);
         offset += 32;
 
-        // maxFeePerGas
         const max_fee_per_gas = readU256(data[offset .. offset + 32]);
         offset += 32;
 
-        // maxPriorityFeePerGas
         const max_priority_fee_per_gas = readU256(data[offset .. offset + 32]);
         offset += 32;
 
         // paymasterAndData offset
-        const paymaster_offset = @as(usize, @intCast(readU256(data[offset .. offset + 32])));
+        const paymaster_offset = try readOffset(data, data[offset .. offset + 32]);
         offset += 32;
 
         // signature offset
-        const signature_offset = @as(usize, @intCast(readU256(data[offset .. offset + 32])));
+        const signature_offset = try readOffset(data, data[offset .. offset + 32]);
 
         // Read dynamic data
         const init_code = try readDynamicBytes(allocator, data, init_code_offset);
@@ -483,11 +478,21 @@ fn padTo32(len: usize) usize {
     return ((len + 31) / 32) * 32;
 }
 
+/// Read an ABI head offset word. Offsets past the end of `data` are
+/// InvalidOffset, so callers never cast or add with an attacker-sized value.
+fn readOffset(data: []const u8, word: []const u8) error{InvalidOffset}!usize {
+    const value = readU256(word);
+    if (value > data.len) return error.InvalidOffset;
+    return @intCast(value);
+}
+
 fn readDynamicBytes(allocator: std.mem.Allocator, data: []const u8, offset: usize) ![]u8 {
-    if (offset + 32 > data.len) return error.InvalidOffset;
-    const len = @as(usize, @intCast(readU256(data[offset .. offset + 32])));
+    // offset <= data.len (readOffset), so neither subtraction can underflow.
+    if (offset > data.len or data.len - offset < 32) return error.InvalidOffset;
+    const len_word = readU256(data[offset .. offset + 32]);
+    if (len_word > data.len - offset - 32) return error.InsufficientData;
+    const len: usize = @intCast(len_word);
     if (len == 0) return &[_]u8{};
-    if (offset + 32 + len > data.len) return error.InsufficientData;
     const result = try allocator.alloc(u8, len);
     @memcpy(result, data[offset + 32 .. offset + 32 + len]);
     return result;
@@ -802,4 +807,36 @@ test "padTo32" {
     try std.testing.expectEqual(@as(usize, 64), padTo32(33));
     try std.testing.expectEqual(@as(usize, 64), padTo32(64));
     try std.testing.expectEqual(@as(usize, 96), padTo32(65));
+}
+
+fn abiWithWord(at: usize, word: u256) [12 * 32]u8 {
+    // Smallest valid encoding shape: 11 head words plus one zero-length tail.
+    var data = @as([12 * 32]u8, @splat(0));
+    for ([_]usize{ 2, 3, 9, 10 }) |head| writeU256(data[head * 32 .. head * 32 + 32], 11 * 32);
+    writeU256(data[at .. at + 32], word);
+    return data;
+}
+
+test "UserOperation.abiDecode rejects out-of-range offsets and lengths" {
+    // Regression: offsets and lengths were @intCast from attacker u256 words
+    // and bounds-checked with wrapping `offset + 32 + len`, so 2^64-16 or
+    // 0xff..ff words panicked in safe builds and read wild memory in
+    // ReleaseFast.
+    const allocator = std.testing.allocator;
+
+    const ok_data = abiWithWord(0, 0);
+    var ok = try UserOperation.abiDecode(allocator, &ok_data);
+    ok.deinit(allocator);
+
+    for ([_]u256{ (1 << 64) - 16, std.math.maxInt(u256), 12 * 32 + 1, 12 * 32 - 31 }) |bad| {
+        for ([_]usize{ 2, 3, 9, 10 }) |head| {
+            const data = abiWithWord(head * 32, bad);
+            try std.testing.expectError(error.InvalidOffset, UserOperation.abiDecode(allocator, &data));
+        }
+    }
+
+    for ([_]u256{ 1, (1 << 64) - 16, std.math.maxInt(u256) }) |bad_len| {
+        const data = abiWithWord(11 * 32, bad_len);
+        try std.testing.expectError(error.InsufficientData, UserOperation.abiDecode(allocator, &data));
+    }
 }

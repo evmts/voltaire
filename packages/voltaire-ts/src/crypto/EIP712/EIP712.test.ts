@@ -540,6 +540,45 @@ describe("EIP-712 - Typed Structured Data Hashing and Signing", () => {
 			expect(maxEncoded[31]).toBe(127);
 		});
 
+		it("sign-extends negative narrow intN to 256 bits like the ABI (EIP-712 encodeData)", () => {
+			const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
+			expect(hex(EIP712.encodeValue("int8", -1n, types))).toBe("ff".repeat(32));
+			expect(hex(EIP712.encodeValue("int8", -128n, types))).toBe(
+				`${"ff".repeat(31)}80`,
+			);
+			expect(hex(EIP712.encodeValue("int64", -2n, types))).toBe(
+				`${"ff".repeat(31)}fe`,
+			);
+			expect(hex(EIP712.encodeValue("int64", -(1n << 63n), types))).toBe(
+				`${"ff".repeat(24)}8000000000000000`,
+			);
+			expect(hex(EIP712.encodeValue("int256", -1n, types))).toBe(
+				"ff".repeat(32),
+			);
+			expect(hex(EIP712.encodeValue("int8", 127n, types))).toBe(
+				`${"00".repeat(31)}7f`,
+			);
+		});
+
+		it("hashTypedData with negative int8/int64 matches viem, ox and ethers", () => {
+			// Reference hash computed identically by viem.hashTypedData,
+			// ox TypedData.getSignPayload and ethers TypedDataEncoder.hash.
+			const hash = EIP712.hashTypedData({
+				domain: { name: "N", version: "1", chainId: 1n },
+				types: {
+					M: [
+						{ name: "x", type: "int8" },
+						{ name: "y", type: "int64" },
+					],
+				},
+				primaryType: "M",
+				message: { x: -1n, y: -2n },
+			});
+			expect(Buffer.from(hash).toString("hex")).toBe(
+				"943fad593c1ad024e765ac44bb67a7ef8871d69e8115330f2a1b4074496da593",
+			);
+		});
+
 		it("should accept uint16 at max boundary (65535)", () => {
 			const encoded = EIP712.encodeValue("uint16", 65535n, types);
 			expect(encoded[30]).toBe(0xff);

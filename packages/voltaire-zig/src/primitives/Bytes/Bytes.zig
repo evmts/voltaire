@@ -80,7 +80,7 @@ test "toString - basic" {
 pub fn concat(allocator: std.mem.Allocator, arrays: []const []const u8) ![]u8 {
     var total: usize = 0;
     for (arrays) |arr| {
-        total += arr.len;
+        total = std.math.add(usize, total, arr.len) catch return error.OutOfMemory;
     }
 
     const result = try allocator.alloc(u8, total);
@@ -319,9 +319,13 @@ test "zero - empty" {
     try std.testing.expectEqual(0, bytes.len);
 }
 
-/// Convert number to bytes (big-endian)
-pub fn fromNumber(value: u64) []const u8 {
-    if (value == 0) return &[_]u8{0};
+/// Convert number to minimal big-endian bytes written into `out`.
+/// The returned slice points into `out`; 0 encodes as one zero byte.
+pub fn fromNumber(value: u64, out: *[8]u8) []const u8 {
+    if (value == 0) {
+        out[0] = 0;
+        return out[0..1];
+    }
 
     // Count bytes needed
     var v = value;
@@ -330,28 +334,41 @@ pub fn fromNumber(value: u64) []const u8 {
         byte_count += 1;
     }
 
-    // Use static buffer for small values
-    const Static = struct {
-        var buf: [8]u8 = undefined;
-    };
-
     v = value;
     var i: usize = byte_count;
     while (i > 0) {
         i -= 1;
-        Static.buf[i] = @truncate(v & 0xff);
+        out[i] = @truncate(v & 0xff);
         v >>= 8;
     }
 
-    return Static.buf[0..byte_count];
+    return out[0..byte_count];
 }
 
 test "fromNumber - basic" {
-    try std.testing.expectEqualSlices(u8, &[_]u8{0}, fromNumber(0));
-    try std.testing.expectEqualSlices(u8, &[_]u8{1}, fromNumber(1));
-    try std.testing.expectEqualSlices(u8, &[_]u8{0xff}, fromNumber(255));
-    try std.testing.expectEqualSlices(u8, &[_]u8{ 1, 0 }, fromNumber(256));
-    try std.testing.expectEqualSlices(u8, &[_]u8{ 0x12, 0x34 }, fromNumber(0x1234));
+    var buf: [8]u8 = undefined;
+    try std.testing.expectEqualSlices(u8, &[_]u8{0}, fromNumber(0, &buf));
+    try std.testing.expectEqualSlices(u8, &[_]u8{1}, fromNumber(1, &buf));
+    try std.testing.expectEqualSlices(u8, &[_]u8{0xff}, fromNumber(255, &buf));
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 1, 0 }, fromNumber(256, &buf));
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0x12, 0x34 }, fromNumber(0x1234, &buf));
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08 }, fromNumber(0x0102030405060708, &buf));
+}
+
+test "fromNumber - earlier results are not overwritten by later calls" {
+    var a_buf: [8]u8 = undefined;
+    var b_buf: [8]u8 = undefined;
+    const a = fromNumber(0x1234, &a_buf);
+    const b = fromNumber(0xff, &b_buf);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0x12, 0x34 }, a);
+    try std.testing.expectEqualSlices(u8, &[_]u8{0xff}, b);
+}
+
+test "concat - rejects total length overflow instead of under-allocating" {
+    const one = [_]u8{0};
+    // Slice headers only; concat must fail before reading them.
+    const big: []const u8 = @as([*]const u8, &one)[0 .. std.math.maxInt(usize) / 2 + 1];
+    try std.testing.expectError(error.OutOfMemory, concat(std.testing.allocator, &.{ big, big }));
 }
 
 /// Convert bytes to number (big-endian)

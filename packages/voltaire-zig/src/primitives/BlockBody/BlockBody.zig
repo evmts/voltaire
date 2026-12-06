@@ -255,49 +255,48 @@ fn encodeU64(allocator: std.mem.Allocator, value: u64) ![]u8 {
 fn rlpEncodeUncle(uncle: *const UncleHeader, allocator: std.mem.Allocator) ![]u8 {
     var fields = std.ArrayList([]u8).empty;
     defer {
-        for (fields.items) |item| {
-            allocator.free(item);
-        }
+        for (fields.items) |item| allocator.free(item);
         fields.deinit(allocator);
     }
+    try fields.ensureTotalCapacity(allocator, 16); // no encoded field is orphaned by a failed append
 
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, &uncle.parent_hash));
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, &uncle.ommers_hash));
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, &uncle.beneficiary.bytes));
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, &uncle.state_root));
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, &uncle.transactions_root));
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, &uncle.receipts_root));
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, &uncle.logs_bloom));
+    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, &uncle.parent_hash));
+    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, &uncle.ommers_hash));
+    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, &uncle.beneficiary.bytes));
+    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, &uncle.state_root));
+    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, &uncle.transactions_root));
+    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, &uncle.receipts_root));
+    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, &uncle.logs_bloom));
 
     const difficulty_bytes = try encodeU256(allocator, uncle.difficulty);
     defer allocator.free(difficulty_bytes);
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, difficulty_bytes));
+    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, difficulty_bytes));
 
     const number_bytes = try encodeU64(allocator, uncle.number);
     defer allocator.free(number_bytes);
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, number_bytes));
+    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, number_bytes));
 
     const gas_limit_bytes = try encodeU64(allocator, uncle.gas_limit);
     defer allocator.free(gas_limit_bytes);
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, gas_limit_bytes));
+    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, gas_limit_bytes));
 
     const gas_used_bytes = try encodeU64(allocator, uncle.gas_used);
     defer allocator.free(gas_used_bytes);
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, gas_used_bytes));
+    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, gas_used_bytes));
 
     const timestamp_bytes = try encodeU64(allocator, uncle.timestamp);
     defer allocator.free(timestamp_bytes);
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, timestamp_bytes));
+    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, timestamp_bytes));
 
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, uncle.extra_data));
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, &uncle.mix_hash));
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, &uncle.nonce));
+    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, uncle.extra_data));
+    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, &uncle.mix_hash));
+    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, &uncle.nonce));
 
     // London (EIP-1559): base fee is the 16th header field
     if (uncle.base_fee_per_gas) |base_fee| {
         const base_fee_bytes = try encodeU256(allocator, base_fee);
         defer allocator.free(base_fee_bytes);
-        try fields.append(allocator, try Rlp.encodeBytes(allocator, base_fee_bytes));
+        fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, base_fee_bytes));
     }
 
     var total_len: usize = 0;
@@ -333,20 +332,22 @@ fn rlpEncodeWithdrawal(withdrawal: *const Withdrawal, allocator: std.mem.Allocat
         }
         fields.deinit(allocator);
     }
+    // Reserve up front: an encoded field must never be orphaned by a failed append.
+    try fields.ensureTotalCapacity(allocator, 4);
 
     const index_bytes = try encodeU64(allocator, withdrawal.index);
     defer allocator.free(index_bytes);
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, index_bytes));
+    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, index_bytes));
 
     const validator_bytes = try encodeU64(allocator, withdrawal.validator_index);
     defer allocator.free(validator_bytes);
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, validator_bytes));
+    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, validator_bytes));
 
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, &withdrawal.address.bytes));
+    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, &withdrawal.address.bytes));
 
     const amount_bytes = try encodeU64(allocator, withdrawal.amount);
     defer allocator.free(amount_bytes);
-    try fields.append(allocator, try Rlp.encodeBytes(allocator, amount_bytes));
+    fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, amount_bytes));
 
     var total_len: usize = 0;
     for (fields.items) |field| {
@@ -494,9 +495,10 @@ pub fn ommersHash(body: *const BlockBody, allocator: std.mem.Allocator) !Hash.Ha
         encoded_ommers.deinit(allocator);
     }
 
+    try encoded_ommers.ensureTotalCapacity(allocator, body.ommers.len);
     for (body.ommers) |*ommer| {
         const encoded = try rlpEncodeUncle(ommer, allocator);
-        try encoded_ommers.append(allocator, encoded);
+        encoded_ommers.appendAssumeCapacity(encoded);
         ommer_total_len += encoded.len;
     }
 
@@ -673,4 +675,26 @@ test "clone - creates copy" {
     const original = postShanghai();
     const copy = clone(&original);
     try std.testing.expect(copy.withdrawals != null);
+}
+
+test "rlpEncodeUncle, rlpEncodeWithdrawal and ommersHash leak nothing under allocation failure" {
+    const Ctx = struct {
+        fn uncle(allocator: std.mem.Allocator, header: *const UncleHeader) !void {
+            allocator.free(try rlpEncodeUncle(header, allocator));
+        }
+        fn withdrawal(allocator: std.mem.Allocator, w: *const Withdrawal) !void {
+            allocator.free(try rlpEncodeWithdrawal(w, allocator));
+        }
+        fn ommers(allocator: std.mem.Allocator, body: *const BlockBody) !void {
+            _ = try ommersHash(body, allocator);
+        }
+    };
+    const london = UncleHeader{ .number = 12_965_000, .gas_limit = 30_000_000, .extra_data = "ext", .base_fee_per_gas = 1_000_000_000 };
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, Ctx.uncle, .{&UncleHeader{}});
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, Ctx.uncle, .{&london});
+    const w = Withdrawal{ .index = 1, .validator_index = 2, .amount = 3 };
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, Ctx.withdrawal, .{&w});
+    const ommers = [_]UncleHeader{ .{}, london };
+    const body = BlockBody{ .ommers = &ommers };
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, Ctx.ommers, .{&body});
 }

@@ -52,12 +52,9 @@ flowchart LR
 | `slice` | `fn slice(hash: *const Hash, start: usize, end: usize) []const u8` | No | Sub-slice view of `hash` |
 | `random` | `fn random() Hash` | No | Fills 32 bytes via `std.crypto.random.bytes` |
 | `keccak256` / `keccak256String` | `fn keccak256(data: []const u8) Hash` | No | Computes Keccak-256 via `std.crypto.hash.sha3.Keccak256` |
+| `keccak256Hex` | `fn keccak256Hex(allocator: Allocator, hex: []const u8) !Hash` | Temporary | Decodes hex with `allocator`, frees it, and returns Keccak-256 of the bytes |
 | `concat` | `fn concat(allocator: Allocator, hashes: []const Hash) !Hash` | Temporary | Concatenates all 32-byte hashes and returns Keccak-256 |
 | `merkleRoot` | `fn merkleRoot(allocator: Allocator, hashes: []const Hash) !Hash` | Temporary | Binary Keccak-256 Merkle root; odd leaf duplicates itself; empty returns `ZERO` |
-
-<Warning>
-Avoid `primitives.Hash.keccak256Hex` outside tests: its current implementation allocates via `std.testing.allocator`. To hash a hex string in production code, decode with `Hex.hexToBytes` (or `Hex.hexToBytesFixed`) and call `Hash.keccak256` on the decoded bytes.
-</Warning>
 
 ## Zero-Allocation Formatting & Comptime Parsing (`crypto.Hash`)
 

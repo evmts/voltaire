@@ -191,19 +191,28 @@ pub const StructLog = struct {
     }
 
     /// Decode from JSON
+    /// A missing required key is error.MissingField; a value of the wrong JSON
+    /// type or out of range is error.InvalidJson. A decoded `err` is allocated
+    /// with `allocator` and owned by the caller (free it with `allocator.free`).
     pub fn fromJson(allocator: Allocator, json_str: []const u8) !Self {
         const parsed = try json.parseFromSlice(json.Value, allocator, json_str, .{});
         defer parsed.deinit();
 
-        const obj = parsed.value.object;
+        const obj = switch (parsed.value) {
+            .object => |o| o,
+            else => return error.InvalidJson,
+        };
 
-        const pc: u64 = @intCast(obj.get("pc").?.integer);
-        const gas: u64 = @intCast(obj.get("gas").?.integer);
-        const gas_cost: u64 = @intCast(obj.get("gasCost").?.integer);
-        const depth: u32 = @intCast(obj.get("depth").?.integer);
+        const pc = try jsonUint(u64, obj.get("pc") orelse return error.MissingField);
+        const gas = try jsonUint(u64, obj.get("gas") orelse return error.MissingField);
+        const gas_cost = try jsonUint(u64, obj.get("gasCost") orelse return error.MissingField);
+        const depth = try jsonUint(u32, obj.get("depth") orelse return error.MissingField);
 
         // Parse opcode from name
-        const op_name = obj.get("op").?.string;
+        const op_name = switch (obj.get("op") orelse return error.MissingField) {
+            .string => |str| str,
+            else => return error.InvalidJson,
+        };
         var op: Opcode = .STOP;
         const op_info = @typeInfo(Opcode).@"enum";
         inline for (op_info.field_names, op_info.field_values) |field_name, field_value| {
@@ -217,19 +226,31 @@ pub const StructLog = struct {
 
         if (obj.get("refund")) |refund_val| {
             if (refund_val != .null) {
-                result.refund = @intCast(refund_val.integer);
+                result.refund = try jsonUint(u64, refund_val);
             }
         }
 
         if (obj.get("error")) |err_val| {
             if (err_val != .null) {
-                result.err = try allocator.dupe(u8, err_val.string);
+                const err_str = switch (err_val) {
+                    .string => |str| str,
+                    else => return error.InvalidJson,
+                };
+                result.err = try allocator.dupe(u8, err_str);
             }
         }
 
         return result;
     }
 };
+
+/// A JSON integer that fits in T; anything else is error.InvalidJson.
+fn jsonUint(comptime T: type, value: json.Value) error{InvalidJson}!T {
+    return switch (value) {
+        .integer => |i| std.math.cast(T, i) orelse error.InvalidJson,
+        else => error.InvalidJson,
+    };
+}
 
 // Tests
 test "StructLog: basic creation" {
@@ -351,4 +372,41 @@ test "StructLog: toOpStep with stack and memory" {
     try testing.expectEqual(@as(usize, 2), step.stack.?.len);
     try testing.expect(step.memory != null);
     try testing.expectEqual(@as(usize, 4), step.memory.?.len);
+}
+
+test "StructLog.fromJson rejects malformed input with an error" {
+    // Regression: `.?` on required keys, unchecked `.integer` / `.string`
+    // reads and @intCast of negative or oversized integers panicked in safe
+    // builds and were illegal behavior in ReleaseFast.
+    const allocator = testing.allocator;
+    const missing = [_][]const u8{
+        "{}",
+        "{\"pc\":0,\"gas\":0,\"gasCost\":0,\"depth\":0}",
+    };
+    for (missing) |case| {
+        try testing.expectError(error.MissingField, StructLog.fromJson(allocator, case));
+    }
+    const invalid = [_][]const u8{
+        "[]",
+        "{\"pc\":-1,\"gas\":0,\"gasCost\":0,\"depth\":0,\"op\":\"ADD\"}",
+        "{\"pc\":\"0x1\",\"gas\":0,\"gasCost\":0,\"depth\":0,\"op\":\"ADD\"}",
+        "{\"pc\":0,\"gas\":0,\"gasCost\":0,\"depth\":4294967296,\"op\":\"ADD\"}",
+        "{\"pc\":0,\"gas\":0,\"gasCost\":0,\"depth\":0,\"op\":1}",
+        "{\"pc\":0,\"gas\":0,\"gasCost\":0,\"depth\":0,\"op\":\"ADD\",\"refund\":-5}",
+        "{\"pc\":0,\"gas\":0,\"gasCost\":0,\"depth\":0,\"op\":\"ADD\",\"error\":7}",
+    };
+    for (invalid) |case| {
+        try testing.expectError(error.InvalidJson, StructLog.fromJson(allocator, case));
+    }
+}
+
+test "StructLog.fromJson returns a caller-owned error string" {
+    const allocator = testing.allocator;
+    const decoded = try StructLog.fromJson(allocator,
+        \\{"pc":7,"gas":10,"gasCost":3,"depth":1,"op":"SSTORE","refund":4,"error":"out of gas"}
+    );
+    defer allocator.free(decoded.err.?);
+    try testing.expectEqualStrings("out of gas", decoded.err.?);
+    try testing.expectEqual(@as(?u64, 4), decoded.refund);
+    try testing.expectEqual(Opcode.SSTORE, decoded.op);
 }

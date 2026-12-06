@@ -159,9 +159,11 @@ fn LruCache(comptime K: type, comptime V: type) type {
             return self.cache.get(key);
         }
 
-        pub fn put(self: *Self, allocator: std.mem.Allocator, key: K, value: V) !void {
+        /// Inserts or replaces `key`. Access order is maintained by the caller
+        /// (ForkBackend.updateAccountAccessOrder), which dedupes; appending here
+        /// too would add a duplicate entry on every re-put.
+        pub fn put(self: *Self, key: K, value: V) !void {
             try self.cache.put(key, value);
-            try self.access_order.append(allocator, key);
         }
 
         pub fn remove(self: *Self, key: K) bool {
@@ -372,11 +374,13 @@ pub const ForkBackend = struct {
         };
         if (self.pending_keys.contains(key)) return;
 
+        // Reserve the map slot first so params_json is never orphaned by a failed put.
+        try self.pending_by_id.ensureUnusedCapacity(1);
         const params_json = try self.buildParamsJson(kind, address, slot);
         const request_id = self.next_request_id;
         self.next_request_id += 1;
 
-        try self.pending_by_id.put(request_id, .{
+        self.pending_by_id.putAssumeCapacity(request_id, .{
             .id = request_id,
             .kind = kind,
             .address = address,
@@ -425,16 +429,21 @@ pub const ForkBackend = struct {
 
         if (parsed.value != .string) return error.InvalidResponse;
         const code_hex = parsed.value.string;
-        const code_bytes = Hex.hexToBytes(self.allocator, code_hex) catch return error.InvalidResponse;
+        const code_bytes = Hex.hexToBytes(self.allocator, code_hex) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return error.InvalidResponse,
+        };
 
-        if (self.config.eviction_policy == .lru and self.code_cache.count() >= self.config.max_size) {
-            try self.evictOldestCode();
+        {
+            // code_bytes is owned here until code_cache holds it.
+            errdefer self.allocator.free(code_bytes);
+            if (self.config.eviction_policy == .lru and self.code_cache.count() >= self.config.max_size) {
+                try self.evictOldestCode();
+            }
+            const entry = try self.code_cache.getOrPut(address);
+            if (entry.found_existing) self.allocator.free(entry.value_ptr.*);
+            entry.value_ptr.* = code_bytes;
         }
-
-        if (self.code_cache.get(address)) |existing| {
-            self.allocator.free(existing);
-        }
-        try self.code_cache.put(address, code_bytes);
         try self.updateCodeAccessOrder(address);
     }
 
@@ -445,20 +454,19 @@ pub const ForkBackend = struct {
         if (parsed.value != .object) return error.InvalidResponse;
         const obj = parsed.value.object;
 
+        // Host-controlled JSON: check the active tag before reading `.string`.
         const nonce_val = obj.get("nonce") orelse return error.InvalidResponse;
         const balance_val = obj.get("balance") orelse return error.InvalidResponse;
+        if (nonce_val != .string or balance_val != .string) return error.InvalidResponse;
 
         const nonce = parseHexU64(nonce_val.string) catch return error.InvalidResponse;
         const balance = parseHexU256(balance_val.string) catch return error.InvalidResponse;
 
-        const code_hash = if (obj.get("codeHash")) |ch|
-            parseHexFixed(32, ch.string) catch Hash.ZERO
-        else
-            Hash.ZERO;
+        const code_hash = if (obj.get("codeHash")) |ch| hashOrZero(ch) else Hash.ZERO;
         const storage_root = if (obj.get("storageHash")) |sr|
-            parseHexFixed(32, sr.string) catch Hash.ZERO
+            hashOrZero(sr)
         else if (obj.get("storageRoot")) |sr_alt|
-            parseHexFixed(32, sr_alt.string) catch Hash.ZERO
+            hashOrZero(sr_alt)
         else
             Hash.ZERO;
 
@@ -478,6 +486,7 @@ pub const ForkBackend = struct {
                         const entry_obj = entry.object;
                         const key_val = entry_obj.get("key") orelse continue;
                         const value_val = entry_obj.get("value") orelse continue;
+                        if (key_val != .string or value_val != .string) continue;
                         const slot = parseHexU256(key_val.string) catch continue;
                         const value = parseHexU256(value_val.string) catch continue;
                         try self.putStorageValue(request.address, slot, value);
@@ -491,7 +500,7 @@ pub const ForkBackend = struct {
         if (self.config.eviction_policy == .lru and self.account_cache.count() >= self.config.max_size) {
             try self.evictOldestAccount();
         }
-        try self.account_cache.put(self.allocator, address, account);
+        try self.account_cache.put(address, account);
         try self.updateAccountAccessOrder(address);
     }
 
@@ -542,6 +551,12 @@ pub const ForkBackend = struct {
     fn parseHexFixed(comptime N: usize, hex: []const u8) ![N]u8 {
         if (!std.mem.startsWith(u8, hex, "0x")) return error.InvalidHex;
         return Hex.hexToBytesFixed(N, hex);
+    }
+
+    /// Optional hash field: non-string or malformed values fall back to zero.
+    fn hashOrZero(value: json.Value) Hash.Hash {
+        if (value != .string) return Hash.ZERO;
+        return parseHexFixed(32, value.string) catch Hash.ZERO;
     }
 
     // Access order tracking (for LRU)
@@ -647,4 +662,81 @@ test "ForkBackend native resolver completes code reads while async hosts remain 
     backend.sync_resolver = .{ .context = &backend, .resolve = Resolver.resolve };
     try std.testing.expectEqualSlices(u8, &.{ 0x60, 0x2a }, try backend.fetchCode(address));
     try std.testing.expect(backend.nextRequest() == null);
+}
+
+test "ForkBackend - non-string proof fields return InvalidResponse" {
+    var backend = try ForkBackend.init(std.testing.allocator, "latest", .{});
+    defer backend.deinit();
+    const address = Address.Address{ .bytes = @as([20]u8, @splat(0x34)) };
+
+    const bad = [_][]const u8{
+        "{\"nonce\":1,\"balance\":\"0x0\"}",
+        "{\"nonce\":\"0x1\",\"balance\":null}",
+        "{\"nonce\":\"0x1\",\"balance\":[1]}",
+    };
+    for (bad) |response| {
+        try std.testing.expectError(error.RpcPending, backend.fetchAccount(address));
+        const request = backend.nextRequest() orelse return error.TestUnexpectedResult;
+        try std.testing.expectError(error.InvalidResponse, backend.continueRequest(request.id, response));
+    }
+
+    // Optional and storage-proof fields of the wrong type are ignored, not read.
+    try std.testing.expectError(error.RpcPending, backend.fetchStorage(address, 1));
+    const request = backend.nextRequest() orelse return error.TestUnexpectedResult;
+    try backend.continueRequest(request.id,
+        \\{"nonce":"0x2","balance":"0x3","codeHash":7,"storageHash":{},"storageProof":[{"key":1,"value":"0x5"},{"key":"0x1","value":false}]}
+    );
+    const account = try backend.fetchAccount(address);
+    try std.testing.expectEqual(@as(u64, 2), account.nonce);
+    try std.testing.expectEqual(Hash.ZERO, account.code_hash);
+    try std.testing.expectEqual(Hash.ZERO, account.storage_root);
+    if (backend.storage_cache.get(address)) |slots| try std.testing.expect(slots.get(1) == null);
+}
+
+test "ForkBackend - repeated storage proofs keep one access_order entry per account" {
+    var backend = try ForkBackend.init(std.testing.allocator, "latest", .{});
+    defer backend.deinit();
+    const address = Address.Address{ .bytes = @as([20]u8, @splat(0x56)) };
+
+    var slot: u256 = 0;
+    while (slot < 8) : (slot += 1) {
+        try std.testing.expectError(error.RpcPending, backend.fetchStorage(address, slot));
+        const request = backend.nextRequest() orelse return error.TestUnexpectedResult;
+        try backend.continueRequest(request.id, "{\"nonce\":\"0x1\",\"balance\":\"0x0\",\"storageProof\":[]}");
+    }
+    try std.testing.expectEqual(@as(usize, 1), backend.account_cache.count());
+    try std.testing.expectEqual(@as(usize, 1), backend.account_cache.access_order.items.len);
+}
+
+fn expectPending(result: anytype) !void {
+    if (result) |_| return error.TestUnexpectedResult else |err| if (err != error.RpcPending) return err;
+}
+
+/// Queues and answers code and storage-proof requests, including a code
+/// replacement, so every allocation on the request/response path is exercised.
+fn forkBackendRoundTrip(allocator: std.mem.Allocator) !void {
+    var backend = try ForkBackend.init(allocator, "latest", .{});
+    defer backend.deinit();
+    const address = Address.Address{ .bytes = @as([20]u8, @splat(0x78)) };
+
+    try expectPending(backend.fetchCode(address));
+    try expectPending(backend.fetchStorage(address, 9));
+    const code_request = backend.nextRequest() orelse return error.TestUnexpectedResult;
+    const proof_request = backend.nextRequest() orelse return error.TestUnexpectedResult;
+    try backend.continueRequest(code_request.id, "\"0x602a\"");
+    try backend.continueRequest(proof_request.id,
+        \\{"nonce":"0x1","balance":"0x2","storageProof":[{"key":"0x9","value":"0x7"}]}
+    );
+    try std.testing.expectEqualSlices(u8, &.{ 0x60, 0x2a }, try backend.fetchCode(address));
+    try std.testing.expectEqual(@as(u256, 7), try backend.fetchStorage(address, 9));
+
+    backend.clearCaches();
+    try expectPending(backend.fetchCode(address));
+    const again = backend.nextRequest() orelse return error.TestUnexpectedResult;
+    try backend.continueRequest(again.id, "\"0x6001\"");
+    try std.testing.expectEqualSlices(u8, &.{ 0x60, 0x01 }, try backend.fetchCode(address));
+}
+
+test "ForkBackend - request and response paths free every allocation on OutOfMemory" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, forkBackendRoundTrip, .{});
 }

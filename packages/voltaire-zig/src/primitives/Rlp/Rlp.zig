@@ -191,7 +191,11 @@ pub fn encode(allocator: Allocator, input: anytype) EncodeError![]u8 {
         var total_len: usize = 0;
         for (input) |item| {
             const encoded_item = try encode(allocator, item);
-            try encoded_items.append(allocator, encoded_item);
+            encoded_items.append(allocator, encoded_item) catch |err| {
+                // Not yet owned by `encoded_items`: free it or it leaks on OOM
+                allocator.free(encoded_item);
+                return err;
+            };
             total_len += encoded_item.len;
         }
 
@@ -372,10 +376,8 @@ fn _decode(allocator: Allocator, input: []const u8, depth: u32) !Decoded {
             return RlpError.LeadingZeros;
         }
 
-        var total_length: usize = 0;
-        for (input[1 .. 1 + length_of_length]) |byte| {
-            total_length = (total_length << 8) + byte;
-        }
+        // A length that does not fit in usize exceeds any input: too short.
+        const total_length = readLongLength(usize, input[1 .. 1 + length_of_length]) orelse return RlpError.InputTooShort;
 
         // Enforce canonical representation: if length < 56, should use the short form
         if (total_length < 56) {
@@ -449,10 +451,8 @@ fn _decode(allocator: Allocator, input: []const u8, depth: u32) !Decoded {
             return RlpError.LeadingZeros;
         }
 
-        var total_length: usize = 0;
-        for (input[1 .. 1 + length_of_length]) |byte| {
-            total_length = (total_length << 8) + byte;
-        }
+        // A length that does not fit in usize exceeds any input: too short.
+        const total_length = readLongLength(usize, input[1 .. 1 + length_of_length]) orelse return RlpError.InputTooShort;
 
         // Enforce canonical representation: if length < 56, should use the short form
         if (total_length < 56) {
@@ -506,9 +506,17 @@ pub fn hexToBytes(allocator: Allocator, hex_str: []const u8) ![]u8 {
 
 /// Concatenates multiple byte slices into one
 pub fn concatBytes(allocator: Allocator, arrays: []const []const u8) ![]u8 {
+    return concatBytesLimit(allocator, arrays, std.math.maxInt(usize));
+}
+
+/// concatBytes with an explicit size cap. A total above `limit` (or one that
+/// overflows usize, possible on 32-bit targets with aliased slices) is
+/// OutOfMemory instead of a wrapped length and an undersized buffer.
+fn concatBytesLimit(allocator: Allocator, arrays: []const []const u8, limit: usize) ![]u8 {
     var total_len: usize = 0;
     for (arrays) |arr| {
-        total_len += arr.len;
+        total_len = std.math.add(usize, total_len, arr.len) catch return error.OutOfMemory;
+        if (total_len > limit) return error.OutOfMemory;
     }
 
     const result = try allocator.alloc(u8, total_len);
@@ -682,10 +690,7 @@ fn isCanonicalRecursive(input: []const u8, depth: u32) bool {
             return false;
         }
 
-        var total_length: usize = 0;
-        for (input[1 .. 1 + length_of_length]) |byte| {
-            total_length = (total_length << 8) + byte;
-        }
+        const total_length = readLongLength(usize, input[1 .. 1 + length_of_length]) orelse return false;
 
         // Non-canonical: < 56 bytes should use short form
         if (total_length < 56) {
@@ -734,10 +739,7 @@ fn isCanonicalRecursive(input: []const u8, depth: u32) bool {
             return false;
         }
 
-        var total_length: usize = 0;
-        for (input[1 .. 1 + length_of_length]) |byte| {
-            total_length = (total_length << 8) + byte;
-        }
+        const total_length = readLongLength(usize, input[1 .. 1 + length_of_length]) orelse return false;
 
         // Non-canonical: < 56 bytes should use short form
         if (total_length < 56) {
@@ -766,6 +768,21 @@ fn isCanonicalRecursive(input: []const u8, depth: u32) bool {
     return false;
 }
 
+/// Big-endian value of a long-form RLP length field, or null when it does not
+/// fit in `T`. A null length exceeds every input a `T`-indexed slice can hold.
+/// The unchecked `(total << 8) + byte` it replaces dropped high bytes when the
+/// field was wider than `T` (5..8 length bytes on 32-bit usize, e.g. wasm32).
+/// (verify/smt rlp_read_long_length_exact_u32 / _u64)
+fn readLongLength(comptime T: type, bytes: []const u8) ?T {
+    var total: T = 0;
+    for (bytes) |byte| {
+        const shifted = @shlWithOverflow(total, 8);
+        if (shifted[1] != 0) return null;
+        total = shifted[0] | byte;
+    }
+    return total;
+}
+
 /// Calculate the length of a single RLP item
 fn getItemLength(input: []const u8) usize {
     if (input.len == 0) return 0;
@@ -789,12 +806,10 @@ fn getItemLength(input: []const u8) usize {
         const length_of_length = prefix - 0xb7;
         if (input.len < 1 + length_of_length) return 0;
 
-        var total_length: usize = 0;
-        for (input[1 .. 1 + length_of_length]) |byte| {
-            total_length = (total_length << 8) + byte;
-        }
-
-        if (input.len < 1 + length_of_length + total_length) return 0;
+        const total_length = readLongLength(usize, input[1 .. 1 + length_of_length]) orelse return 0;
+        // Compare against the remaining bytes: `1 + length_of_length + total_length`
+        // can overflow usize before the check (verify/smt rlp_get_item_length_no_overflow).
+        if (total_length > input.len - 1 - length_of_length) return 0;
         return 1 + length_of_length + total_length;
     }
 
@@ -809,12 +824,8 @@ fn getItemLength(input: []const u8) usize {
     const length_of_length = prefix - 0xf7;
     if (input.len < 1 + length_of_length) return 0;
 
-    var total_length: usize = 0;
-    for (input[1 .. 1 + length_of_length]) |byte| {
-        total_length = (total_length << 8) + byte;
-    }
-
-    if (input.len < 1 + length_of_length + total_length) return 0;
+    const total_length = readLongLength(usize, input[1 .. 1 + length_of_length]) orelse return 0;
+    if (total_length > input.len - 1 - length_of_length) return 0;
     return 1 + length_of_length + total_length;
 }
 
@@ -2038,4 +2049,66 @@ test "RLP isCanonical - edge cases" {
     // Boundary: 56 byte string (long form)
     const str_56 = [_]u8{ 0xb8, 56 } ++ (@as([56]u8, @splat(0x61)));
     try testing.expect(isCanonical(&str_56));
+}
+
+test "RLP getItemLength rejects a declared length that overflows usize" {
+    // Regression (verify/smt rlp_get_item_length_no_overflow): an 8-byte length
+    // of maxInt(u64) made `1 + length_of_length + total_length` overflow usize,
+    // an integer-overflow panic in safe builds and a wrapped length otherwise.
+    const long_string = [_]u8{0xbf} ++ @as([8]u8, @splat(0xff));
+    try std.testing.expectEqual(@as(usize, 0), getItemLength(&long_string));
+    const long_list = [_]u8{0xff} ++ @as([8]u8, @splat(0xff));
+    try std.testing.expectEqual(@as(usize, 0), getItemLength(&long_list));
+
+    // isCanonical reaches getItemLength for every list child.
+    const in_short_list = [_]u8{0xc9} ++ long_string;
+    try std.testing.expect(!isCanonical(&in_short_list));
+    const in_long_list = [_]u8{ 0xf8, 0x38, 0xbf } ++ @as([8]u8, @splat(0xff)) ++ @as([47]u8, @splat(0x01));
+    try std.testing.expect(!isCanonical(&in_long_list));
+}
+
+test "RLP readLongLength reports lengths wider than the target integer" {
+    // Regression (verify/smt rlp_read_long_length_exact_u32): with a 32-bit
+    // usize (wasm32) the unchecked `(total << 8) + byte` read the 5-byte length
+    // 0x01_0000_0038 as 56 and accepted a 56-byte payload.
+    try std.testing.expectEqual(@as(?u32, null), readLongLength(u32, &.{ 0x01, 0x00, 0x00, 0x00, 0x38 }));
+    try std.testing.expectEqual(@as(?u32, 0xffff_ffff), readLongLength(u32, &.{ 0xff, 0xff, 0xff, 0xff }));
+    try std.testing.expectEqual(@as(?u64, null), readLongLength(u64, &.{ 0x01, 0, 0, 0, 0, 0, 0, 0, 0 }));
+    try std.testing.expectEqual(@as(?u64, 0x0102_0304_0506_0708), readLongLength(u64, &.{ 1, 2, 3, 4, 5, 6, 7, 8 }));
+    try std.testing.expectEqual(@as(?usize, 56), readLongLength(usize, &.{56}));
+}
+
+fn encodeTwoItemList(allocator: Allocator) !void {
+    const list = [_][]const u8{ "a", "bb" };
+    const encoded = try encode(allocator, list);
+    defer allocator.free(encoded);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0xc4, 'a', 0x82, 'b', 'b' }, encoded);
+}
+
+test "RLP encode list frees the child encoding when appending it fails" {
+    // Regression: an OOM growing `encoded_items` leaked the child encoding
+    // that had not yet been stored in the list.
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, encodeTwoItemList, .{});
+}
+
+test "RLP concatBytes rejects a total length that overflows usize" {
+    // Regression: `total_len += arr.len` wrapped on 32-bit targets with
+    // aliased slices, allocating a small buffer and memcpy-ing past it.
+    // Simulate a u32 address space with a 2^32-1 cap over four 2^30 views.
+    const allocator = std.testing.allocator;
+    // Never dereferenced: the length check fails before any copy.
+    var base: usize = 0x1000;
+    _ = &base;
+    const quarter: usize = 1 << 30;
+    const fake = @as([*]const u8, @ptrFromInt(base))[0..quarter];
+    const arrays = [_][]const u8{ fake, fake, fake, fake };
+    try std.testing.expectError(error.OutOfMemory, concatBytesLimit(allocator, &arrays, std.math.maxInt(u32)));
+
+    const huge = @as([*]const u8, @ptrFromInt(base))[0 .. std.math.maxInt(usize) - base];
+    const overflow = [_][]const u8{ huge, fake };
+    try std.testing.expectError(error.OutOfMemory, concatBytes(allocator, &overflow));
+
+    const ok = try concatBytesLimit(allocator, &[_][]const u8{ "ab", "c" }, 3);
+    defer allocator.free(ok);
+    try std.testing.expectEqualStrings("abc", ok);
 }

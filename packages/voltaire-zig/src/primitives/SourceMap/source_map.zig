@@ -271,13 +271,28 @@ fn parseI32(s: []const u8) !i32 {
         start = 1;
     }
 
+    // Accumulate toward the sign with checked math: an out-of-range field is
+    // InvalidNumber, and minInt(i32) parses without a separate negation.
     var result: i32 = 0;
     for (s[start..]) |c| {
         if (c < '0' or c > '9') return error.InvalidNumber;
-        result = result * 10 + @as(i32, @intCast(c - '0'));
+        const digit: i32 = c - '0';
+        result = std.math.mul(i32, result, 10) catch return error.InvalidNumber;
+        result = (if (negative) std.math.sub(i32, result, digit) else std.math.add(i32, result, digit)) catch return error.InvalidNumber;
     }
 
-    return if (negative) -result else result;
+    return result;
+}
+
+test "parseI32 rejects out-of-range fields instead of overflowing" {
+    // Regression: `result * 10 + digit` overflowed i32 on long fields.
+    try testing.expectEqual(@as(i32, std.math.maxInt(i32)), try parseI32("2147483647"));
+    try testing.expectEqual(@as(i32, std.math.minInt(i32)), try parseI32("-2147483648"));
+    try testing.expectEqual(@as(i32, -1), try parseI32("-1"));
+    try testing.expectError(error.InvalidNumber, parseI32("2147483648"));
+    try testing.expectError(error.InvalidNumber, parseI32("-2147483649"));
+    try testing.expectError(error.InvalidNumber, parseI32("99999999999"));
+    try testing.expectError(error.InvalidNumber, SourceMap.parse(testing.allocator, "99999999999:1:0:-"));
 }
 
 // Tests

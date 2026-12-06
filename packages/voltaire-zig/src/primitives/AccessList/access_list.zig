@@ -1101,26 +1101,29 @@ const StorageSlotKeyContext = struct {
 
 const AddressContext = std.array_hash_map.AutoContext(Address);
 
+const AddressSet = std.array_hash_map.ArrayHashMap(Address, void, AddressContext, false);
+const SlotSet = std.array_hash_map.ArrayHashMap(StorageSlotKey, void, StorageSlotKeyContext, false);
+
 pub const AccessListManager = struct {
-    warm_addresses: std.array_hash_map.ArrayHashMap(Address, void, AddressContext, false),
-    warm_storage_slots: std.array_hash_map.ArrayHashMap(StorageSlotKey, void, StorageSlotKeyContext, false),
+    warm_addresses: AddressSet,
+    warm_storage_slots: SlotSet,
     allocator: Allocator,
 
     pub fn init(allocator: Allocator) AccessListManager {
         return .{
-            .warm_addresses = std.array_hash_map.ArrayHashMap(Address, void, AddressContext, false).init(allocator),
-            .warm_storage_slots = std.array_hash_map.ArrayHashMap(StorageSlotKey, void, StorageSlotKeyContext, false).init(allocator),
+            .warm_addresses = .empty,
+            .warm_storage_slots = .empty,
             .allocator = allocator,
         };
     }
 
     pub fn deinit(self: *AccessListManager) void {
-        self.warm_addresses.deinit();
-        self.warm_storage_slots.deinit();
+        self.warm_addresses.deinit(self.allocator);
+        self.warm_storage_slots.deinit(self.allocator);
     }
 
     pub fn accessAddress(self: *AccessListManager, addr: Address) !u64 {
-        const entry = try self.warm_addresses.getOrPut(addr);
+        const entry = try self.warm_addresses.getOrPut(self.allocator, addr);
         return if (entry.found_existing)
             gas_constants.WarmStorageReadCost
         else
@@ -1129,7 +1132,7 @@ pub const AccessListManager = struct {
 
     pub fn accessStorageSlot(self: *AccessListManager, addr: Address, slot: u256) !u64 {
         const key = StorageSlotKey{ .address = addr, .slot = slot };
-        const entry = try self.warm_storage_slots.getOrPut(key);
+        const entry = try self.warm_storage_slots.getOrPut(self.allocator, key);
         return if (entry.found_existing)
             gas_constants.WarmStorageReadCost
         else
@@ -1138,23 +1141,23 @@ pub const AccessListManager = struct {
 
     pub fn preWarmAddresses(self: *AccessListManager, addresses: []const Address) !void {
         for (addresses) |addr| {
-            _ = try self.warm_addresses.getOrPut(addr);
+            _ = try self.warm_addresses.getOrPut(self.allocator, addr);
         }
     }
 
     pub fn preWarmStorageSlots(self: *AccessListManager, slots: []const StorageSlotKey) !void {
         for (slots) |slot| {
-            _ = try self.warm_storage_slots.getOrPut(slot);
+            _ = try self.warm_storage_slots.getOrPut(self.allocator, slot);
         }
     }
 
     pub fn preWarmFromAccessList(self: *AccessListManager, access_list: AccessList) !void {
         for (access_list) |entry| {
-            _ = try self.warm_addresses.getOrPut(entry.address);
+            _ = try self.warm_addresses.getOrPut(self.allocator, entry.address);
             for (entry.storage_keys) |key_hash| {
                 const slot = std.mem.readInt(u256, &key_hash, .big);
                 const key = StorageSlotKey{ .address = entry.address, .slot = slot };
-                _ = try self.warm_storage_slots.getOrPut(key);
+                _ = try self.warm_storage_slots.getOrPut(self.allocator, key);
             }
         }
     }
@@ -1175,20 +1178,23 @@ pub const AccessListManager = struct {
 
     pub fn snapshot(self: *const AccessListManager) !AccessListSnapshot {
         var addr_snapshot = std.AutoHashMap(Address, void).init(self.allocator);
+        errdefer addr_snapshot.deinit();
         var addr_it = self.warm_addresses.iterator();
         while (addr_it.next()) |entry| {
             try addr_snapshot.put(entry.key_ptr.*, {});
         }
 
-        var slot_snapshot = std.array_hash_map.ArrayHashMap(StorageSlotKey, void, StorageSlotKeyContext, false).init(self.allocator);
+        var slot_snapshot: SlotSet = .empty;
+        errdefer slot_snapshot.deinit(self.allocator);
         var slot_it = self.warm_storage_slots.iterator();
         while (slot_it.next()) |entry| {
-            _ = try slot_snapshot.put(entry.key_ptr.*, {});
+            try slot_snapshot.put(self.allocator, entry.key_ptr.*, {});
         }
 
         return .{
             .addresses = addr_snapshot,
             .slots = slot_snapshot,
+            .allocator = self.allocator,
         };
     }
 
@@ -1196,23 +1202,63 @@ pub const AccessListManager = struct {
         self.warm_addresses.clearRetainingCapacity();
         var addr_it = snap.addresses.iterator();
         while (addr_it.next()) |entry| {
-            try self.warm_addresses.put(entry.key_ptr.*, {});
+            try self.warm_addresses.put(self.allocator, entry.key_ptr.*, {});
         }
 
         self.warm_storage_slots.clearRetainingCapacity();
         var slot_it = snap.slots.iterator();
         while (slot_it.next()) |entry| {
-            _ = try self.warm_storage_slots.put(entry.key_ptr.*, {});
+            try self.warm_storage_slots.put(self.allocator, entry.key_ptr.*, {});
         }
     }
 };
 
 pub const AccessListSnapshot = struct {
     addresses: std.AutoHashMap(Address, void),
-    slots: std.array_hash_map.ArrayHashMap(StorageSlotKey, void, StorageSlotKeyContext, false),
+    slots: SlotSet,
+    allocator: Allocator,
 
     pub fn deinit(self: *AccessListSnapshot) void {
         self.addresses.deinit();
-        self.slots.deinit();
+        self.slots.deinit(self.allocator);
     }
 };
+
+test "AccessListManager compiles on Zig 0.17.1 and tracks warm/cold access" {
+    // Regression: the manager used the removed managed ArrayHashMap API
+    // (`init(allocator)`, `getOrPut(key)`), so any reference failed to compile.
+    var manager = AccessListManager.init(std.testing.allocator);
+    defer manager.deinit();
+    const a = Address{ .bytes = @splat(0x01) };
+    try std.testing.expectEqual(@as(u64, gas_constants.ColdAccountAccessCost), try manager.accessAddress(a));
+    try std.testing.expectEqual(@as(u64, gas_constants.WarmStorageReadCost), try manager.accessAddress(a));
+    try std.testing.expectEqual(@as(u64, gas_constants.ColdSloadCost), try manager.accessStorageSlot(a, 9));
+    try std.testing.expectEqual(@as(u64, gas_constants.WarmStorageReadCost), try manager.accessStorageSlot(a, 9));
+    const keys = [_]Hash{@splat(0x02)};
+    try manager.preWarmFromAccessList(&.{.{ .address = Address{ .bytes = @splat(0x03) }, .storage_keys = &keys }});
+    var snap = try manager.snapshot();
+    defer snap.deinit();
+    manager.clear();
+    try std.testing.expect(!manager.isAddressWarm(a));
+    try manager.restore(snap);
+    try std.testing.expect(manager.isAddressWarm(a));
+    try std.testing.expect(manager.isStorageSlotWarm(Address{ .bytes = @splat(0x03) }, std.mem.readInt(u256, &keys[0], .big)));
+}
+
+test "AccessListManager.snapshot leaks nothing under allocation failure" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, struct {
+        fn run(allocator: Allocator) !void {
+            var manager = AccessListManager.init(allocator);
+            defer manager.deinit();
+            const a = Address{ .bytes = @splat(0xaa) };
+            _ = try manager.accessAddress(a);
+            _ = try manager.accessAddress(Address{ .bytes = @splat(0xbb) });
+            _ = try manager.accessStorageSlot(a, 1);
+            _ = try manager.accessStorageSlot(a, 2);
+            var snap = try manager.snapshot();
+            defer snap.deinit();
+            try std.testing.expectEqual(@as(u32, 2), snap.addresses.count());
+            try std.testing.expectEqual(@as(usize, 2), snap.slots.count());
+        }
+    }.run, .{});
+}

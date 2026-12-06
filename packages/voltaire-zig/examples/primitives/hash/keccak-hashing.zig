@@ -27,7 +27,7 @@ pub fn main() !void {
     std.debug.print("String hash: {s}\n", .{&string_hex});
 
     // Hash hex-encoded data
-    const hex_hash = try Hash.keccak256Hex("0x1234");
+    const hex_hash = try Hash.keccak256Hex(a, "0x1234");
     const hex_hex = Hash.toHex(hex_hash);
     std.debug.print("Hex hash:    {s}\n\n", .{&hex_hex});
 

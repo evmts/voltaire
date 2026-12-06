@@ -191,7 +191,8 @@ pub const AccountState = struct {
         var encoded_fields: [4][]u8 = undefined;
         var field_count: usize = 0;
 
-        errdefer {
+        // Fields are copied into the result below; free them on every exit.
+        defer {
             for (0..field_count) |i| {
                 allocator.free(encoded_fields[i]);
             }
@@ -236,7 +237,6 @@ pub const AccountState = struct {
         // Append all encoded fields
         for (encoded_fields[0..4]) |f| {
             try result.appendSlice(allocator, f);
-            allocator.free(f);
         }
 
         return result.toOwnedSlice(allocator);
@@ -844,4 +844,15 @@ test "isEmpty and hasCodeOrNonce are mutually consistent" {
     const with_balance = AccountState.from(.{ .balance = 100 });
     try std.testing.expect(!with_balance.isEmpty());
     try std.testing.expect(!with_balance.hasCodeOrNonce());
+}
+
+test "AccountState.rlpEncode frees each field exactly once under allocation failure" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, struct {
+        fn run(allocator: std.mem.Allocator) !void {
+            const account = AccountState.createEmpty();
+            const encoded = try account.rlpEncode(allocator);
+            defer allocator.free(encoded);
+            try std.testing.expect(encoded.len >= 68);
+        }
+    }.run, .{});
 }

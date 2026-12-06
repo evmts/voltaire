@@ -256,6 +256,35 @@ pub fn build(b: *std.Build) void {
     fuzz_step.dependOn(&run_crypto_fuzz.step);
     test_step.dependOn(&run_primitives_fuzz.step);
 
+    // OOM sweep suite + multi-threaded havoc campaign (packages/voltaire-zig/fuzz).
+    // Native-only: uses threads and DebugAllocator; skipped for wasm targets.
+    if (target.result.cpu.arch != .wasm32 and target.result.os.tag != .wasi and target.result.os.tag != .freestanding) {
+        const fuzz_dir_mods = [_]struct { []const u8, *std.Build.Module }{
+            .{ "primitives", primitives_mod },   .{ "crypto", crypto_mod },
+            .{ "precompiles", precompiles_mod }, .{ "build_options", build_options_mod },
+        };
+        const oom_mod = b.createModule(.{ .root_source_file = b.path("packages/voltaire-zig/fuzz/root.zig"), .target = target, .optimize = optimize });
+        const campaign_mod = b.createModule(.{ .root_source_file = b.path("packages/voltaire-zig/fuzz/havoc_campaign.zig"), .target = target, .optimize = optimize });
+        for (fuzz_dir_mods) |m| {
+            oom_mod.addImport(m[0], m[1]);
+            campaign_mod.addImport(m[0], m[1]);
+        }
+        const oom_tests = b.addTest(.{ .name = "fuzz-oom-tests", .root_module = oom_mod });
+        const campaign_exe = b.addExecutable(.{ .name = "voltaire-fuzz-campaign", .root_module = campaign_mod });
+        for ([_]*std.Build.Step.Compile{ oom_tests, campaign_exe }) |c| {
+            c.root_module.linkLibrary(c_kzg_lib);
+            c.root_module.linkLibrary(blst_lib);
+            linkOptionalRustCrypto(b, c, target, rust_crypto);
+            c.root_module.link_libc = true;
+        }
+        const run_oom = b.addRunArtifact(oom_tests);
+        b.step("fuzz-oom", "Run exhaustive FailingAllocator OOM sweeps + campaign target regression pass").dependOn(&run_oom.step);
+        fuzz_step.dependOn(&run_oom.step);
+        const run_campaign = b.addRunArtifact(campaign_exe);
+        run_campaign.addPassthruArgs();
+        b.step("fuzz-campaign", "Run the multi-threaded havoc fuzz campaign (args after --: --threads N --iters M --seed S [--target T] [--seconds S])").dependOn(&run_campaign.step);
+    }
+
     // TypeScript build steps (typecheck + build)
     const bun_typecheck = b.addSystemCommand(&[_][]const u8{ "bun", "run", "typecheck" });
     bun_typecheck.setName("bun-typecheck");
@@ -902,6 +931,26 @@ pub fn build(b: *std.Build) void {
     });
     clean_cmd.setName("clean");
     clean_step.dependOn(&clean_cmd.step);
+
+    // lean-diff-oracle: Zig side of the Lean/Zig/TS differential oracle
+    // (verify/zig/oracle_diff.zig). Not part of the default install step.
+    const oracle_mod = b.createModule(.{
+        .root_source_file = b.path("verify/zig/oracle_diff.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    oracle_mod.addImport("primitives", primitives_mod);
+    oracle_mod.addImport("crypto", crypto_mod);
+    const oracle_exe = b.addExecutable(.{
+        .name = "voltaire-oracle-zig",
+        .root_module = oracle_mod,
+    });
+    oracle_exe.root_module.linkLibrary(c_kzg_lib);
+    oracle_exe.root_module.linkLibrary(blst_lib);
+    linkOptionalRustCrypto(b, oracle_exe, target, rust_crypto);
+    oracle_exe.root_module.link_libc = true;
+    const lean_diff_oracle_step = b.step("lean-diff-oracle", "Build the Zig differential oracle (zig-out/bin/voltaire-oracle-zig)");
+    lean_diff_oracle_step.dependOn(&b.addInstallArtifact(oracle_exe, .{}).step);
 }
 
 fn buildBenchmarks(

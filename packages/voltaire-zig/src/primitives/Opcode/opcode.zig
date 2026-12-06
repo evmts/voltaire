@@ -682,6 +682,8 @@ test "opcode pushOpcode function" {
 }
 
 /// Parse bytecode into instructions
+/// Bytes that are not defined opcodes (e.g. 0x0c, 0xa5, CBOR metadata) parse
+/// as `.INVALID`, which is how the EVM executes them.
 /// Caller owns returned slice and must free it
 pub fn parse(allocator: std.mem.Allocator, bytecode: []const u8) ![]Instruction {
     var instructions = std.ArrayList(Instruction).empty;
@@ -690,7 +692,7 @@ pub fn parse(allocator: std.mem.Allocator, bytecode: []const u8) ![]Instruction 
     var offset: usize = 0;
     while (offset < bytecode.len) {
         const byte = bytecode[offset];
-        const opcode: Opcode = @fromBackingInt(@intCast(byte));
+        const opcode: Opcode = if (Opcode.isValid(byte)) @fromBackingInt(byte) else .INVALID;
         const push_size = opcode.pushSize();
 
         if (push_size > 0) {
@@ -743,62 +745,43 @@ pub fn isValidJumpDest(allocator: std.mem.Allocator, bytecode: []const u8, offse
     return false;
 }
 
-/// Format instruction to human-readable string
+/// Format instruction to human-readable string: "0xOFFSET: NAME[ 0xDATA]".
+/// The offset has at least 4 hex digits and grows for offsets above 0xffff.
 /// Caller owns returned slice and must free it
 pub fn formatInstruction(allocator: std.mem.Allocator, inst: Instruction) ![]u8 {
     const opcode_name = inst.opcode.name();
+    var offset_buf: [2 + 2 * @sizeOf(usize)]u8 = undefined;
+    const offset_str = try std.fmt.bufPrint(&offset_buf, "0x{x:0>4}", .{inst.offset});
+
+    var total_len = offset_str.len + 2 + opcode_name.len;
+    if (inst.immediate) |imm| {
+        const hex_len = std.math.mul(usize, imm.len, 2) catch return error.OutOfMemory;
+        total_len = std.math.add(usize, total_len, 3 + hex_len) catch return error.OutOfMemory;
+    }
+
+    const buf = try allocator.alloc(u8, total_len);
+    @memcpy(buf[0..offset_str.len], offset_str);
+    var pos = offset_str.len;
+    buf[pos] = ':';
+    buf[pos + 1] = ' ';
+    pos += 2;
+    @memcpy(buf[pos .. pos + opcode_name.len], opcode_name);
+    pos += opcode_name.len;
 
     if (inst.immediate) |imm| {
-        // Calculate size needed: "0xXXXX: NAME 0xDATA"
-        const offset_str_len = 6; // "0x0000"
-        const hex_data_len = 2 + imm.len * 2; // "0x" + 2 chars per byte
-        const total_len = offset_str_len + 2 + opcode_name.len + 1 + hex_data_len;
-
-        var buf = try allocator.alloc(u8, total_len);
-        errdefer allocator.free(buf);
-
-        // Format offset
-        _ = try std.fmt.bufPrint(buf[0..6], "0x{x:0>4}", .{inst.offset});
-        buf[6] = ':';
-        buf[7] = ' ';
-
-        // Copy opcode name
-        var pos: usize = 8;
-        @memcpy(buf[pos .. pos + opcode_name.len], opcode_name);
-        pos += opcode_name.len;
-
+        const hex_chars = "0123456789abcdef";
         buf[pos] = ' ';
-        pos += 1;
-
-        // Format immediate data as hex
-        buf[pos] = '0';
-        buf[pos + 1] = 'x';
-        pos += 2;
-
+        buf[pos + 1] = '0';
+        buf[pos + 2] = 'x';
+        pos += 3;
         for (imm) |byte| {
-            _ = try std.fmt.bufPrint(buf[pos .. pos + 2], "{x:0>2}", .{byte});
+            buf[pos] = hex_chars[byte >> 4];
+            buf[pos + 1] = hex_chars[byte & 0x0f];
             pos += 2;
         }
-
-        return buf;
-    } else {
-        // Calculate size needed: "0xXXXX: NAME"
-        const offset_str_len = 6; // "0x0000"
-        const total_len = offset_str_len + 2 + opcode_name.len;
-
-        var buf = try allocator.alloc(u8, total_len);
-        errdefer allocator.free(buf);
-
-        // Format offset
-        _ = try std.fmt.bufPrint(buf[0..6], "0x{x:0>4}", .{inst.offset});
-        buf[6] = ':';
-        buf[7] = ' ';
-
-        // Copy opcode name
-        @memcpy(buf[8 .. 8 + opcode_name.len], opcode_name);
-
-        return buf;
     }
+
+    return buf;
 }
 
 /// Disassemble bytecode to human-readable strings
@@ -807,16 +790,17 @@ pub fn disassemble(allocator: std.mem.Allocator, bytecode: []const u8) ![][]u8 {
     const instructions = try parse(allocator, bytecode);
     defer allocator.free(instructions);
 
-    var asm_lines = try allocator.alloc([]u8, instructions.len);
+    const asm_lines = try allocator.alloc([]u8, instructions.len);
+    // Only asm_lines[0..filled] hold allocated strings.
+    var filled: usize = 0;
     errdefer {
-        for (asm_lines, 0..) |line, i| {
-            if (i < instructions.len) allocator.free(line);
-        }
+        for (asm_lines[0..filled]) |line| allocator.free(line);
         allocator.free(asm_lines);
     }
 
     for (instructions, 0..) |inst, i| {
         asm_lines[i] = try formatInstruction(allocator, inst);
+        filled = i + 1;
     }
 
     return asm_lines;
@@ -999,4 +983,59 @@ test "disassemble bytecode to strings" {
     try std.testing.expectEqualStrings("0x0000: PUSH1 0x01", asm_lines[0]);
     try std.testing.expectEqualStrings("0x0002: PUSH1 0x02", asm_lines[1]);
     try std.testing.expectEqualStrings("0x0004: ADD", asm_lines[2]);
+}
+
+test "parse maps every undefined byte to INVALID instead of an invalid enum value" {
+    const allocator = std.testing.allocator;
+    var bytecode: [256]u8 = undefined;
+    for (&bytecode, 0..) |*b, i| b.* = @intCast(i);
+
+    // Parse each byte alone so PUSH immediates never swallow later bytes.
+    for (bytecode) |byte| {
+        const instructions = try parse(allocator, &[_]u8{byte});
+        defer allocator.free(instructions);
+        try std.testing.expectEqual(@as(usize, 1), instructions.len);
+        const expected: Opcode = if (Opcode.isValid(byte)) @fromBackingInt(byte) else .INVALID;
+        try std.testing.expectEqual(expected, instructions[0].opcode);
+    }
+
+    // solc CBOR metadata prefix: LOG2 0x64 'i' 'p' 'f' 's' 0x58 0x22 ...
+    const metadata = [_]u8{ 0xa2, 0x64, 0x69, 0x70, 0x66, 0x73, 0x58, 0x22, 0x0c, 0xa5, 0xfb, 0x5b };
+    const dests = try jumpDests(allocator, &metadata);
+    defer allocator.free(dests);
+    try std.testing.expect(try isValidJumpDest(allocator, &metadata, 11));
+    const lines = try disassemble(allocator, &[_]u8{ 0x0c, 0xef });
+    defer {
+        for (lines) |line| allocator.free(line);
+        allocator.free(lines);
+    }
+    try std.testing.expectEqualStrings("0x0000: INVALID", lines[0]);
+    try std.testing.expectEqualStrings("0x0001: INVALID", lines[1]);
+}
+
+test "disassemble formats offsets above 0xffff" {
+    const allocator = std.testing.allocator;
+    const bytecode = try allocator.alloc(u8, 0x10001);
+    defer allocator.free(bytecode);
+    @memset(bytecode, 0x00);
+    bytecode[0x10000] = 0x60; // truncated PUSH1 at offset 0x10000
+
+    const lines = try disassemble(allocator, bytecode);
+    defer {
+        for (lines) |line| allocator.free(line);
+        allocator.free(lines);
+    }
+    try std.testing.expectEqual(@as(usize, 0x10001), lines.len);
+    try std.testing.expectEqualStrings("0xffff: STOP", lines[0xffff]);
+    try std.testing.expectEqualStrings("0x10000: PUSH1 0x", lines[0x10000]);
+}
+
+test "disassemble frees only filled lines under allocation failure" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, struct {
+        fn run(allocator: std.mem.Allocator) !void {
+            const lines = try disassemble(allocator, &[_]u8{ 0x01, 0x60, 0x2a, 0x01 });
+            for (lines) |line| allocator.free(line);
+            allocator.free(lines);
+        }
+    }.run, .{});
 }

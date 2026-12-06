@@ -121,6 +121,33 @@ pub fn loadTrustedSetup(
     return makeErrorFromRet(ret);
 }
 
+/// Parses trusted-setup text into the three point buffers. Every point line
+/// must fill its window exactly: `std.fmt.hexToBytes` accepts shorter input
+/// and would leave the rest of the buffer uninitialized for c-kzg.
+fn parseTrustedSetupText(text: []const u8, g1_lagrange: []u8, g2_monomial: []u8, g1_monomial: []u8) KZGError!void {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    if (try parseCount(&lines) != 4096) return KZGError.InternalError;
+    if (try parseCount(&lines) != 65) return KZGError.InternalError;
+    try parsePoints(&lines, g1_lagrange, 48);
+    try parsePoints(&lines, g2_monomial, 96);
+    try parsePoints(&lines, g1_monomial, 48);
+}
+
+fn parseCount(lines: *std.mem.SplitIterator(u8, .scalar)) KZGError!usize {
+    const line = lines.next() orelse return KZGError.InternalError;
+    return std.fmt.parseInt(usize, std.mem.trim(u8, line, " \t\r\n"), 10) catch KZGError.InternalError;
+}
+
+fn parsePoints(lines: *std.mem.SplitIterator(u8, .scalar), out: []u8, comptime point_len: usize) KZGError!void {
+    var i: usize = 0;
+    while (i < out.len) : (i += point_len) {
+        const line = lines.next() orelse return KZGError.InternalError;
+        const trimmed = std.mem.trim(u8, line, " \t\r\n");
+        if (trimmed.len != 2 * point_len) return KZGError.InternalError;
+        _ = std.fmt.hexToBytes(out[i .. i + point_len], trimmed) catch return KZGError.InternalError;
+    }
+}
+
 /// Loads trusted setup from text data. Pass `embedded_trusted_setup` or custom text.
 pub fn loadTrustedSetupFromText(trusted_setup_text: []const u8, precompute: u64) KZGError!void {
     lock.lockExclusive();
@@ -129,16 +156,6 @@ pub fn loadTrustedSetupFromText(trusted_setup_text: []const u8, precompute: u64)
         return KZGError.TrustedSetupAlreadyLoaded;
     }
 
-    var lines = std.mem.splitScalar(u8, trusted_setup_text, '\n');
-
-    const n_g1_line = lines.next() orelse return KZGError.InternalError;
-    const n_g1 = std.fmt.parseInt(usize, std.mem.trim(u8, n_g1_line, " \t\r\n"), 10) catch return KZGError.InternalError;
-    if (n_g1 != 4096) return KZGError.InternalError;
-
-    const n_g2_line = lines.next() orelse return KZGError.InternalError;
-    const n_g2 = std.fmt.parseInt(usize, std.mem.trim(u8, n_g2_line, " \t\r\n"), 10) catch return KZGError.InternalError;
-    if (n_g2 != 65) return KZGError.InternalError;
-
     const g1_lagrange_bytes = std.heap.page_allocator.alloc(u8, 48 * 4096) catch return KZGError.MallocError;
     defer std.heap.page_allocator.free(g1_lagrange_bytes);
     const g2_monomial_bytes = std.heap.page_allocator.alloc(u8, 96 * 65) catch return KZGError.MallocError;
@@ -146,23 +163,7 @@ pub fn loadTrustedSetupFromText(trusted_setup_text: []const u8, precompute: u64)
     const g1_monomial_bytes = std.heap.page_allocator.alloc(u8, 48 * 4096) catch return KZGError.MallocError;
     defer std.heap.page_allocator.free(g1_monomial_bytes);
 
-    for (0..4096) |i| {
-        const line = lines.next() orelse return KZGError.InternalError;
-        const trimmed = std.mem.trim(u8, line, " \t\r\n");
-        _ = std.fmt.hexToBytes(g1_lagrange_bytes[i * 48 .. (i + 1) * 48], trimmed) catch return KZGError.InternalError;
-    }
-
-    for (0..65) |i| {
-        const line = lines.next() orelse return KZGError.InternalError;
-        const trimmed = std.mem.trim(u8, line, " \t\r\n");
-        _ = std.fmt.hexToBytes(g2_monomial_bytes[i * 96 .. (i + 1) * 96], trimmed) catch return KZGError.InternalError;
-    }
-
-    for (0..4096) |i| {
-        const line = lines.next() orelse return KZGError.InternalError;
-        const trimmed = std.mem.trim(u8, line, " \t\r\n");
-        _ = std.fmt.hexToBytes(g1_monomial_bytes[i * 48 .. (i + 1) * 48], trimmed) catch return KZGError.InternalError;
-    }
+    try parseTrustedSetupText(trusted_setup_text, g1_lagrange_bytes, g2_monomial_bytes, g1_monomial_bytes);
 
     const ret = c.load_trusted_setup(
         &settings,
@@ -511,4 +512,29 @@ test "end to end KZG with embedded setup" {
     wrong_proof[0] = wrong_proof[0] ^ 1;
     const should_fail = verifyBlobKZGProof(&test_blob, &commitment, &wrong_proof) catch false;
     try testing.expect(!should_fail);
+}
+
+test "trusted setup text rejects short point lines" {
+    const g1_lagrange = try testing.allocator.alloc(u8, 48 * 4096);
+    defer testing.allocator.free(g1_lagrange);
+    const g2_monomial = try testing.allocator.alloc(u8, 96 * 65);
+    defer testing.allocator.free(g2_monomial);
+    const g1_monomial = try testing.allocator.alloc(u8, 48 * 4096);
+    defer testing.allocator.free(g1_monomial);
+
+    try testing.expectError(KZGError.InternalError, parseTrustedSetupText("4096\n65\n\n", g1_lagrange, g2_monomial, g1_monomial));
+    if (builtin.target.cpu.arch == .wasm32) return;
+
+    try parseTrustedSetupText(embedded_trusted_setup, g1_lagrange, g2_monomial, g1_monomial);
+
+    // Replace the first G1 Lagrange point (96 hex chars after "4096\n65\n")
+    // with a 1-byte line; every other line stays valid. hexToBytes accepts it
+    // and used to leave 47 bytes of the window uninitialized.
+    const header = "4096\n65\n";
+    try testing.expect(std.mem.startsWith(u8, embedded_trusted_setup, header));
+    for ([_][]const u8{ "", "ab" }) |short| {
+        const text = try std.mem.concat(testing.allocator, u8, &.{ header, short, embedded_trusted_setup[header.len + 96 ..] });
+        defer testing.allocator.free(text);
+        try testing.expectError(KZGError.InternalError, parseTrustedSetupText(text, g1_lagrange, g2_monomial, g1_monomial));
+    }
 }

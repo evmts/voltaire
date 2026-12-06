@@ -132,9 +132,14 @@ test "from - empty transactions" {
 // Mutation
 // ============================================================================
 
-/// Add a transaction to the bundle
+/// Add a transaction to the bundle.
+/// A bundle that owns its transaction data (from `clone`) stores a copy, so
+/// `deinit` never frees caller memory; other bundles borrow `tx`.
 pub fn addTransaction(bundle: *Bundle, tx: []const u8) !void {
-    try bundle.transactions.append(bundle.allocator, tx);
+    if (!bundle.owns_tx_data) return bundle.transactions.append(bundle.allocator, tx);
+    const tx_copy = try bundle.allocator.dupe(u8, tx);
+    errdefer bundle.allocator.free(tx_copy);
+    try bundle.transactions.append(bundle.allocator, tx_copy);
 }
 
 test "addTransaction - adds to bundle" {
@@ -466,14 +471,14 @@ test "equals - different block number" {
 /// Create a deep copy of the bundle
 pub fn clone(allocator: std.mem.Allocator, bundle: *const Bundle) !Bundle {
     var new_bundle = init(allocator);
+    // Set before copying so a failed copy frees the copies already stored.
+    new_bundle.owns_tx_data = true;
     errdefer new_bundle.deinit();
 
     // Copy transactions
     for (bundle.transactions.items) |tx| {
-        const tx_copy = try allocator.dupe(u8, tx);
-        try new_bundle.transactions.append(allocator, tx_copy);
+        try addTransaction(&new_bundle, tx);
     }
-    new_bundle.owns_tx_data = true;
 
     // Copy settings
     new_bundle.block_number = bundle.block_number;
@@ -498,4 +503,34 @@ test "clone - creates independent copy" {
     defer copy.deinit();
 
     try std.testing.expect(equals(&original, &copy));
+}
+
+test "clone leaks no transaction copies under allocation failure" {
+    var original = init(std.testing.allocator);
+    defer original.deinit();
+    try addTransaction(&original, &[_]u8{ 0x01, 0x02 });
+    try addTransaction(&original, &[_]u8{ 0x03, 0x04 });
+    try original.reverting_tx_hashes.append(std.testing.allocator, @splat(0xaa));
+
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, struct {
+        fn run(allocator: std.mem.Allocator, src: *const Bundle) !void {
+            var copy = try clone(allocator, src);
+            copy.deinit();
+        }
+    }.run, .{&original});
+}
+
+test "addTransaction copies into a cloned bundle so deinit frees only owned memory" {
+    var original = init(std.testing.allocator);
+    defer original.deinit();
+    try addTransaction(&original, &[_]u8{0x01});
+
+    var copy = try clone(std.testing.allocator, &original);
+    defer copy.deinit();
+    const borrowed = [_]u8{ 0x02, 0x03 };
+    try addTransaction(&copy, &borrowed);
+
+    try std.testing.expectEqual(@as(usize, 2), size(&copy));
+    try std.testing.expectEqualSlices(u8, &borrowed, copy.transactions.items[1]);
+    try std.testing.expect(copy.transactions.items[1].ptr != @as([*]const u8, &borrowed));
 }

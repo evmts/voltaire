@@ -1,4 +1,11 @@
+import { sha256 } from "@noble/hashes/sha2.js";
 import { describe, expect, it } from "vitest";
+import { CURVE_ORDER } from "../../crypto/Secp256k1/constants.js";
+import { derivePublicKey } from "../../crypto/Secp256k1/derivePublicKey.js";
+import { recoverPublicKey } from "../../crypto/Secp256k1/recoverPublicKey.js";
+import { sign } from "../../crypto/Secp256k1/sign.js";
+import { Hash } from "../Hash/index.js";
+import { PrivateKey } from "../PrivateKey/index.js";
 import * as Signature from "./index.js";
 
 describe("Signature", () => {
@@ -656,6 +663,55 @@ describe("Signature", () => {
 			expect(norm27.v).toBe(28);
 			expect(norm28.v).toBe(27);
 		});
+
+		it("should flip yParity v (0 <-> 1) during normalization", () => {
+			const r = new Uint8Array(32).fill(0);
+			r[31] = 1;
+			// High s value (non-canonical but valid): n/2 + 2
+			const s = new Uint8Array([
+				0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+				0xff, 0xff, 0xff, 0xff, 0x5d, 0x57, 0x6e, 0x73, 0x57, 0xa4, 0x50, 0x1d,
+				0xdf, 0xe9, 0x2f, 0x46, 0x68, 0x1b, 0x20, 0xa2,
+			]);
+			const norm0 = Signature.normalize(Signature.fromSecp256k1(r, s, 0));
+			const norm1 = Signature.normalize(Signature.fromSecp256k1(r, s, 1));
+			expect(Signature.isCanonical(norm0)).toBe(true);
+			expect(norm0.v).toBe(1);
+			expect(norm1.v).toBe(0);
+		});
+
+		it("should recover the signer after normalizing a high-s yParity signature", () => {
+			const privateKeyBytes = new Uint8Array(32);
+			privateKeyBytes[31] = 42;
+			const privateKey = PrivateKey.fromBytes(privateKeyBytes);
+			const messageHash = Hash.fromBytes(
+				sha256(new TextEncoder().encode("normalize yParity")),
+			);
+			const signed = sign(messageHash, privateKey);
+			const yParity = signed.v - 27;
+			// Malleate: (r, s, yParity) -> (r, n - s, 1 - yParity), same signer
+			let sValue = 0n;
+			for (const byte of signed.s) sValue = (sValue << 8n) | BigInt(byte);
+			const highS = new Uint8Array(32);
+			let rest = CURVE_ORDER - sValue;
+			for (let i = 31; i >= 0; i--) {
+				highS[i] = Number(rest & 0xffn);
+				rest >>= 8n;
+			}
+			const malleated = Signature.fromSecp256k1(signed.r, highS, 1 - yParity);
+			expect(Signature.isCanonical(malleated)).toBe(false);
+			const normalized = Signature.normalize(malleated);
+			expect(normalized.v).toBe(yParity);
+			const recovered = recoverPublicKey(
+				{
+					r: Signature.getR(normalized),
+					s: Signature.getS(normalized),
+					v: normalized.v ?? -1,
+				},
+				messageHash,
+			);
+			expect(recovered).toEqual(derivePublicKey(privateKey));
+		});
 	});
 
 	describe("algorithm-specific behavior", () => {
@@ -910,11 +966,11 @@ describe("Signature", () => {
 			0xff, 0xff, 0xff, 0xff, 0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84,
 			0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51,
 		]);
-		// n/2 for P-256 (matches isCanonical.js)
+		// floor(n / 2) for P-256
 		const p256nHalf = new Uint8Array([
-			0x7f, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x7f, 0xff, 0xff, 0xff,
-			0xff, 0xff, 0xff, 0xff, 0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84,
-			0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51,
+			0x7f, 0xff, 0xff, 0xff, 0x80, 0x00, 0x00, 0x00, 0x7f, 0xff, 0xff, 0xff,
+			0xff, 0xff, 0xff, 0xff, 0xde, 0x73, 0x7d, 0x56, 0xd3, 0x8b, 0xcf, 0x42,
+			0x79, 0xdc, 0xe5, 0x61, 0x7e, 0x31, 0x92, 0xa8,
 		]);
 
 		it("should treat P-256 s = n/2 as canonical (boundary)", () => {

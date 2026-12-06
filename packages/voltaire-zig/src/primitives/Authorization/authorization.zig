@@ -196,6 +196,7 @@ pub fn encodeAuthorizationList(allocator: Allocator, auth_list: AuthorizationLis
 
     // Wrap entire list
     var result = std.array_list.AlignedManaged(u8, null).init(allocator);
+    errdefer result.deinit();
     if (list.items.len <= 55) {
         try result.append(@as(u8, @intCast(0xc0 + list.items.len)));
     } else {
@@ -1160,4 +1161,22 @@ test "u256 chain_id signs, validates, recovers, compares and formats (0, 1, 2^64
         defer allocator.free(formatted);
         try testing.expect(std.mem.indexOf(u8, formatted, decimal) != null);
     }
+}
+
+test "encodeAuthorizationList leaks nothing under allocation failure" {
+    const auth = Authorization{
+        .chain_id = 1,
+        .address = Address{ .bytes = @splat(0x11) },
+        .nonce = 7,
+        .v = 1,
+        .r = @as([32]u8, @splat(0x12)),
+        .s = @as([32]u8, @splat(0x34)),
+    };
+    try testing.checkAllAllocationFailures(testing.allocator, struct {
+        fn run(allocator: Allocator, list: []const Authorization) !void {
+            const encoded = try encodeAuthorizationList(allocator, list);
+            defer allocator.free(encoded);
+            try testing.expectEqual(@as(u8, 0xf8), encoded[0]);
+        }
+    }.run, .{@as([]const Authorization, &[_]Authorization{ auth, auth })});
 }

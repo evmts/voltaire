@@ -83,7 +83,7 @@ pub const MemoryDump = struct {
         if (offset >= self.data.len) {
             return &[_]u8{};
         }
-        const end = @min(offset + len, self.data.len);
+        const end = if (len > self.data.len - offset) self.data.len else offset + len;
         return self.data[offset..end];
     }
 
@@ -142,8 +142,10 @@ pub const MemoryDump = struct {
         const parsed = try json.parseFromSlice(json.Value, allocator, json_str, .{});
         defer parsed.deinit();
 
-        const obj = parsed.value.object;
-        const hex_data = obj.get("data").?.string;
+        if (parsed.value != .object) return error.InvalidJson;
+        const data_val = parsed.value.object.get("data") orelse return error.MissingField;
+        if (data_val != .string) return error.InvalidField;
+        const hex_data = data_val.string;
 
         const data = try Hex.hexToBytes(allocator, hex_data);
         return .{ .data = data };
@@ -339,4 +341,18 @@ test "MemoryDump: toJson/fromJson roundtrip" {
     defer allocator.free(@constCast(parsed.data));
 
     try testing.expect(original.equals(parsed));
+}
+
+test "MemoryDump: fromJson rejects malformed JSON with errors" {
+    const allocator = testing.allocator;
+    try testing.expectError(error.InvalidJson, MemoryDump.fromJson(allocator, "[1]"));
+    try testing.expectError(error.MissingField, MemoryDump.fromJson(allocator, "{}"));
+    try testing.expectError(error.InvalidField, MemoryDump.fromJson(allocator, "{\"data\":1}"));
+}
+
+test "MemoryDump: slice clamps offset + len overflow" {
+    const data = [_]u8{ 0x00, 0x01, 0x02, 0x03 };
+    const dump = MemoryDump.from(&data);
+    try testing.expectEqualSlices(u8, &[_]u8{ 0x01, 0x02, 0x03 }, dump.slice(1, std.math.maxInt(usize)));
+    try testing.expectEqualSlices(u8, &[_]u8{0x03}, dump.slice(3, std.math.maxInt(usize) - 2));
 }

@@ -32,19 +32,20 @@ typedef enum {
 int bn254_init(void);
 
 /**
- * Perform elliptic curve scalar multiplication (ECMUL)
- * 
- * Input format (96 bytes):
- * - Bytes 0-31: x coordinate (big-endian)
- * - Bytes 32-63: y coordinate (big-endian)  
- * - Bytes 64-95: scalar (big-endian)
+ * Perform elliptic curve scalar multiplication (ECMUL, EIP-196)
+ *
+ * Input format (96 bytes; any input_len is accepted: shorter input is
+ * right-padded with zeros and longer input is truncated, as EIP-196 requires):
+ * - Bytes 0-31: x coordinate (big-endian, canonical)
+ * - Bytes 32-63: y coordinate (big-endian, canonical)
+ * - Bytes 64-95: scalar (big-endian, any 256-bit value)
  *
  * Output format (64 bytes):
  * - Bytes 0-31: result x coordinate (big-endian)
  * - Bytes 32-63: result y coordinate (big-endian)
  *
  * @param input Input data pointer
- * @param input_len Length of input data (must be >= 96)
+ * @param input_len Length of input data (any length; see padding above)
  * @param output Output buffer pointer
  * @param output_len Length of output buffer (must be >= 64)
  * @return BN254_SUCCESS on success, error code otherwise
@@ -62,7 +63,7 @@ int bn254_ecmul(
  * Input format (multiple of 192 bytes):
  * Each 192-byte group contains:
  * - Bytes 0-63: G1 point (x, y coordinates, 32 bytes each)
- * - Bytes 64-191: G2 point (x and y in Fp2, 64 bytes each)
+ * - Bytes 64-191: G2 point (x_imag, x_real, y_imag, y_real, 32 bytes each)
  *
  * Output format (32 bytes):
  * - 32-byte boolean result (0x00...00 for false, 0x00...01 for true)
@@ -125,21 +126,27 @@ typedef enum {
     BLS12_381_COMPUTATION_FAILED = 4,
 } Bls12381Result;
 
+/*
+ * BLS12-381 encoding (EIP-2537), used by every bls12_381_* function below:
+ * - Fp element: 64 bytes = 16 zero bytes || 48-byte big-endian value, which
+ *   must be strictly less than the field modulus.
+ * - G1 point: 128 bytes = x (64) || y (64). All-zero is the point at infinity.
+ * - Fp2 element: 128 bytes = c0 (64) || c1 (64).
+ * - G2 point: 256 bytes = x (Fp2, 128) || y (Fp2, 128).
+ * - Scalar: 32 bytes, big-endian, any value.
+ * Packed 48-byte coordinates are rejected with BLS12_381_INVALID_POINT.
+ */
+
 /**
- * Perform BLS12-381 G1 addition
- * 
- * Input format (256 bytes):
- * - Bytes 0-47: first point x coordinate (big-endian)
- * - Bytes 48-95: first point y coordinate (big-endian)
- * - Bytes 128-175: second point x coordinate (big-endian)
- * - Bytes 176-223: second point y coordinate (big-endian)
+ * Perform BLS12-381 G1 addition (EIP-2537 BLS12_G1ADD)
  *
- * Output format (128 bytes):
- * - Bytes 0-47: result x coordinate (big-endian)
- * - Bytes 48-95: result y coordinate (big-endian)
+ * Input format (exactly 256 bytes): two G1 points, 128 bytes each.
+ * Output format (128 bytes): the sum as a G1 point.
+ * No subgroup check (EIP-2537); off-curve or non-canonical input returns
+ * BLS12_381_INVALID_POINT.
  *
  * @param input Input data pointer
- * @param input_len Length of input data (must be >= 256)
+ * @param input_len Length of input data (must be exactly 256)
  * @param output Output buffer pointer
  * @param output_len Length of output buffer (must be >= 128)
  * @return BLS12_381_SUCCESS on success, error code otherwise
@@ -152,19 +159,14 @@ int bls12_381_g1_add(
 );
 
 /**
- * Perform BLS12-381 G1 scalar multiplication
- * 
- * Input format (160 bytes):
- * - Bytes 0-47: x coordinate (big-endian)
- * - Bytes 48-95: y coordinate (big-endian)
- * - Bytes 128-159: scalar (big-endian)
+ * Perform BLS12-381 G1 scalar multiplication (single-pair BLS12_G1MSM)
  *
- * Output format (128 bytes):
- * - Bytes 0-47: result x coordinate (big-endian)
- * - Bytes 48-95: result y coordinate (big-endian)
+ * Input format (exactly 160 bytes): G1 point (128) || scalar (32).
+ * Output format (128 bytes): the product as a G1 point.
+ * The point must be in the order-r subgroup.
  *
  * @param input Input data pointer
- * @param input_len Length of input data (must be >= 160)
+ * @param input_len Length of input data (must be exactly 160)
  * @param output Output buffer pointer
  * @param output_len Length of output buffer (must be >= 128)
  * @return BLS12_381_SUCCESS on success, error code otherwise
@@ -177,20 +179,14 @@ int bls12_381_g1_mul(
 );
 
 /**
- * Perform BLS12-381 G1 multi-scalar multiplication
- * 
- * Input format (variable, 160 * k bytes for k points):
- * Each 160-byte group contains:
- * - Bytes 0-47: x coordinate (big-endian)
- * - Bytes 48-95: y coordinate (big-endian)
- * - Bytes 128-159: scalar (big-endian)
+ * Perform BLS12-381 G1 multi-scalar multiplication (EIP-2537 BLS12_G1MSM)
  *
- * Output format (128 bytes):
- * - Bytes 0-47: result x coordinate (big-endian)
- * - Bytes 48-95: result y coordinate (big-endian)
+ * Input format (160 * k bytes, k >= 1): k slices of G1 point (128) || scalar (32).
+ * Output format (128 bytes): the sum of the products as a G1 point.
+ * Every point must be on the curve and in the order-r subgroup.
  *
  * @param input Input data pointer
- * @param input_len Length of input data (must be multiple of 160)
+ * @param input_len Length of input data (non-zero multiple of 160)
  * @param output Output buffer pointer
  * @param output_len Length of output buffer (must be >= 128)
  * @return BLS12_381_SUCCESS on success, error code otherwise
@@ -205,16 +201,14 @@ int bls12_381_g1_multiexp(
 /**
  * Perform BLS12-381 pairing check
  * 
- * Input format (variable, 384 * k bytes for k pairs):
- * Each 384-byte group contains:
- * - Bytes 0-127: G1 point (x, y coordinates, 48 bytes each + padding)
- * - Bytes 128-383: G2 point (x and y in Fp2, 96 bytes each + padding)
+ * Input format (384 * k bytes, k >= 1): k slices of
+ * G1 point (128 bytes) || G2 point (256 bytes), EIP-2537 encoding.
  *
  * Output format (32 bytes):
  * - 32-byte boolean result (0x00...00 for false, 0x00...01 for true)
  *
  * @param input Input data pointer
- * @param input_len Length of input data (must be multiple of 384)
+ * @param input_len Length of input data (non-zero multiple of 384)
  * @param output Output buffer pointer  
  * @param output_len Length of output buffer (must be >= 32)
  * @return BLS12_381_SUCCESS on success, error code otherwise
@@ -237,6 +231,57 @@ unsigned int bls12_381_g1_output_size(void);
  * @return 32 bytes
  */
 unsigned int bls12_381_pairing_output_size(void);
+
+/**
+ * Perform BLS12-381 G2 addition (EIP-2537 BLS12_G2ADD)
+ *
+ * Input format (exactly 512 bytes): two G2 points, 256 bytes each.
+ * Output format (256 bytes): the sum as a G2 point.
+ * No subgroup check (EIP-2537); off-curve or non-canonical input returns
+ * BLS12_381_INVALID_POINT.
+ *
+ * @param output_len Length of output buffer (must be >= 256)
+ */
+int bls12_381_g2_add(
+    const unsigned char* input,
+    unsigned int input_len,
+    unsigned char* output,
+    unsigned int output_len
+);
+
+/**
+ * Perform BLS12-381 G2 scalar multiplication (single-pair BLS12_G2MSM)
+ *
+ * Input format (exactly 288 bytes): G2 point (256) || scalar (32).
+ * Output format (256 bytes): the product as a G2 point.
+ * The point must be in the order-r subgroup.
+ */
+int bls12_381_g2_mul(
+    const unsigned char* input,
+    unsigned int input_len,
+    unsigned char* output,
+    unsigned int output_len
+);
+
+/**
+ * Perform BLS12-381 G2 multi-scalar multiplication (EIP-2537 BLS12_G2MSM)
+ *
+ * Input format (288 * k bytes, k >= 1): k slices of G2 point (256) || scalar (32).
+ * Output format (256 bytes): the sum of the products as a G2 point.
+ * Every point must be on the curve and in the order-r subgroup.
+ */
+int bls12_381_g2_multiexp(
+    const unsigned char* input,
+    unsigned int input_len,
+    unsigned char* output,
+    unsigned int output_len
+);
+
+/**
+ * Get the expected output size for BLS12-381 G2 operations
+ * @return 256 bytes
+ */
+unsigned int bls12_381_g2_output_size(void);
 
 #ifdef __cplusplus
 }

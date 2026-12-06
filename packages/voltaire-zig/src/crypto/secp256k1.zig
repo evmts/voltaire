@@ -430,10 +430,11 @@ pub fn addmod(a: u256, b: u256, m: u256) u256 {
     const b_mod = b % m;
 
     // Constant-time: compute both candidate results and select without branching.
-    // If a_mod + b_mod >= m (i.e. a_mod > m - b_mod), the reduced result is
-    // a_mod - (m - b_mod); otherwise it is a_mod + b_mod.
+    // If a_mod + b_mod >= m (i.e. a_mod >= m - b_mod), the reduced result is
+    // a_mod - (m - b_mod); otherwise it is a_mod + b_mod. The equality case
+    // must reduce: a_mod + b_mod == m yields 0, never m.
     const m_minus_b = m - b_mod;
-    const overflow = constant_time.constantTimeGtU256(a_mod, m_minus_b);
+    const overflow = constant_time.constantTimeGteU256(a_mod, m_minus_b);
     const reduced = a_mod -% m_minus_b;
     const summed = a_mod +% b_mod;
     return constant_time.constantTimeSelectU256(overflow, reduced, summed);
@@ -441,6 +442,9 @@ pub fn addmod(a: u256, b: u256, m: u256) u256 {
 
 /// Modular subtraction
 pub fn submod(a: u256, b: u256, m: u256) u256 {
+    // Same contract as addmod/mulmod: modulus 0 yields 0, never `% 0`.
+    if (m == 0) return 0;
+
     const a_mod = a % m;
     const b_mod = b % m;
 
@@ -700,6 +704,44 @@ test "field arithmetic" {
 
     const diff = submod(b, a, m);
     try std.testing.expect(diff < m);
+}
+
+test "addmod reduces a + b == m to 0" {
+    // Regression: the overflow select used a strict `>` so a_mod + b_mod == m
+    // returned m instead of 0 (found by the Lean model diff).
+    try std.testing.expectEqual(@as(u256, 0), addmod(1, 2, 3));
+    try std.testing.expectEqual(@as(u256, 0), addmod(4, 3, 7));
+    try std.testing.expectEqual(@as(u256, 0), addmod(SECP256K1_P - 1, 1, SECP256K1_P));
+    try std.testing.expectEqual(@as(u256, 0), addmod(SECP256K1_N - 5, 5, SECP256K1_N));
+    const max = std.math.maxInt(u256);
+    try std.testing.expectEqual(@as(u256, 0), addmod(max - 1, 1, max));
+    // Unreduced operands whose residues sum to m.
+    try std.testing.expectEqual(@as(u256, 0), addmod(10, 11, 7));
+    // Neighbouring cases stay correct.
+    try std.testing.expectEqual(@as(u256, 2), addmod(2, 3, 3));
+    try std.testing.expectEqual(@as(u256, 2), addmod(1, 1, 3));
+    try std.testing.expectEqual(@as(u256, 0), addmod(0, 0, 3));
+    // Exhaustive small-modulus check against the u512 reference.
+    var m: u256 = 1;
+    while (m <= 13) : (m += 1) {
+        var a: u256 = 0;
+        while (a < 2 * m) : (a += 1) {
+            var b: u256 = 0;
+            while (b < 2 * m) : (b += 1) {
+                try std.testing.expectEqual((a + b) % m, addmod(a, b, m));
+            }
+        }
+    }
+}
+
+test "submod with modulus 0 returns 0 like addmod and mulmod" {
+    // Regression (verify/smt secp256k1_mod_ops_full_w8): submod computed
+    // `a % 0`, a division-by-zero panic, where its siblings return 0.
+    try std.testing.expectEqual(@as(u256, 0), submod(5, 3, 0));
+    try std.testing.expectEqual(@as(u256, 0), submod(3, 5, 0));
+    try std.testing.expectEqual(addmod(5, 3, 0), submod(5, 3, 0));
+    try std.testing.expectEqual(@as(u256, 5), submod(3, 5, 7));
+    try std.testing.expectEqual(@as(u256, 2), submod(5, 3, 7));
 }
 
 test "modular inverse" {

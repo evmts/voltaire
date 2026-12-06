@@ -95,6 +95,28 @@ pub const TypeProperty = struct {
     }
 };
 
+fn free_properties(allocator: Allocator, properties: []TypeProperty) void {
+    for (properties) |*prop| prop.deinit(allocator);
+    allocator.free(properties);
+}
+
+/// Deep-copy `properties`; on OOM every partial copy is freed.
+fn dupe_properties(allocator: Allocator, properties: []const TypeProperty) Allocator.Error![]TypeProperty {
+    const owned = try allocator.alloc(TypeProperty, properties.len);
+    var count: usize = 0;
+    errdefer {
+        for (owned[0..count]) |*prop| prop.deinit(allocator);
+        allocator.free(owned);
+    }
+    for (properties) |prop| {
+        const name = try allocator.dupe(u8, prop.name);
+        errdefer allocator.free(name);
+        owned[count] = .{ .name = name, .type = try allocator.dupe(u8, prop.type) };
+        count += 1;
+    }
+    return owned;
+}
+
 // EIP-712 Type definitions
 pub const TypeDefinitions = struct {
     types: std.StringHashMap([]TypeProperty),
@@ -117,18 +139,20 @@ pub const TypeDefinitions = struct {
         self.types.deinit();
     }
 
+    /// Store an owned copy of `properties` under `type_name`. Redefining a
+    /// name replaces the previous properties and frees them.
     pub fn put(self: *TypeDefinitions, allocator: Allocator, type_name: []const u8, properties: []const TypeProperty) !void {
         const owned_name = try allocator.dupe(u8, type_name);
-        const owned_properties = try allocator.alloc(TypeProperty, properties.len);
+        errdefer allocator.free(owned_name);
+        const owned_properties = try dupe_properties(allocator, properties);
+        errdefer free_properties(allocator, owned_properties);
 
-        for (properties, 0..) |prop, i| {
-            owned_properties[i] = TypeProperty{
-                .name = try allocator.dupe(u8, prop.name),
-                .type = try allocator.dupe(u8, prop.type),
-            };
+        const entry = try self.types.getOrPut(owned_name);
+        if (entry.found_existing) {
+            allocator.free(owned_name);
+            free_properties(allocator, entry.value_ptr.*);
         }
-
-        try self.types.put(owned_name, owned_properties);
+        entry.value_ptr.* = owned_properties;
     }
 
     pub fn get(self: *const TypeDefinitions, type_name: []const u8) ?[]const TypeProperty {
@@ -204,45 +228,29 @@ pub const TypedData = struct {
 
 // EIP-712 Domain type properties
 fn get_eip712_domain_types(domain: *const Eip712Domain, allocator: Allocator) Eip712Error![]TypeProperty {
-    var properties = ArrayList(TypeProperty, null).init(allocator);
-    defer properties.deinit();
-
+    var fields: [5]TypeProperty = undefined;
+    var n: usize = 0;
     if (domain.name != null) {
-        try properties.append(TypeProperty{
-            .name = try allocator.dupe(u8, "name"),
-            .type = try allocator.dupe(u8, "string"),
-        });
+        fields[n] = .{ .name = "name", .type = "string" };
+        n += 1;
     }
-
     if (domain.version != null) {
-        try properties.append(TypeProperty{
-            .name = try allocator.dupe(u8, "version"),
-            .type = try allocator.dupe(u8, "string"),
-        });
+        fields[n] = .{ .name = "version", .type = "string" };
+        n += 1;
     }
-
     if (domain.chain_id != null) {
-        try properties.append(TypeProperty{
-            .name = try allocator.dupe(u8, "chainId"),
-            .type = try allocator.dupe(u8, "uint256"),
-        });
+        fields[n] = .{ .name = "chainId", .type = "uint256" };
+        n += 1;
     }
-
     if (domain.verifying_contract != null) {
-        try properties.append(TypeProperty{
-            .name = try allocator.dupe(u8, "verifyingContract"),
-            .type = try allocator.dupe(u8, "address"),
-        });
+        fields[n] = .{ .name = "verifyingContract", .type = "address" };
+        n += 1;
     }
-
     if (domain.salt != null) {
-        try properties.append(TypeProperty{
-            .name = try allocator.dupe(u8, "salt"),
-            .type = try allocator.dupe(u8, "bytes32"),
-        });
+        fields[n] = .{ .name = "salt", .type = "bytes32" };
+        n += 1;
     }
-
-    return properties.toOwnedSlice();
+    return dupe_properties(allocator, fields[0..n]);
 }
 
 /// Strip every trailing array suffix (`[]`, `[N]`) from a type name.
@@ -466,6 +474,20 @@ fn encode_value(allocator: Allocator, type_name: []const u8, value: MessageValue
     return allocator.dupe(u8, &result);
 }
 
+/// Insert an owned copy of `key` and `value` (string/bytes payloads are
+/// duped) into `map`; on OOM nothing is leaked.
+fn put_domain_entry(map: *std.StringHashMap(MessageValue), allocator: Allocator, key: []const u8, value: MessageValue) Allocator.Error!void {
+    const owned_key = try allocator.dupe(u8, key);
+    errdefer allocator.free(owned_key);
+    var owned_value = switch (value) {
+        .string => |text| MessageValue{ .string = try allocator.dupe(u8, text) },
+        .bytes => |bytes| MessageValue{ .bytes = try allocator.dupe(u8, bytes) },
+        else => value,
+    };
+    errdefer owned_value.deinit(allocator);
+    try map.put(owned_key, owned_value);
+}
+
 // Hash domain separator
 fn hash_domain(allocator: Allocator, domain: *const Eip712Domain) Eip712Error!Hash.Hash {
     const domain_type_name = "EIP712Domain";
@@ -493,25 +515,11 @@ fn hash_domain(allocator: Allocator, domain: *const Eip712Domain) Eip712Error!Ha
         domain_data.deinit();
     }
 
-    if (domain.name) |name| {
-        try domain_data.put(try allocator.dupe(u8, "name"), MessageValue{ .string = try allocator.dupe(u8, name) });
-    }
-
-    if (domain.version) |version| {
-        try domain_data.put(try allocator.dupe(u8, "version"), MessageValue{ .string = try allocator.dupe(u8, version) });
-    }
-
-    if (domain.chain_id) |chain_id| {
-        try domain_data.put(try allocator.dupe(u8, "chainId"), MessageValue{ .number = chain_id });
-    }
-
-    if (domain.verifying_contract) |contract| {
-        try domain_data.put(try allocator.dupe(u8, "verifyingContract"), MessageValue{ .address = contract });
-    }
-
-    if (domain.salt) |salt| {
-        try domain_data.put(try allocator.dupe(u8, "salt"), MessageValue{ .bytes = try allocator.dupe(u8, &salt) });
-    }
+    if (domain.name) |name| try put_domain_entry(&domain_data, allocator, "name", .{ .string = name });
+    if (domain.version) |version| try put_domain_entry(&domain_data, allocator, "version", .{ .string = version });
+    if (domain.chain_id) |chain_id| try put_domain_entry(&domain_data, allocator, "chainId", .{ .number = chain_id });
+    if (domain.verifying_contract) |contract| try put_domain_entry(&domain_data, allocator, "verifyingContract", .{ .address = contract });
+    if (domain.salt) |salt| try put_domain_entry(&domain_data, allocator, "salt", .{ .bytes = &salt });
 
     return hash_struct(allocator, domain_type_name, &domain_data, &types);
 }
@@ -593,8 +601,10 @@ pub fn create_simple_typed_data(allocator: Allocator, domain: Eip712Domain, prim
 
 /// Create EIP-712 domain
 pub fn create_domain(allocator: Allocator, name: ?[]const u8, version: ?[]const u8, chain_id: ?u64, verifying_contract: ?Address) Eip712Error!Eip712Domain {
+    const owned_name = if (name) |n| try allocator.dupe(u8, n) else null;
+    errdefer if (owned_name) |n| allocator.free(n);
     return Eip712Domain{
-        .name = if (name) |n| try allocator.dupe(u8, n) else null,
+        .name = owned_name,
         .version = if (version) |v| try allocator.dupe(u8, v) else null,
         .chain_id = chain_id,
         .verifying_contract = verifying_contract,
@@ -1800,4 +1810,52 @@ test "encode_value - bytesN size bounds" {
     const b = @as([33]u8, @splat(0));
     try testing.expectError(Eip712Error.InvalidTypes, encode_value(allocator, "bytes33", .{ .bytes = &b }, &types));
     try testing.expectError(Eip712Error.InvalidTypes, encode_value(allocator, "bytes0", .{ .bytes = b[0..0] }, &types));
+}
+
+test "TypeDefinitions.put redefining a type frees the replaced definition" {
+    const allocator = testing.allocator;
+    var types = TypeDefinitions.init(allocator);
+    defer types.deinit(allocator);
+    try types.put(allocator, "P", &.{.{ .name = "x", .type = "uint256" }});
+    try types.put(allocator, "P", &.{ .{ .name = "y", .type = "bool" }, .{ .name = "z", .type = "address" } });
+    const props = types.get("P").?;
+    try testing.expectEqual(@as(usize, 2), props.len);
+    try testing.expectEqualStrings("y", props[0].name);
+    try testing.expectEqualStrings("address", props[1].type);
+    try testing.expectEqual(@as(u32, 1), types.types.count());
+}
+
+test "TypeDefinitions.put leaks nothing under allocation failure" {
+    try testing.checkAllAllocationFailures(testing.allocator, struct {
+        fn run(allocator: Allocator) !void {
+            var types = TypeDefinitions.init(allocator);
+            defer types.deinit(allocator);
+            try types.put(allocator, "Mail", &.{ .{ .name = "from", .type = "Person" }, .{ .name = "contents", .type = "string" } });
+            try types.put(allocator, "Mail", &.{.{ .name = "to", .type = "Person" }});
+        }
+    }.run, .{});
+}
+
+test "hash_domain leaks nothing under allocation failure" {
+    const domain = Eip712Domain{
+        .name = "Ether Mail",
+        .version = "1",
+        .chain_id = 1,
+        .verifying_contract = Address{ .bytes = @splat(0x11) },
+        .salt = @splat(0xab),
+    };
+    try testing.checkAllAllocationFailures(testing.allocator, struct {
+        fn run(allocator: Allocator, d: *const Eip712Domain) !void {
+            _ = try hash_domain(allocator, d);
+        }
+    }.run, .{&domain});
+}
+
+test "create_domain leaks nothing under allocation failure" {
+    try testing.checkAllAllocationFailures(testing.allocator, struct {
+        fn run(allocator: Allocator) !void {
+            var domain = try create_domain(allocator, "n", "v", 1, null);
+            domain.deinit(allocator);
+        }
+    }.run, .{});
 }

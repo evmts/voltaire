@@ -44,15 +44,23 @@ pub const BlockchainHandle = *anyopaque;
 // Global Allocator
 // ============================================================================
 
-var gpa_instance: std.heap.DebugAllocator(.{}) = undefined;
-var gpa_initialized = false;
+// Statically initialized: a lazy check-then-set init races when two threads
+// make their first C-API call concurrently and wipes live allocator state.
+var gpa_instance: std.heap.DebugAllocator(.{}) = .{};
 
 fn getAllocator() std.mem.Allocator {
-    if (!gpa_initialized) {
-        gpa_instance = std.heap.DebugAllocator(.{}){};
-        gpa_initialized = true;
-    }
     return gpa_instance.allocator();
+}
+
+// C callers may pass NULL. Handles are optional so the null checks are real:
+// a non-optional `*anyopaque` parameter is marked nonnull and the optimizer
+// may delete `@intFromPtr(handle) == 0` guards.
+fn chainFrom(handle: ?BlockchainHandle) ?*Blockchain {
+    return @ptrCast(@alignCast(handle orelse return null));
+}
+
+fn cacheFrom(handle: ?ForkBlockCacheHandle) ?*ForkBlockCache {
+    return @ptrCast(@alignCast(handle orelse return null));
 }
 
 // ============================================================================
@@ -71,23 +79,22 @@ export fn blockchain_create() callconv(.c) ?BlockchainHandle {
 }
 
 /// Destroy Blockchain
-export fn blockchain_destroy(handle: BlockchainHandle) callconv(.c) void {
-    if (@intFromPtr(handle) == 0) return;
+export fn blockchain_destroy(handle: ?BlockchainHandle) callconv(.c) void {
+    const chain = chainFrom(handle) orelse return;
     const allocator = getAllocator();
-    const chain: *Blockchain = @ptrCast(@alignCast(handle));
     chain.deinit();
     allocator.destroy(chain);
 }
 
 /// Get local block count
-export fn blockchain_local_block_count(handle: BlockchainHandle) callconv(.c) usize {
-    const chain: *Blockchain = @ptrCast(@alignCast(handle));
+export fn blockchain_local_block_count(handle: ?BlockchainHandle) callconv(.c) usize {
+    const chain = chainFrom(handle) orelse return 0;
     return chain.localBlockCount();
 }
 
 /// Get canonical chain length
-export fn blockchain_canonical_chain_length(handle: BlockchainHandle) callconv(.c) usize {
-    const chain: *Blockchain = @ptrCast(@alignCast(handle));
+export fn blockchain_canonical_chain_length(handle: ?BlockchainHandle) callconv(.c) usize {
+    const chain = chainFrom(handle) orelse return 0;
     return chain.canonicalChainLength();
 }
 
@@ -120,33 +127,31 @@ export fn fork_block_cache_create(
 }
 
 /// Destroy fork block cache
-export fn fork_block_cache_destroy(handle: ForkBlockCacheHandle) callconv(.c) void {
-    if (@intFromPtr(handle) == 0) return;
+export fn fork_block_cache_destroy(handle: ?ForkBlockCacheHandle) callconv(.c) void {
+    const cache = cacheFrom(handle) orelse return;
     const allocator = getAllocator();
-    const cache: *ForkBlockCache = @ptrCast(@alignCast(handle));
     cache.deinit();
     allocator.destroy(cache);
 }
 
 /// Get next pending fork block request (method + params)
 export fn fork_block_cache_next_request(
-    handle: ForkBlockCacheHandle,
-    out_request_id: *u64,
-    out_method: [*]u8,
+    handle: ?ForkBlockCacheHandle,
+    out_request_id_ptr: ?*u64,
+    out_method_ptr: ?[*]u8,
     method_buf_len: usize,
-    out_method_len: *usize,
-    out_params: [*]u8,
+    out_method_len_ptr: ?*usize,
+    out_params_ptr: ?[*]u8,
     params_buf_len: usize,
-    out_params_len: *usize,
+    out_params_len_ptr: ?*usize,
 ) callconv(.c) c_int {
-    if (@intFromPtr(handle) == 0) return BLOCKCHAIN_ERROR_INVALID_INPUT;
-    if (@intFromPtr(out_request_id) == 0) return BLOCKCHAIN_ERROR_INVALID_INPUT;
-    if (@intFromPtr(out_method) == 0) return BLOCKCHAIN_ERROR_INVALID_INPUT;
-    if (@intFromPtr(out_method_len) == 0) return BLOCKCHAIN_ERROR_INVALID_INPUT;
-    if (@intFromPtr(out_params) == 0) return BLOCKCHAIN_ERROR_INVALID_INPUT;
-    if (@intFromPtr(out_params_len) == 0) return BLOCKCHAIN_ERROR_INVALID_INPUT;
+    const cache = cacheFrom(handle) orelse return BLOCKCHAIN_ERROR_INVALID_INPUT;
+    const out_request_id = out_request_id_ptr orelse return BLOCKCHAIN_ERROR_INVALID_INPUT;
+    const out_method = out_method_ptr orelse return BLOCKCHAIN_ERROR_INVALID_INPUT;
+    const out_method_len = out_method_len_ptr orelse return BLOCKCHAIN_ERROR_INVALID_INPUT;
+    const out_params = out_params_ptr orelse return BLOCKCHAIN_ERROR_INVALID_INPUT;
+    const out_params_len = out_params_len_ptr orelse return BLOCKCHAIN_ERROR_INVALID_INPUT;
 
-    const cache: *ForkBlockCache = @ptrCast(@alignCast(handle));
     const request = cache.peekNextRequest() orelse return BLOCKCHAIN_ERROR_NO_PENDING_REQUEST;
 
     const method = switch (request.kind) {
@@ -171,16 +176,14 @@ export fn fork_block_cache_next_request(
 
 /// Continue an async fork block request with JSON response bytes.
 export fn fork_block_cache_continue(
-    handle: ForkBlockCacheHandle,
+    handle: ?ForkBlockCacheHandle,
     request_id: u64,
-    response_ptr: [*]const u8,
+    response_ptr: ?[*]const u8,
     response_len: usize,
 ) callconv(.c) c_int {
-    if (@intFromPtr(handle) == 0) return BLOCKCHAIN_ERROR_INVALID_INPUT;
-    if (@intFromPtr(response_ptr) == 0) return BLOCKCHAIN_ERROR_INVALID_INPUT;
-
-    const cache: *ForkBlockCache = @ptrCast(@alignCast(handle));
-    const response = response_ptr[0..response_len];
+    const cache = cacheFrom(handle) orelse return BLOCKCHAIN_ERROR_INVALID_INPUT;
+    const response_bytes = response_ptr orelse return BLOCKCHAIN_ERROR_INVALID_INPUT;
+    const response = response_bytes[0..response_len];
     cache.continueRequest(request_id, response) catch |err| {
         return switch (err) {
             error.InvalidRequest => BLOCKCHAIN_ERROR_INVALID_REQUEST,
@@ -197,11 +200,11 @@ export fn fork_block_cache_continue(
 
 /// Create Blockchain with fork cache
 export fn blockchain_create_with_fork(
-    fork_cache: ForkBlockCacheHandle,
+    fork_cache: ?ForkBlockCacheHandle,
 ) callconv(.c) ?BlockchainHandle {
+    const cache = cacheFrom(fork_cache) orelse return null;
     const allocator = getAllocator();
     const chain = allocator.create(Blockchain) catch return null;
-    const cache: *ForkBlockCache = @ptrCast(@alignCast(fork_cache));
 
     chain.* = Blockchain.init(allocator, cache) catch {
         allocator.destroy(chain);
@@ -319,18 +322,13 @@ fn formatBlockJson(allocator: std.mem.Allocator, block: Block.Block) ![]u8 {
 
 /// Get block by number (canonical chain)
 export fn blockchain_get_block_by_number(
-    handle: BlockchainHandle,
+    handle: ?BlockchainHandle,
     number: u64,
-    out_block: [*]u8,
+    out_block_ptr: ?[*]u8,
 ) callconv(.c) c_int {
-    if (@intFromPtr(handle) == 0) {
-        return BLOCKCHAIN_ERROR_INVALID_INPUT;
-    }
-    if (@intFromPtr(out_block) == 0) {
-        return BLOCKCHAIN_ERROR_INVALID_INPUT;
-    }
+    const chain = chainFrom(handle) orelse return BLOCKCHAIN_ERROR_INVALID_INPUT;
+    const out_block = out_block_ptr orelse return BLOCKCHAIN_ERROR_INVALID_INPUT;
 
-    const chain: *Blockchain = @ptrCast(@alignCast(handle));
     const block = chain.getBlockByNumber(number) catch |err| {
         if (err == error.RpcPending) return BLOCKCHAIN_ERROR_RPC_PENDING;
         return BLOCKCHAIN_ERROR_INVALID_INPUT;
@@ -349,24 +347,17 @@ export fn blockchain_get_block_by_number(
 
 /// Get block by hash
 export fn blockchain_get_block_by_hash(
-    handle: BlockchainHandle,
-    block_hash_ptr: [*]const u8,
-    out_block: [*]u8,
+    handle: ?BlockchainHandle,
+    block_hash_ptr: ?[*]const u8,
+    out_block_ptr: ?[*]u8,
 ) callconv(.c) c_int {
-    if (@intFromPtr(handle) == 0) {
-        return BLOCKCHAIN_ERROR_INVALID_INPUT;
-    }
-    if (@intFromPtr(block_hash_ptr) == 0) {
-        return BLOCKCHAIN_ERROR_INVALID_INPUT;
-    }
-    if (@intFromPtr(out_block) == 0) {
-        return BLOCKCHAIN_ERROR_INVALID_INPUT;
-    }
+    const chain = chainFrom(handle) orelse return BLOCKCHAIN_ERROR_INVALID_INPUT;
+    const block_hash = block_hash_ptr orelse return BLOCKCHAIN_ERROR_INVALID_INPUT;
+    const out_block = out_block_ptr orelse return BLOCKCHAIN_ERROR_INVALID_INPUT;
 
     var hash: Hash.Hash = undefined;
-    @memcpy(hash[0..], block_hash_ptr[0..Hash.SIZE]);
+    @memcpy(hash[0..], block_hash[0..Hash.SIZE]);
 
-    const chain: *Blockchain = @ptrCast(@alignCast(handle));
     const block = chain.getBlockByHash(hash) catch |err| {
         if (err == error.RpcPending) return BLOCKCHAIN_ERROR_RPC_PENDING;
         return BLOCKCHAIN_ERROR_INVALID_INPUT;
@@ -385,8 +376,8 @@ export fn blockchain_get_block_by_hash(
 
 /// Put block (stub - returns not implemented)
 export fn blockchain_put_block(
-    handle: BlockchainHandle,
-    block_data: [*]const u8,
+    handle: ?BlockchainHandle,
+    block_data: ?[*]const u8,
 ) callconv(.c) c_int {
     _ = handle;
     _ = block_data;
@@ -395,8 +386,8 @@ export fn blockchain_put_block(
 
 /// Set canonical head (stub - returns not implemented)
 export fn blockchain_set_canonical_head(
-    handle: BlockchainHandle,
-    block_hash_ptr: [*]const u8,
+    handle: ?BlockchainHandle,
+    block_hash_ptr: ?[*]const u8,
 ) callconv(.c) c_int {
     _ = handle;
     _ = block_hash_ptr;
@@ -405,33 +396,27 @@ export fn blockchain_set_canonical_head(
 
 /// Has block
 export fn blockchain_has_block(
-    handle: BlockchainHandle,
-    block_hash_ptr: [*]const u8,
+    handle: ?BlockchainHandle,
+    block_hash_ptr: ?[*]const u8,
 ) callconv(.c) bool {
-    if (@intFromPtr(handle) == 0) return false;
-    if (@intFromPtr(block_hash_ptr) == 0) return false;
+    const chain = chainFrom(handle) orelse return false;
+    const block_hash = block_hash_ptr orelse return false;
 
     var hash: Hash.Hash = undefined;
-    @memcpy(hash[0..], block_hash_ptr[0..Hash.SIZE]);
+    @memcpy(hash[0..], block_hash[0..Hash.SIZE]);
 
-    const chain: *Blockchain = @ptrCast(@alignCast(handle));
     return chain.hasBlock(hash);
 }
 
 /// Get canonical hash
 export fn blockchain_get_canonical_hash(
-    handle: BlockchainHandle,
+    handle: ?BlockchainHandle,
     number: u64,
-    out_hash: [*]u8,
+    out_hash_ptr: ?[*]u8,
 ) callconv(.c) c_int {
-    if (@intFromPtr(handle) == 0) {
-        return BLOCKCHAIN_ERROR_INVALID_INPUT;
-    }
-    if (@intFromPtr(out_hash) == 0) {
-        return BLOCKCHAIN_ERROR_INVALID_INPUT;
-    }
+    const chain = chainFrom(handle) orelse return BLOCKCHAIN_ERROR_INVALID_INPUT;
+    const out_hash = out_hash_ptr orelse return BLOCKCHAIN_ERROR_INVALID_INPUT;
 
-    const chain: *Blockchain = @ptrCast(@alignCast(handle));
     const hash = chain.getCanonicalHash(number) orelse return BLOCKCHAIN_ERROR_BLOCK_NOT_FOUND;
 
     @memcpy(out_hash[0..Hash.SIZE], hash[0..]);
@@ -440,33 +425,55 @@ export fn blockchain_get_canonical_hash(
 
 /// Get head block number
 export fn blockchain_get_head_block_number(
-    handle: BlockchainHandle,
-    out_number: *u64,
+    handle: ?BlockchainHandle,
+    out_number_ptr: ?*u64,
 ) callconv(.c) c_int {
-    if (@intFromPtr(handle) == 0) {
-        return BLOCKCHAIN_ERROR_INVALID_INPUT;
-    }
-    if (@intFromPtr(out_number) == 0) {
-        return BLOCKCHAIN_ERROR_INVALID_INPUT;
-    }
+    const chain = chainFrom(handle) orelse return BLOCKCHAIN_ERROR_INVALID_INPUT;
+    const out_number = out_number_ptr orelse return BLOCKCHAIN_ERROR_INVALID_INPUT;
 
-    const chain: *Blockchain = @ptrCast(@alignCast(handle));
     const head_number = chain.getHeadBlockNumber() orelse return BLOCKCHAIN_ERROR_BLOCK_NOT_FOUND;
     out_number.* = head_number;
     return BLOCKCHAIN_SUCCESS;
 }
 
 /// Orphan count
-export fn blockchain_orphan_count(handle: BlockchainHandle) callconv(.c) usize {
-    const chain: *Blockchain = @ptrCast(@alignCast(handle));
+export fn blockchain_orphan_count(handle: ?BlockchainHandle) callconv(.c) usize {
+    const chain = chainFrom(handle) orelse return 0;
     return chain.orphanCount();
 }
 
 /// Is fork block
 export fn blockchain_is_fork_block(
-    handle: BlockchainHandle,
+    handle: ?BlockchainHandle,
     number: u64,
 ) callconv(.c) bool {
-    const chain: *Blockchain = @ptrCast(@alignCast(handle));
+    const chain = chainFrom(handle) orelse return false;
     return chain.isForkBlock(number);
+}
+
+// ============================================================================
+// Tests (run by the blockchain C-API test build; see fixed-A notes)
+// ============================================================================
+
+test "blockchain C API - NULL handles are rejected, not dereferenced" {
+    blockchain_destroy(null);
+    fork_block_cache_destroy(null);
+    try std.testing.expectEqual(@as(?BlockchainHandle, null), blockchain_create_with_fork(null));
+    var out: [MAX_BLOCK_JSON]u8 = undefined;
+    try std.testing.expectEqual(BLOCKCHAIN_ERROR_INVALID_INPUT, blockchain_get_block_by_number(null, 5, &out));
+    try std.testing.expectEqual(@as(usize, 0), blockchain_local_block_count(null));
+    try std.testing.expect(!blockchain_is_fork_block(null, 5));
+
+    const chain = blockchain_create() orelse return error.TestUnexpectedResult;
+    defer blockchain_destroy(chain);
+    try std.testing.expectEqual(BLOCKCHAIN_ERROR_INVALID_INPUT, blockchain_get_block_by_number(chain, 5, null));
+}
+
+test "blockchain C API - fork cache round trip through handles" {
+    const cache = fork_block_cache_create(0, 0, 0, 1000) orelse return error.TestUnexpectedResult;
+    defer fork_block_cache_destroy(cache);
+    const chain = blockchain_create_with_fork(cache) orelse return error.TestUnexpectedResult;
+    defer blockchain_destroy(chain);
+    try std.testing.expect(blockchain_is_fork_block(chain, 1000));
+    try std.testing.expect(!blockchain_is_fork_block(chain, 1001));
 }

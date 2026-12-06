@@ -144,19 +144,11 @@ pub const Signature = struct {
         const s = try readDERInteger(allocator, der_bytes, &pos);
         defer allocator.free(s);
 
-        // Convert to 32-byte arrays
-        var r_bytes: [32]u8 = @as([32]u8, @splat(0));
-        var s_bytes: [32]u8 = @as([32]u8, @splat(0));
+        // r and s must fill the SEQUENCE exactly
+        if (pos != der_bytes.len) return error.InvalidDERFormat;
 
-        const r_offset = if (r.len <= 32) 32 - r.len else 0;
-        const s_offset = if (s.len <= 32) 32 - s.len else 0;
-
-        if (r.len > 32 or s.len > 32) {
-            return error.InvalidDERFormat;
-        }
-
-        @memcpy(r_bytes[r_offset..], r);
-        @memcpy(s_bytes[s_offset..], s);
+        const r_bytes = try derIntegerToWord(r);
+        const s_bytes = try derIntegerToWord(s);
 
         return Self{
             .r = r_bytes,
@@ -261,6 +253,22 @@ pub const Signature = struct {
         return true; // Equal is canonical
     }
 
+    /// Flip the y-parity encoded in a recovery id `v`:
+    /// 0 <-> 1 (raw yParity), 27 <-> 28 (legacy), and EIP-155 `v >= 35`
+    /// (v = chainId * 2 + 35 + yParity): odd -> v + 1, even -> v - 1.
+    /// Any other value (and odd 255, whose flip 256 does not fit in u8) is
+    /// returned unchanged.
+    pub fn flipV(v: u8) u8 {
+        return switch (v) {
+            0 => 1,
+            1 => 0,
+            27 => 28,
+            28 => 27,
+            35...254 => if (v % 2 == 1) v + 1 else v - 1,
+            else => v,
+        };
+    }
+
     /// Normalize ECDSA signature to canonical form (s = n - s if s > n/2)
     /// Returns new signature with normalized s value
     pub fn normalize(self: Self) Self {
@@ -287,8 +295,8 @@ pub const Signature = struct {
             }
         }
 
-        // Flip v if present (27 <-> 28)
-        const new_v = if (self.v) |v| (if (v == 27) @as(u8, 28) else @as(u8, 27)) else null;
+        // Negating s flips the recovery parity, so flip v if present.
+        const new_v: ?u8 = if (self.v) |v| flipV(v) else null;
 
         return Self{
             .r = self.r,
@@ -349,6 +357,22 @@ fn readDERInteger(allocator: std.mem.Allocator, bytes: []const u8, pos: *usize) 
     pos.* += len;
 
     return result;
+}
+
+/// Convert a DER INTEGER payload to a 32-byte big-endian word. DER pads a
+/// value whose top bit is set with one 0x00 byte (so 33 bytes for r or s
+/// >= 2^255); strip it. Reject empty, negative and non-minimal encodings.
+fn derIntegerToWord(value: []const u8) error{InvalidDERFormat}![32]u8 {
+    if (value.len == 0 or value[0] & 0x80 != 0) return error.InvalidDERFormat;
+    var digits = value;
+    if (digits.len > 1 and digits[0] == 0) {
+        if (digits[1] & 0x80 == 0) return error.InvalidDERFormat;
+        digits = digits[1..];
+    }
+    if (digits.len > 32) return error.InvalidDERFormat;
+    var word: [32]u8 = @splat(0);
+    @memcpy(word[32 - digits.len ..], digits);
+    return word;
 }
 
 fn encodeDERLength(allocator: std.mem.Allocator, len: usize) ![]u8 {
@@ -592,6 +616,39 @@ test "Signature.normalize - non-canonical" {
     try std.testing.expectEqual(@as(?u8, 28), normalized.v); // v flipped
 }
 
+test "Signature.normalize - flips every v encoding correctly" {
+    // Regression: normalize mapped every v except 27 to 27, corrupting raw
+    // yParity (0/1) and EIP-155 v >= 35 (found by the Lean model diff).
+    const r: [32]u8 = @as([32]u8, @splat(1));
+    // s = n - 1 (high-s), normalizes to s' = 1.
+    const s: [32]u8 = .{
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe,
+        0xba, 0xae, 0xdc, 0xe6, 0xaf, 0x48, 0xa0, 0x3b,
+        0xbf, 0xd2, 0x5e, 0x8c, 0xd0, 0x36, 0x41, 0x40,
+    };
+    var one: [32]u8 = @as([32]u8, @splat(0));
+    one[31] = 1;
+
+    const cases = [_][2]u8{
+        .{ 0, 1 },     .{ 1, 0 },     .{ 27, 28 },   .{ 28, 27 },
+        .{ 35, 36 },   .{ 36, 35 },   .{ 37, 38 },   .{ 38, 37 },
+        .{ 253, 254 }, .{ 254, 253 }, .{ 2, 2 },     .{ 26, 26 },
+        .{ 29, 29 },   .{ 34, 34 },   .{ 255, 255 },
+    };
+    for (cases) |c| {
+        const normalized = Signature.fromSecp256k1(r, s, c[0]).normalize();
+        try std.testing.expectEqual(@as(?u8, c[1]), normalized.v);
+        try std.testing.expectEqualSlices(u8, &one, &normalized.s);
+    }
+
+    // Absent v stays absent.
+    try std.testing.expectEqual(@as(?u8, null), Signature.fromSecp256k1(r, s, null).normalize().v);
+    // Canonical s leaves v untouched.
+    const low = Signature.fromSecp256k1(r, one, 0).normalize();
+    try std.testing.expectEqual(@as(?u8, 0), low.v);
+}
+
 test "Signature.equals - same signatures" {
     const r: [32]u8 = @as([32]u8, @splat(1));
     const s: [32]u8 = @as([32]u8, @splat(2));
@@ -652,4 +709,49 @@ test "Signature.fromDER - Ed25519 returns error" {
 
     const allocator = std.testing.allocator;
     try std.testing.expectError(error.InvalidAlgorithm, Signature.fromDER(allocator, &der_bytes, .ed25519));
+}
+
+test "Signature.fromDER decodes 0x00-padded r and s with the high bit set" {
+    const allocator = std.testing.allocator;
+    var r: [32]u8 = @splat(0x80);
+    r[31] = 0x01;
+    const original = Signature.fromSecp256k1(r, @splat(0xff), null);
+    const der = try original.toDER(allocator);
+    defer allocator.free(der);
+    // 0x30 len, then 0x02 0x21 0x00 0x80.. for both integers
+    try std.testing.expectEqual(@as(u8, 0x21), der[3]);
+    try std.testing.expectEqual(@as(u8, 0x00), der[4]);
+
+    const decoded = try Signature.fromDER(allocator, der, .secp256k1);
+    try std.testing.expectEqualSlices(u8, &original.r, &decoded.r);
+    try std.testing.expectEqualSlices(u8, &original.s, &decoded.s);
+
+    // Small values still round-trip (one-byte INTEGERs, including zero)
+    var small_r: [32]u8 = @splat(0);
+    small_r[31] = 0x7f;
+    const small = Signature.fromSecp256k1(small_r, @splat(0), null);
+    const small_der = try small.toDER(allocator);
+    defer allocator.free(small_der);
+    const small_back = try Signature.fromDER(allocator, small_der, .secp256k1);
+    try std.testing.expectEqualSlices(u8, &small.r, &small_back.r);
+    try std.testing.expectEqualSlices(u8, &small.s, &small_back.s);
+}
+
+test "Signature.fromDER rejects malformed INTEGERs" {
+    const allocator = std.testing.allocator;
+    const cases = [_][]const u8{
+        &.{ 0x30, 0x05, 0x02, 0x00, 0x02, 0x01, 0x01 }, // empty r
+        &.{ 0x30, 0x06, 0x02, 0x01, 0x80, 0x02, 0x01, 0x01 }, // negative r
+        &.{ 0x30, 0x07, 0x02, 0x02, 0x00, 0x01, 0x02, 0x01, 0x01 }, // non-minimal r
+        &.{ 0x30, 0x09, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01, 0x05, 0x00, 0x00 }, // trailing data
+    };
+    for (cases) |der| {
+        try std.testing.expectError(error.InvalidDERFormat, Signature.fromDER(allocator, der, .secp256k1));
+    }
+    // 33 bytes without the 0x00 pad is too large
+    var too_long: [2 + 2 + 33 + 3]u8 = undefined;
+    too_long[0..4].* = .{ 0x30, 2 + 33 + 3, 0x02, 33 };
+    @memset(too_long[4..37], 0x01);
+    too_long[37..40].* = .{ 0x02, 0x01, 0x01 };
+    try std.testing.expectError(error.InvalidDERFormat, Signature.fromDER(allocator, &too_long, .secp256k1));
 }

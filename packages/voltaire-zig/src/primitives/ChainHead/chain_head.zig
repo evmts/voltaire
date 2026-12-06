@@ -227,21 +227,17 @@ pub fn fromJson(allocator: Allocator, json_str: []const u8) !ChainHead {
     const parsed = try json.parseFromSlice(json.Value, allocator, json_str, .{});
     defer parsed.deinit();
 
+    if (parsed.value != .object) return error.InvalidJson;
     const obj = parsed.value.object;
 
     // Parse number (hex string)
-    const number_str = obj.get("number").?.string;
-    const number = try parseHexU64(number_str);
+    const number = try parseHexU64(try getString(obj, "number"));
 
-    // Parse hash (hex string)
-    const hash_str = obj.get("hash").?.string;
-    var hash: BlockHash.BlockHash = undefined;
-    const hash_hex = if (std.mem.startsWith(u8, hash_str, "0x")) hash_str[2..] else hash_str;
-    _ = try std.fmt.hexToBytes(&hash, hash_hex);
+    // Parse hash (hex string, exactly 32 bytes)
+    const hash: BlockHash.BlockHash = try parseRoot32(try getString(obj, "hash"));
 
     // Parse timestamp (hex string)
-    const ts_str = obj.get("timestamp").?.string;
-    const timestamp = try parseHexU256(ts_str);
+    const timestamp = try parseHexU256(try getString(obj, "timestamp"));
 
     var result = ChainHead{
         .number = number,
@@ -266,6 +262,22 @@ pub fn fromJson(allocator: Allocator, json_str: []const u8) !ChainHead {
     return result;
 }
 
+/// Required string field of an untrusted JSON object.
+fn getString(obj: json.ObjectMap, key: []const u8) ![]const u8 {
+    const value = obj.get(key) orelse return error.MissingField;
+    if (value != .string) return error.InvalidField;
+    return value.string;
+}
+
+/// Parse a "0x"-optional hex string that must encode exactly 32 bytes.
+fn parseRoot32(str: []const u8) ![32]u8 {
+    const hex = if (std.mem.startsWith(u8, str, "0x")) str[2..] else str;
+    if (hex.len != 64) return error.InvalidHashLength;
+    var out: [32]u8 = undefined;
+    _ = try std.fmt.hexToBytes(&out, hex);
+    return out;
+}
+
 /// Parse hex string to u64
 fn parseHexU64(hex: []const u8) !u64 {
     const stripped = if (std.mem.startsWith(u8, hex, "0x")) hex[2..] else hex;
@@ -283,7 +295,7 @@ fn parseHexU256(hex: []const u8) !u256 {
             'A'...'F' => c - 'A' + 10,
             else => return error.InvalidHexCharacter,
         };
-        result = result * 16 + digit;
+        result = std.math.add(u256, std.math.mul(u256, result, 16) catch return error.Overflow, digit) catch return error.Overflow;
     }
     return result;
 }
@@ -354,23 +366,15 @@ pub fn beaconFromJson(allocator: Allocator, json_str: []const u8) !BeaconChainHe
     const parsed = try json.parseFromSlice(json.Value, allocator, json_str, .{});
     defer parsed.deinit();
 
+    if (parsed.value != .object) return error.InvalidJson;
     const obj = parsed.value.object;
 
     // Parse slot (decimal string in beacon APIs)
-    const slot_str = obj.get("slot").?.string;
-    const slot = try std.fmt.parseInt(u64, slot_str, 10);
+    const slot = try std.fmt.parseInt(u64, try getString(obj, "slot"), 10);
 
-    // Parse block root (hex string)
-    const block_str = obj.get("block").?.string;
-    var block: [32]u8 = undefined;
-    const block_hex = if (std.mem.startsWith(u8, block_str, "0x")) block_str[2..] else block_str;
-    _ = try std.fmt.hexToBytes(&block, block_hex);
-
-    // Parse state root (hex string)
-    const state_str = obj.get("state").?.string;
-    var state: [32]u8 = undefined;
-    const state_hex = if (std.mem.startsWith(u8, state_str, "0x")) state_str[2..] else state_str;
-    _ = try std.fmt.hexToBytes(&state, state_hex);
+    // Parse block and state roots (hex strings, exactly 32 bytes)
+    const block = try parseRoot32(try getString(obj, "block"));
+    const state = try parseRoot32(try getString(obj, "state"));
 
     return .{
         .slot = slot,
@@ -630,4 +634,29 @@ test "BeaconChainHead JSON roundtrip" {
     try std.testing.expectEqual(original.slot, decoded.slot);
     try std.testing.expectEqualSlices(u8, &original.block, &decoded.block);
     try std.testing.expectEqualSlices(u8, &original.state, &decoded.state);
+}
+
+test "ChainHead.fromJson rejects malformed untrusted JSON with errors" {
+    const a = std.testing.allocator;
+    const zero_hash = "0x0000000000000000000000000000000000000000000000000000000000000000";
+    try std.testing.expectError(error.InvalidJson, fromJson(a, "[]"));
+    try std.testing.expectError(error.MissingField, fromJson(a, "{}"));
+    try std.testing.expectError(error.InvalidField, fromJson(a, "{\"number\":1,\"hash\":\"" ++ zero_hash ++ "\",\"timestamp\":\"0x1\"}"));
+    // Short even-length hashes used to leave hash bytes uninitialized.
+    try std.testing.expectError(error.InvalidHashLength, fromJson(a, "{\"number\":\"0x1\",\"hash\":\"0x\",\"timestamp\":\"0x1\"}"));
+    try std.testing.expectError(error.InvalidHashLength, fromJson(a, "{\"number\":\"0x1\",\"hash\":\"0xab\",\"timestamp\":\"0x1\"}"));
+    // 65 hex digits overflow u256.
+    try std.testing.expectError(error.Overflow, fromJson(a, "{\"number\":\"0x1\",\"hash\":\"" ++ zero_hash ++ "\",\"timestamp\":\"0x1" ++ @as([64]u8, @splat('0')) ++ "\"}"));
+    const max_ts = try fromJson(a, "{\"number\":\"0x1\",\"hash\":\"" ++ zero_hash ++ "\",\"timestamp\":\"0x" ++ @as([64]u8, @splat('f')) ++ "\"}");
+    try std.testing.expectEqual(@as(u256, std.math.maxInt(u256)), max_ts.timestamp);
+}
+
+test "BeaconChainHead.beaconFromJson rejects malformed untrusted JSON with errors" {
+    const a = std.testing.allocator;
+    const root = "0x" ++ @as([64]u8, @splat('a'));
+    try std.testing.expectError(error.InvalidJson, beaconFromJson(a, "\"x\""));
+    try std.testing.expectError(error.MissingField, beaconFromJson(a, "{}"));
+    try std.testing.expectError(error.InvalidField, beaconFromJson(a, "{\"slot\":\"1\",\"block\":7,\"state\":\"" ++ root ++ "\"}"));
+    try std.testing.expectError(error.InvalidHashLength, beaconFromJson(a, "{\"slot\":\"1\",\"block\":\"0x\",\"state\":\"" ++ root ++ "\"}"));
+    try std.testing.expectError(error.InvalidHashLength, beaconFromJson(a, "{\"slot\":\"1\",\"block\":\"" ++ root ++ "\",\"state\":\"0xcd\"}"));
 }

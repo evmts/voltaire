@@ -186,11 +186,13 @@ pub const ForkBlockCache = struct {
         };
         if (self.pending_keys.contains(key)) return;
 
+        // Reserve the map slot first so params_json is never orphaned by a failed put.
+        try self.pending_by_id.ensureUnusedCapacity(1);
         const params_json = try self.buildParamsJson(kind, number, hash);
         const request_id = self.next_request_id;
         self.next_request_id += 1;
 
-        try self.pending_by_id.put(request_id, .{
+        self.pending_by_id.putAssumeCapacity(request_id, .{
             .id = request_id,
             .kind = kind,
             .number = number,
@@ -273,11 +275,6 @@ pub const ForkBlockCache = struct {
         if (getString(obj, "timestamp")) |time_str| {
             header.timestamp = parseHexU64(time_str) catch 0;
         }
-        if (getString(obj, "extraData")) |extra_str| {
-            if (extra_str.len > 2) {
-                header.extra_data = Hex.hexToBytes(self.allocator, extra_str) catch &[_]u8{};
-            }
-        }
         if (getString(obj, "mixHash")) |mix_str| {
             header.mix_hash = parseHexFixed(32, mix_str) catch Hash.ZERO;
         }
@@ -332,6 +329,16 @@ pub const ForkBlockCache = struct {
             return;
         }
 
+        // Allocate extra_data last: putCache takes ownership on every path.
+        if (getString(obj, "extraData")) |extra_str| {
+            if (extra_str.len > 2) {
+                header.extra_data = Hex.hexToBytes(self.allocator, extra_str) catch |err| switch (err) {
+                    error.OutOfMemory => return error.OutOfMemory,
+                    else => &[_]u8{},
+                };
+            }
+        }
+
         const body = BlockBody.init();
         const block = Block.Block{
             .header = header,
@@ -351,19 +358,23 @@ pub const ForkBlockCache = struct {
         }
     }
 
-    /// Put block in cache (with FIFO eviction)
+    /// Put block in cache (with FIFO eviction). Takes ownership of `block`:
+    /// it is freed if already cached or if storing it fails.
     fn putCache(self: *ForkBlockCache, block: Block.Block) !void {
         const block_hash = block.hash;
 
         if (self.cache.contains(block_hash)) {
+            self.freeBlock(&block);
             return;
         }
 
-        if (self.cache.count() >= MAX_CACHE_SIZE) {
-            try self.evictOldest();
+        {
+            errdefer self.freeBlock(&block);
+            if (self.cache.count() >= MAX_CACHE_SIZE) {
+                try self.evictOldest();
+            }
+            try self.cache.put(block_hash, block);
         }
-
-        try self.cache.put(block_hash, block);
         try self.cache_queue.append(self.allocator, block_hash);
         try self.cache_by_number.put(block.header.number, block_hash);
     }
@@ -504,4 +515,50 @@ test "ForkBlockCache - preserves Prague and Amsterdam header commitments" {
     const block = (try cache.getBlockByNumber(7)) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(?Hash.Hash, @as(Hash.Hash, @splat(0x22))), block.header.requests_hash);
     try std.testing.expectEqual(@as(?Hash.Hash, @as(Hash.Hash, @splat(0x33))), block.header.block_access_list_hash);
+}
+
+const test_hash_11 = "0x" ++ (@as(*const [(32) * 2]u8, @ptrCast(&@as([32][2]u8, @splat("11".*)))));
+
+test "ForkBlockCache - beyond-fork response frees extraData" {
+    var cache = try ForkBlockCache.init(std.testing.allocator, 1000);
+    defer cache.deinit();
+
+    const hash: Hash.Hash = @splat(0x11);
+    try std.testing.expectError(error.RpcPending, cache.getBlockByHash(hash));
+    const request = cache.nextRequest() orelse return error.TestUnexpectedResult;
+
+    const response = "{\"hash\":\"" ++ test_hash_11 ++ "\",\"number\":\"0x7d1\",\"extraData\":\"0xabcd\"}";
+    try cache.continueRequest(request.id, response);
+
+    try std.testing.expect(!cache.isCached(hash));
+    try std.testing.expect((try cache.getBlockByHash(hash)) == null);
+}
+
+/// Queues the same block by number and by hash, then answers both with the
+/// same hash and an allocated extraData, so the second response is a duplicate.
+fn forkCacheDuplicateResponses(allocator: std.mem.Allocator) !void {
+    var cache = try ForkBlockCache.init(allocator, 1000);
+    defer cache.deinit();
+
+    const hash: Hash.Hash = @splat(0x11);
+    if (cache.getBlockByNumber(7)) |_| return error.TestUnexpectedResult else |err| if (err != error.RpcPending) return err;
+    if (cache.getBlockByHash(hash)) |_| return error.TestUnexpectedResult else |err| if (err != error.RpcPending) return err;
+    const by_number = cache.nextRequest() orelse return error.TestUnexpectedResult;
+    const by_hash = cache.nextRequest() orelse return error.TestUnexpectedResult;
+
+    const response = "{\"hash\":\"" ++ test_hash_11 ++ "\",\"number\":\"0x7\",\"extraData\":\"0xabcd\"}";
+    try cache.continueRequest(by_number.id, response);
+    try cache.continueRequest(by_hash.id, response);
+
+    try std.testing.expectEqual(@as(usize, 1), cache.cacheSize());
+    const block = (try cache.getBlockByHash(hash)) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualSlices(u8, &.{ 0xab, 0xcd }, block.header.extra_data);
+}
+
+test "ForkBlockCache - duplicate hash response frees extraData" {
+    try forkCacheDuplicateResponses(std.testing.allocator);
+}
+
+test "ForkBlockCache - request and response paths free every allocation on OutOfMemory" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, forkCacheDuplicateResponses, .{});
 }

@@ -243,14 +243,9 @@ pub fn fromJson(allocator: Allocator, json_str: []const u8) !SyncStatus {
     if (parsed.value == .object) {
         const obj = parsed.value.object;
 
-        const start_str = obj.get("startingBlock").?.string;
-        const starting_block = try parseHexU64(start_str);
-
-        const curr_str = obj.get("currentBlock").?.string;
-        const current_block = try parseHexU64(curr_str);
-
-        const high_str = obj.get("highestBlock").?.string;
-        const highest_block = try parseHexU64(high_str);
+        const starting_block = try parseHexU64(try requiredString(obj, "startingBlock"));
+        const current_block = try parseHexU64(try requiredString(obj, "currentBlock"));
+        const highest_block = try parseHexU64(try requiredString(obj, "highestBlock"));
 
         var pulled_states: ?u256 = null;
         var known_states: ?u256 = null;
@@ -273,6 +268,15 @@ pub fn fromJson(allocator: Allocator, json_str: []const u8) !SyncStatus {
     return .not_syncing;
 }
 
+/// String member `key` of a syncing object: absent is error.MissingField,
+/// any other JSON type is error.InvalidJson.
+fn requiredString(obj: json.ObjectMap, key: []const u8) error{ MissingField, InvalidJson }![]const u8 {
+    return switch (obj.get(key) orelse return error.MissingField) {
+        .string => |str| str,
+        else => error.InvalidJson,
+    };
+}
+
 /// Parse hex string to u64
 fn parseHexU64(hex: []const u8) !u64 {
     const stripped = if (std.mem.startsWith(u8, hex, "0x")) hex[2..] else hex;
@@ -290,7 +294,7 @@ fn parseHexU256(hex: []const u8) !u256 {
             'A'...'F' => c - 'A' + 10,
             else => return error.InvalidHexCharacter,
         };
-        result = result * 16 + digit;
+        result = try std.math.add(u256, try std.math.mul(u256, result, 16), digit);
     }
     return result;
 }
@@ -537,4 +541,25 @@ test "SyncStatus: equals compares correctly" {
     try std.testing.expect(!equals(status1, status3));
     try std.testing.expect(!equals(status1, status4));
     try std.testing.expect(equals(status4, notSyncing()));
+}
+
+test "SyncStatus.fromJson rejects malformed syncing objects with an error" {
+    // Regression: `.?` on required keys and unchecked `.string` reads
+    // panicked in safe builds and were illegal behavior in ReleaseFast.
+    const allocator = std.testing.allocator;
+    try std.testing.expectError(error.MissingField, fromJson(allocator, "{}"));
+    try std.testing.expectError(error.MissingField, fromJson(allocator,
+        \\{"startingBlock":"0x1","currentBlock":"0x1"}
+    ));
+    try std.testing.expectError(error.InvalidJson, fromJson(allocator,
+        \\{"startingBlock":1,"currentBlock":"0x1","highestBlock":"0x1"}
+    ));
+}
+
+test "SyncStatus parseHexU256 rejects values wider than 256 bits" {
+    // Regression: `result * 16 + digit` overflowed u256 on 65+ digit values.
+    try std.testing.expectEqual(@as(u256, std.math.maxInt(u256)), try parseHexU256(&("0x".* ++ @as([64]u8, @splat('f')))));
+    try std.testing.expectError(error.Overflow, parseHexU256(&("0x1".* ++ @as([64]u8, @splat('0')))));
+    const wide = "{\"startingBlock\":\"0x1\",\"currentBlock\":\"0x1\",\"highestBlock\":\"0x1\",\"pulledStates\":\"0x1".* ++ @as([64]u8, @splat('0')) ++ "\"}".*;
+    try std.testing.expectError(error.Overflow, fromJson(std.testing.allocator, &wide));
 }

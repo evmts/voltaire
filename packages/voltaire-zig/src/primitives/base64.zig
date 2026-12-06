@@ -29,6 +29,7 @@ pub fn decode(allocator: std.mem.Allocator, encoded: []const u8) ![]u8 {
     const decoder = std.base64.standard.Decoder;
     const max_decoded_len = try decoder.calcSizeForSlice(encoded);
     const decoded = try allocator.alloc(u8, max_decoded_len);
+    errdefer allocator.free(decoded);
     try decoder.decode(decoded, encoded);
     return decoded;
 }
@@ -108,6 +109,7 @@ pub fn decodeUrlSafe(allocator: std.mem.Allocator, encoded: []const u8) ![]u8 {
     const decoder = std.base64.url_safe_no_pad.Decoder;
     const max_decoded_len = try decoder.calcSizeForSlice(encoded);
     const decoded = try allocator.alloc(u8, max_decoded_len);
+    errdefer allocator.free(decoded);
     try decoder.decode(decoded, encoded);
     return decoded;
 }
@@ -357,4 +359,13 @@ test "url-safe string round-trip" {
 
         try testing.expectEqualStrings(str, decoded);
     }
+}
+
+test "decode and decodeUrlSafe free the buffer on malformed input" {
+    // Regression: the output buffer leaked whenever decoder.decode failed
+    // after calcSizeForSlice succeeded (std.testing.allocator detects it).
+    const allocator = std.testing.allocator;
+    try std.testing.expectError(error.InvalidCharacter, decode(allocator, "AA*A"));
+    try std.testing.expectError(error.InvalidCharacter, decodeUrlSafe(allocator, "AA*A"));
+    try std.testing.expectError(error.InvalidCharacter, decodeUrlSafe(allocator, "AA+A"));
 }

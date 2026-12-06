@@ -236,11 +236,22 @@ fn readU256BigEndian(bytes: []const u8) u256 {
     return result;
 }
 
+/// A RevertReason decoded from hex together with the bytes it borrows from.
+/// `reason` slices into `bytes`; call deinit once `reason` is no longer used.
+pub const DecodedHex = struct {
+    reason: RevertReason,
+    bytes: []u8,
+
+    pub fn deinit(self: DecodedHex, allocator: std.mem.Allocator) void {
+        allocator.free(self.bytes);
+    }
+};
+
 /// Decode from hex string
-pub fn decodeHex(allocator: std.mem.Allocator, hex: []const u8) !RevertReason {
+/// Caller owns the result and must call `deinit(allocator)` on it.
+pub fn decodeHex(allocator: std.mem.Allocator, hex: []const u8) !DecodedHex {
     const bytes = try Hex.fromHex(allocator, hex);
-    defer allocator.free(bytes);
-    return decode(bytes);
+    return .{ .reason = decode(bytes), .bytes = bytes };
 }
 
 // ============================================================================
@@ -461,4 +472,28 @@ test "ERROR_SELECTOR constant" {
 
 test "PANIC_SELECTOR constant" {
     try std.testing.expectEqual([_]u8{ 0x4e, 0x48, 0x7b, 0x71 }, PANIC_SELECTOR);
+}
+
+test "decodeHex - decoded slices stay valid until deinit" {
+    // Regression: decodeHex freed the decoded bytes before returning, so the
+    // Error message, Custom data and Unknown data all pointed into freed memory.
+    const allocator = std.testing.allocator;
+    const error_hex = "0x08c379a0" ++
+        "0000000000000000000000000000000000000000000000000000000000000020" ++
+        "0000000000000000000000000000000000000000000000000000000000000005" ++
+        "68656c6c6f000000000000000000000000000000000000000000000000000000";
+    const decoded = try decodeHex(allocator, error_hex);
+    defer decoded.deinit(allocator);
+    try std.testing.expectEqualStrings("hello", decoded.reason.getMessage().?);
+    const text = try toString(allocator, decoded.reason);
+    defer allocator.free(text);
+    try std.testing.expectEqualStrings("Error: hello", text);
+
+    const custom = try decodeHex(allocator, "0xaabbccdd0102");
+    defer custom.deinit(allocator);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0x01, 0x02 }, custom.reason.Custom.data);
+
+    const unknown = try decodeHex(allocator, "0x0102");
+    defer unknown.deinit(allocator);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0x01, 0x02 }, unknown.reason.Unknown.data);
 }

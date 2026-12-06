@@ -75,14 +75,11 @@ pub const CodeResultCallback = *const fn (
 // Global Allocator (Thread-local for now)
 // ============================================================================
 
-var gpa_instance: std.heap.DebugAllocator(.{}) = undefined;
-var gpa_initialized = false;
+// Statically initialized: a lazy check-then-set init races when two threads
+// make their first C-API call concurrently and wipes live allocator state.
+var gpa_instance: std.heap.DebugAllocator(.{}) = .{};
 
 fn getAllocator() std.mem.Allocator {
-    if (!gpa_initialized) {
-        gpa_instance = std.heap.DebugAllocator(.{}){};
-        gpa_initialized = true;
-    }
     return gpa_instance.allocator();
 }
 
@@ -165,6 +162,8 @@ export fn mock_data_load(
     data_ptr: [*]const u8,
     data_len: usize,
 ) callconv(.c) void {
+    // Replace, not leak, any previously loaded recording.
+    mock_data_clear();
     const data = getAllocator().create(RecordedMockData) catch return;
     data.* = .{
         .num_accounts = num_accounts,
@@ -889,4 +888,13 @@ export fn state_manager_clear_fork_cache(handle: StateManagerHandle) callconv(.c
     }
     const manager: *StateManager = @ptrCast(@alignCast(handle));
     manager.clearForkCache();
+}
+
+test "state-manager C API - repeated mock_data_load does not leak" {
+    const bytes = [_]u8{0};
+    mock_data_load(0, 0, 1, &bytes, bytes.len);
+    mock_data_load(0, 0, 2, &bytes, bytes.len);
+    try std.testing.expectEqual(@as(u64, 2), recorded_mock_data.?.fork_block_number);
+    mock_data_clear();
+    try std.testing.expectEqual(@as(usize, 0), gpa_instance.detectLeaks());
 }

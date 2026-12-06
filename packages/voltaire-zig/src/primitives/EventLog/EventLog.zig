@@ -38,16 +38,30 @@ pub const EventInput = struct {
     indexed: bool,
 };
 
-// Helper function to parse event log
-pub fn parseEventLog(allocator: Allocator, log: EventLog, sig: EventSignature) ![]abi_encoding.AbiValue {
-    var result = std.array_list.AlignedManaged(abi_encoding.AbiValue, null).init(allocator);
-    defer result.deinit();
+// Decode one indexed parameter from its topic. Dynamic types are hashed when
+// indexed, so the topic (keccak256 of the value) is returned as owned bytes.
+fn indexedValue(allocator: Allocator, t: abi_encoding.AbiType, topic: *const Hash) !abi_encoding.AbiValue {
+    return switch (t) {
+        .address => blk: {
+            var addr: Address = undefined;
+            @memcpy(&addr.bytes, topic[12..32]);
+            break :blk abi_encoding.addressValue(addr);
+        },
+        .uint256 => abi_encoding.uint256_value(hash.toU256(topic.*)),
+        .string, .bytes => abi_encoding.bytesValue(try allocator.dupe(u8, topic[0..])),
+        else => abi_encoding.uint256_value(0),
+    };
+}
 
+/// Decode an event log against its signature.
+/// Every returned value is owned by the caller: free the result with
+/// `abi_encoding.freeAbiValues(allocator, values)`.
+pub fn parseEventLog(allocator: Allocator, log: EventLog, sig: EventSignature) ![]abi_encoding.AbiValue {
     // Decode non-indexed parameters from data first
-    var data_types = std.array_list.AlignedManaged(abi_encoding.AbiType, null).init(allocator);
-    defer data_types.deinit();
+    var data_types = std.ArrayList(abi_encoding.AbiType).empty;
+    defer data_types.deinit(allocator);
     for (sig.inputs) |input| {
-        if (!input.indexed) try data_types.append(input.type);
+        if (!input.indexed) try data_types.append(allocator, input.type);
     }
 
     const data_values: []abi_encoding.AbiValue = if (data_types.items.len > 0)
@@ -55,14 +69,23 @@ pub fn parseEventLog(allocator: Allocator, log: EventLog, sig: EventSignature) !
     else
         &[_]abi_encoding.AbiValue{};
     defer if (data_types.items.len > 0) allocator.free(data_values);
+    // data_values[data_index..] are still owned here; earlier ones moved into result.
+    var data_index: usize = 0;
+    errdefer for (data_values[data_index..]) |value| abi_encoding.freeAbiValue(allocator, value);
+
+    var result = std.ArrayList(abi_encoding.AbiValue).empty;
+    errdefer {
+        for (result.items) |value| abi_encoding.freeAbiValue(allocator, value);
+        result.deinit(allocator);
+    }
+    try result.ensureTotalCapacity(allocator, sig.inputs.len);
 
     // Emit values in signature order; indexed values missing from topics are omitted
     var topic_index: usize = 1; // Skip topic0 (event signature)
-    var data_index: usize = 0;
     for (sig.inputs) |input| {
         if (!input.indexed) {
             if (data_index < data_values.len) {
-                try result.append(data_values[data_index]);
+                result.appendAssumeCapacity(data_values[data_index]);
                 data_index += 1;
             }
             continue;
@@ -70,35 +93,17 @@ pub fn parseEventLog(allocator: Allocator, log: EventLog, sig: EventSignature) !
         if (topic_index >= log.topics.len) continue;
         const topic = &log.topics[topic_index];
         topic_index += 1;
-
-        // For indexed parameters, decode based on type
-        switch (input.type) {
-            .address => {
-                var addr: Address = undefined;
-                @memcpy(&addr.bytes, topic[12..32]);
-                try result.append(abi_encoding.addressValue(addr));
-            },
-            .uint256 => {
-                try result.append(abi_encoding.uint256_value(hash.toU256(topic.*)));
-            },
-            .string, .bytes => {
-                // Dynamic types are hashed when indexed; the topic holds keccak256 of the value
-                try result.append(abi_encoding.bytesValue(topic[0..]));
-            },
-            else => {
-                // Handle other types as needed
-                try result.append(abi_encoding.uint256_value(0));
-            },
-        }
+        result.appendAssumeCapacity(try indexedValue(allocator, input.type, topic));
     }
 
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
-// Helper function to filter logs by topics
-pub fn filterLogsByTopics(logs: []const EventLog, filter_topics: []const ?Hash) []const EventLog {
-    var matches = std.array_list.AlignedManaged(EventLog, null).init(std.heap.page_allocator);
-    defer matches.deinit();
+/// Return the logs whose topics match `filter_topics` (null matches any topic).
+/// Caller owns the returned slice and frees it with `allocator`.
+pub fn filterLogsByTopics(allocator: Allocator, logs: []const EventLog, filter_topics: []const ?Hash) ![]EventLog {
+    var matches = std.ArrayList(EventLog).empty;
+    errdefer matches.deinit(allocator);
 
     for (logs) |log| {
         var match = true;
@@ -112,12 +117,10 @@ pub fn filterLogsByTopics(logs: []const EventLog, filter_topics: []const ?Hash) 
             }
         }
 
-        if (match) {
-            matches.append(log) catch continue;
-        }
+        if (match) try matches.append(allocator, log);
     }
 
-    return matches.toOwnedSlice() catch &[_]EventLog{};
+    return matches.toOwnedSlice(allocator);
 }
 
 // Tests
@@ -165,7 +168,7 @@ test "parse event log with no indexed parameters" {
 
     // Parse the log
     const parsed = try parseEventLog(allocator, log, event_sig);
-    defer allocator.free(parsed);
+    defer abi_encoding.freeAbiValues(allocator, parsed);
 
     try testing.expectEqual(@as(usize, 3), parsed.len);
     try testing.expectEqualSlices(u8, &from_addr.bytes, &parsed[0].address.bytes);
@@ -222,7 +225,7 @@ test "parse event log with indexed parameters" {
 
     // Parse the log
     const parsed = try parseEventLog(allocator, log, event_sig);
-    defer allocator.free(parsed);
+    defer abi_encoding.freeAbiValues(allocator, parsed);
 
     try testing.expectEqual(@as(usize, 3), parsed.len);
     try testing.expectEqualSlices(u8, &from_addr.bytes, &parsed[0].address.bytes);
@@ -364,7 +367,7 @@ test "parse ERC20 Transfer event" {
     };
 
     const parsed = try parseEventLog(allocator, log, event_sig);
-    defer allocator.free(parsed);
+    defer abi_encoding.freeAbiValues(allocator, parsed);
 
     try testing.expectEqual(@as(usize, 3), parsed.len);
     try testing.expectEqualSlices(u8, &from_addr.bytes, &parsed[0].address.bytes);
@@ -420,7 +423,7 @@ test "parse event with multiple data parameters" {
     };
 
     const parsed = try parseEventLog(allocator, log, event_sig);
-    defer allocator.free(parsed);
+    defer abi_encoding.freeAbiValues(allocator, parsed);
 
     try testing.expectEqual(@as(usize, 6), parsed.len);
     try testing.expectEqualSlices(u8, &sender.bytes, &parsed[0].address.bytes);
@@ -472,7 +475,8 @@ test "filter logs by topics" {
     };
 
     const filter_topics = [_]?Hash{ topic0, from_topic };
-    const filtered = filterLogsByTopics(&logs, &filter_topics);
+    const filtered = try filterLogsByTopics(testing.allocator, &logs, &filter_topics);
+    defer testing.allocator.free(filtered);
 
     try testing.expectEqual(@as(usize, 2), filtered.len);
     try testing.expectEqual(@as(u64, 1), filtered[0].block_number.?);
@@ -618,6 +622,7 @@ pub fn sortLogs(allocator: Allocator, logs: []const EventLog) ![]EventLog {
 pub fn clone(allocator: Allocator, log: EventLog) !EventLog {
     // Copy topics
     const topics_copy = try allocator.alloc(Hash, log.topics.len);
+    errdefer allocator.free(topics_copy);
     @memcpy(topics_copy, log.topics);
 
     // Copy data
@@ -1229,7 +1234,7 @@ test "parse event with indexed uint256 in topic" {
     };
 
     const parsed = try parseEventLog(allocator, log, event_sig);
-    defer allocator.free(parsed);
+    defer abi_encoding.freeAbiValues(allocator, parsed);
 
     try testing.expectEqual(@as(usize, 2), parsed.len);
     try testing.expectEqual(old_value, parsed[0].uint256);
@@ -1284,7 +1289,7 @@ test "parse event with mixed parameter ordering" {
     };
 
     const parsed = try parseEventLog(allocator, log, event_sig);
-    defer allocator.free(parsed);
+    defer abi_encoding.freeAbiValues(allocator, parsed);
 
     try testing.expectEqual(@as(usize, 5), parsed.len);
     try testing.expectEqualSlices(u8, &addr1.bytes, &parsed[0].address.bytes);
@@ -1332,7 +1337,7 @@ test "parse event with indexed string cannot recover original value" {
     };
 
     const parsed = try parseEventLog(allocator, log, event_sig);
-    defer allocator.free(parsed);
+    defer abi_encoding.freeAbiValues(allocator, parsed);
 
     try testing.expectEqual(@as(usize, 2), parsed.len);
     // First value is the hash bytes, not the original string
@@ -1378,7 +1383,7 @@ test "parse event with indexed bytes type" {
     };
 
     const parsed = try parseEventLog(allocator, log, event_sig);
-    defer allocator.free(parsed);
+    defer abi_encoding.freeAbiValues(allocator, parsed);
 
     try testing.expectEqual(@as(usize, 2), parsed.len);
     // First value is the hash bytes, not the original data
@@ -1428,7 +1433,7 @@ test "parse event with missing topics returns incomplete data" {
     };
 
     const parsed = try parseEventLog(allocator, log, event_sig);
-    defer allocator.free(parsed);
+    defer abi_encoding.freeAbiValues(allocator, parsed);
 
     // Should only have 2 values (from and value), missing 'to'
     try testing.expectEqual(@as(usize, 2), parsed.len);
@@ -1475,7 +1480,7 @@ test "parse event with empty data and all indexed parameters" {
     };
 
     const parsed = try parseEventLog(allocator, log, event_sig);
-    defer allocator.free(parsed);
+    defer abi_encoding.freeAbiValues(allocator, parsed);
 
     try testing.expectEqual(@as(usize, 3), parsed.len);
     try testing.expectEqualSlices(u8, &addr1.bytes, &parsed[0].address.bytes);
@@ -1526,7 +1531,7 @@ test "parse event with zero address and zero value" {
     };
 
     const parsed = try parseEventLog(allocator, log, event_sig);
-    defer allocator.free(parsed);
+    defer abi_encoding.freeAbiValues(allocator, parsed);
 
     try testing.expectEqual(@as(usize, 3), parsed.len);
     try testing.expectEqualSlices(u8, &zero_addr.bytes, &parsed[0].address.bytes);
@@ -1563,7 +1568,7 @@ test "parse event with maximum uint256 value" {
     };
 
     const parsed = try parseEventLog(allocator, log, event_sig);
-    defer allocator.free(parsed);
+    defer abi_encoding.freeAbiValues(allocator, parsed);
 
     try testing.expectEqual(@as(usize, 1), parsed.len);
     try testing.expectEqual(max_value, parsed[0].uint256);
@@ -1592,7 +1597,86 @@ test "parse event with only signature topic" {
     };
 
     const parsed = try parseEventLog(allocator, log, event_sig);
-    defer allocator.free(parsed);
+    defer abi_encoding.freeAbiValues(allocator, parsed);
 
     try testing.expectEqual(@as(usize, 0), parsed.len);
+}
+
+fn ownedStringsSig() EventSignature {
+    return .{
+        .name = "Named",
+        .inputs = &[_]EventInput{
+            .{ .name = "label", .type = .string, .indexed = true },
+            .{ .name = "note", .type = .string, .indexed = false },
+            .{ .name = "blob", .type = .bytes, .indexed = false },
+        },
+    };
+}
+
+test "parseEventLog returns uniformly owned values freed by freeAbiValues" {
+    const allocator = testing.allocator;
+    const data = try abi_encoding.encodeAbiParameters(allocator, &.{
+        abi_encoding.stringValue("hi"),
+        abi_encoding.bytesValue(&[_]u8{ 0xde, 0xad }),
+    });
+    defer allocator.free(data);
+    // Topics live in caller memory: freeAbiValues must never free them.
+    const topics = try allocator.alloc(Hash, 2);
+    defer allocator.free(topics);
+    topics[0] = @splat(0x11);
+    topics[1] = @splat(0x22);
+    const log = EventLog{ .address = Address.ZERO, .topics = topics, .data = data, .block_number = null, .transaction_hash = null, .transaction_index = null, .log_index = null, .removed = false };
+
+    const parsed = try parseEventLog(allocator, log, ownedStringsSig());
+    defer abi_encoding.freeAbiValues(allocator, parsed);
+
+    try testing.expectEqual(@as(usize, 3), parsed.len);
+    try testing.expectEqualSlices(u8, &topics[1], parsed[0].bytes);
+    try testing.expect(parsed[0].bytes.ptr != @as([*]const u8, &topics[1]));
+    try testing.expectEqualStrings("hi", parsed[1].string);
+    try testing.expectEqualSlices(u8, &[_]u8{ 0xde, 0xad }, parsed[2].bytes);
+}
+
+test "parseEventLog leaks nothing under allocation failure" {
+    const data = try abi_encoding.encodeAbiParameters(testing.allocator, &.{
+        abi_encoding.stringValue("hi"),
+        abi_encoding.bytesValue(&[_]u8{ 0xde, 0xad }),
+    });
+    defer testing.allocator.free(data);
+    const topics = [_]Hash{ @splat(0x11), @splat(0x22) };
+    const log = EventLog{ .address = Address.ZERO, .topics = &topics, .data = data, .block_number = null, .transaction_hash = null, .transaction_index = null, .log_index = null, .removed = false };
+
+    try testing.checkAllAllocationFailures(testing.allocator, struct {
+        fn run(allocator: Allocator, l: EventLog) !void {
+            const parsed = try parseEventLog(allocator, l, ownedStringsSig());
+            abi_encoding.freeAbiValues(allocator, parsed);
+        }
+    }.run, .{log});
+}
+
+test "clone leaks nothing under allocation failure" {
+    const topics = [_]Hash{@splat(0x33)};
+    const data = [_]u8{ 0x01, 0x02 };
+    const log = EventLog{ .address = Address.ZERO, .topics = &topics, .data = &data, .block_number = 1, .transaction_hash = null, .transaction_index = null, .log_index = null, .removed = false };
+
+    try testing.checkAllAllocationFailures(testing.allocator, struct {
+        fn run(allocator: Allocator, l: EventLog) !void {
+            const copy = try clone(allocator, l);
+            allocator.free(copy.topics);
+            allocator.free(copy.data);
+        }
+    }.run, .{log});
+}
+
+test "filterLogsByTopics allocates from the caller allocator and propagates OOM" {
+    const topic0: Hash = @splat(0x44);
+    const logs = [_]EventLog{.{ .address = Address.ZERO, .topics = &[_]Hash{topic0}, .data = &.{}, .block_number = 1, .transaction_hash = null, .transaction_index = null, .log_index = null, .removed = false }};
+    const filter = [_]?Hash{topic0};
+
+    const matched = try filterLogsByTopics(testing.allocator, &logs, &filter);
+    defer testing.allocator.free(matched);
+    try testing.expectEqual(@as(usize, 1), matched.len);
+
+    var failing = testing.FailingAllocator.init(testing.allocator, .{ .fail_index = 0 });
+    try testing.expectError(error.OutOfMemory, filterLogsByTopics(failing.allocator(), &logs, &filter));
 }

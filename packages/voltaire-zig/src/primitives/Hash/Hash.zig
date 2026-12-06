@@ -428,16 +428,17 @@ test "keccak256String - same as keccak256" {
     try std.testing.expect(equals(&hash1, &hash2));
 }
 
-/// Compute Keccak256 hash of hex string
-pub fn keccak256Hex(hex: []const u8) !Hash {
-    const bytes = try Hex.hexToBytes(std.testing.allocator, hex);
-    defer std.testing.allocator.free(bytes);
+/// Compute Keccak256 hash of hex string.
+/// `allocator` holds the decoded bytes only for the duration of the call.
+pub fn keccak256Hex(allocator: std.mem.Allocator, hex: []const u8) !Hash {
+    const bytes = try Hex.hexToBytes(allocator, hex);
+    defer allocator.free(bytes);
     return keccak256(bytes);
 }
 
 test "keccak256Hex - valid hex" {
     const hex = "0xaabbccdd";
-    const hash = try keccak256Hex(hex);
+    const hash = try keccak256Hex(std.testing.allocator, hex);
 
     // Verify by converting hex to bytes and hashing
     const bytes = try Hex.hexToBytes(std.testing.allocator, hex);
@@ -590,4 +591,16 @@ test "merkleRoot - four hashes (even)" {
     const expected = try concat(std.testing.allocator, &final_pair);
 
     try std.testing.expect(equals(&root, &expected));
+}
+
+test "keccak256Hex - uses the caller's allocator" {
+    // A production function must not route allocations through std.testing.allocator.
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    try std.testing.expectError(error.OutOfMemory, keccak256Hex(failing.allocator(), "0xaabbccdd"));
+
+    var counting = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    const hash = try keccak256Hex(counting.allocator(), "0xaabbccdd");
+    try std.testing.expectEqual(@as(usize, 1), counting.allocations);
+    try std.testing.expectEqual(counting.allocated_bytes, counting.freed_bytes);
+    try std.testing.expect(equals(&hash, &keccak256(&[_]u8{ 0xaa, 0xbb, 0xcc, 0xdd })));
 }

@@ -527,11 +527,9 @@ fn memoryWordsCost(words: u64) u128 {
 /// ## Formula
 /// word_count = ceil(bytes / 32) = (bytes + 31) / 32
 pub inline fn wordCount(bytes: usize) usize {
-    // Handle potential overflow when adding 31
-    if (bytes > std.math.maxInt(usize) - 31) {
-        return std.math.maxInt(usize) / 32;
-    }
-    return (bytes + 31) / 32;
+    // Exact ceil(bytes / 32) for every usize: no `bytes + 31` that could wrap.
+    // (verify/smt word_count_exact_ceiling)
+    return bytes / 32 + @intFromBool(bytes % 32 != 0);
 }
 
 // ============================================================================
@@ -887,7 +885,18 @@ test "wordCount edge cases" {
 
     const overflow_bytes = std.math.maxInt(usize);
     const overflow_words = wordCount(overflow_bytes);
-    try testing.expectEqual(std.math.maxInt(usize) / 32, overflow_words);
+    try testing.expectEqual(std.math.maxInt(usize) / 32 + 1, overflow_words);
+}
+
+test "wordCount is the exact ceiling for the top 64 usize values" {
+    // Regression: the old overflow guard returned maxInt(usize) / 32 for every
+    // bytes > maxInt(usize) - 31, one word short of ceil(bytes / 32).
+    var bytes: usize = std.math.maxInt(usize) - 63;
+    while (true) : (bytes += 1) {
+        const exact: u128 = (@as(u128, bytes) + 31) / 32;
+        try testing.expectEqual(exact, @as(u128, wordCount(bytes)));
+        if (bytes == std.math.maxInt(usize)) break;
+    }
 }
 
 // ============================================================================

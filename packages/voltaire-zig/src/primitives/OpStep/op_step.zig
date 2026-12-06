@@ -206,24 +206,35 @@ pub const OpStep = struct {
         const parsed = try json.parseFromSlice(json.Value, allocator, json_str, .{});
         defer parsed.deinit();
 
+        if (parsed.value != .object) return error.InvalidJson;
         const obj = parsed.value.object;
 
-        const pc: u64 = @intCast(obj.get("pc").?.integer);
-        const op_byte: u8 = @intCast(obj.get("op").?.integer);
-        const op: Opcode = @fromBackingInt(@intCast(op_byte));
-        const gas: u64 = @intCast(obj.get("gas").?.integer);
-        const gas_cost: u64 = @intCast(obj.get("gasCost").?.integer);
-        const depth: u32 = @intCast(obj.get("depth").?.integer);
+        const pc = try jsonInt(obj, "pc", u64);
+        const op_byte = try jsonInt(obj, "op", u8);
+        if (!Opcode.isValid(op_byte)) return error.InvalidOpcode;
+        const op: Opcode = @fromBackingInt(op_byte);
+        const gas = try jsonInt(obj, "gas", u64);
+        const gas_cost = try jsonInt(obj, "gasCost", u64);
+        const depth = try jsonInt(obj, "depth", u32);
 
         var result = Self.from(pc, op, gas, gas_cost, depth);
 
         if (obj.get("error")) |err_val| {
-            if (err_val != .null) {
-                result.err = try allocator.dupe(u8, err_val.string);
+            switch (err_val) {
+                .null => {},
+                .string => |msg| result.err = try allocator.dupe(u8, msg),
+                else => return error.InvalidJson,
             }
         }
 
         return result;
+    }
+
+    /// Required integer field of an untrusted JSON object, range-checked into `T`.
+    fn jsonInt(obj: json.ObjectMap, key: []const u8, comptime T: type) !T {
+        const value = obj.get(key) orelse return error.InvalidJson;
+        if (value != .integer) return error.InvalidJson;
+        return std.math.cast(T, value.integer) orelse error.InvalidJson;
     }
 };
 
@@ -319,4 +330,21 @@ test "OpStep: JSON roundtrip" {
     try testing.expectEqual(step.gas, decoded.gas);
     try testing.expectEqual(step.gas_cost, decoded.gas_cost);
     try testing.expectEqual(step.depth, decoded.depth);
+}
+
+test "OpStep: fromJson rejects malformed JSON with errors" {
+    const allocator = testing.allocator;
+    try testing.expectError(error.InvalidJson, OpStep.fromJson(allocator, "[]"));
+    try testing.expectError(error.InvalidJson, OpStep.fromJson(allocator, "{\"op\":1,\"gas\":0,\"gasCost\":0,\"depth\":0}"));
+    try testing.expectError(error.InvalidJson, OpStep.fromJson(allocator, "{\"pc\":-1,\"op\":1,\"gas\":0,\"gasCost\":0,\"depth\":0}"));
+    try testing.expectError(error.InvalidJson, OpStep.fromJson(allocator, "{\"pc\":0,\"op\":256,\"gas\":0,\"gasCost\":0,\"depth\":0}"));
+    try testing.expectError(error.InvalidJson, OpStep.fromJson(allocator, "{\"pc\":0,\"op\":1,\"gas\":\"1\",\"gasCost\":0,\"depth\":0}"));
+    try testing.expectError(error.InvalidJson, OpStep.fromJson(allocator, "{\"pc\":0,\"op\":1,\"gas\":0,\"gasCost\":0,\"depth\":4294967296}"));
+    try testing.expectError(error.InvalidJson, OpStep.fromJson(allocator, "{\"pc\":0,\"op\":1,\"gas\":0,\"gasCost\":0,\"depth\":0,\"error\":7}"));
+    // 0x0c is not a defined opcode.
+    try testing.expectError(error.InvalidOpcode, OpStep.fromJson(allocator, "{\"pc\":0,\"op\":12,\"gas\":0,\"gasCost\":0,\"depth\":0}"));
+
+    const step = try OpStep.fromJson(allocator, "{\"pc\":0,\"op\":1,\"gas\":0,\"gasCost\":0,\"depth\":0,\"error\":\"oops\"}");
+    defer allocator.free(step.err.?);
+    try testing.expectEqualStrings("oops", step.err.?);
 }

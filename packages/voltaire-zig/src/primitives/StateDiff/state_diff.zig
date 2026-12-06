@@ -33,7 +33,8 @@ pub const NonceChange = struct {
     to: ?u64 = null,
 };
 
-/// Code change (before/after)
+/// Code change (before/after). Inside a StateDiff both slices are owned by
+/// the diff (setCodeChange copies them) and freed by AccountDiff.deinit.
 pub const CodeChange = struct {
     from: ?[]const u8 = null,
     to: ?[]const u8 = null,
@@ -59,6 +60,7 @@ pub const AccountDiff = struct {
     }
 
     pub fn deinit(self: *AccountDiff) void {
+        freeCode(self.storage.allocator, self.code);
         self.storage.deinit();
     }
 
@@ -152,10 +154,21 @@ pub fn setNonceChange(diff: *StateDiff, address: Address.Address, from: ?u64, to
     account.nonce = .{ .from = from, .to = to };
 }
 
-/// Set code change for an address
+/// Set code change for an address. `from` and `to` are copied; the diff owns
+/// the copies and frees them in deinit (or when the code change is replaced).
 pub fn setCodeChange(diff: *StateDiff, address: Address.Address, from: ?[]const u8, to: ?[]const u8) !void {
     const account = try ensureAccount(diff, address);
-    account.code = .{ .from = from, .to = to };
+    const owned_from: ?[]u8 = if (from) |f| try diff.allocator.dupe(u8, f) else null;
+    errdefer if (owned_from) |f| diff.allocator.free(f);
+    const owned_to: ?[]u8 = if (to) |t| try diff.allocator.dupe(u8, t) else null;
+    freeCode(diff.allocator, account.code);
+    account.code = .{ .from = owned_from, .to = owned_to };
+}
+
+fn freeCode(allocator: std.mem.Allocator, code: ?CodeChange) void {
+    const c = code orelse return;
+    if (c.from) |f| allocator.free(f);
+    if (c.to) |t| allocator.free(t);
 }
 
 /// Set storage change for an address
@@ -211,170 +224,151 @@ const Hex = @import("../Hex/Hex.zig");
 
 /// Parse prestateTracer diffMode output
 /// Format: { "pre": { addr: {...} }, "post": { addr: {...} } }
+/// Malformed shapes (missing pre/post, wrong JSON types, negative or
+/// oversized nonces) return error.InvalidJson.
 pub fn fromPrestateJson(allocator: std.mem.Allocator, json_str: []const u8) !StateDiff {
     const parsed = try json.parseFromSlice(json.Value, allocator, json_str, .{});
     defer parsed.deinit();
 
-    const obj = parsed.value.object;
+    const obj = try jsonObject(parsed.value);
+    const pre = try jsonObject(obj.get("pre") orelse return error.InvalidJson);
+    const post = try jsonObject(obj.get("post") orelse return error.InvalidJson);
+
     var diff = init(allocator);
     errdefer diff.deinit();
 
-    const pre = obj.get("pre").?.object;
-    const post = obj.get("post").?.object;
-
-    // Process pre-state (before values)
+    // Pre-state accounts: before values, with after values from post
     var pre_it = pre.iterator();
     while (pre_it.next()) |entry| {
-        const addr_hex = entry.key_ptr.*;
-        const account_obj = entry.value_ptr.object;
-
-        var addr_bytes: [20]u8 = undefined;
-        addr_bytes = try Hex.hexToBytesFixed(20, addr_hex);
-        const address = Address.Address{ .bytes = addr_bytes };
-
-        // Balance
-        if (account_obj.get("balance")) |bal| {
-            const bal_hex = bal.string;
-            const from_balance = try parseHexU256(bal_hex);
-            const to_balance = if (post.get(addr_hex)) |p| blk: {
-                if (p.object.get("balance")) |pb| {
-                    break :blk try parseHexU256(pb.string);
-                }
-                break :blk from_balance; // unchanged
-            } else null; // deleted
-            try setBalanceChange(&diff, address, from_balance, to_balance);
-        }
-
-        // Nonce
-        if (account_obj.get("nonce")) |n| {
-            const from_nonce: u64 = @intCast(n.integer);
-            const to_nonce: ?u64 = if (post.get(addr_hex)) |p| blk: {
-                if (p.object.get("nonce")) |pn| {
-                    break :blk @intCast(pn.integer);
-                }
-                break :blk from_nonce; // unchanged
-            } else null; // deleted
-            try setNonceChange(&diff, address, from_nonce, to_nonce);
-        }
-
-        // Code
-        if (account_obj.get("code")) |c| {
-            const from_code = try Hex.hexToBytes(allocator, c.string);
-            const to_code: ?[]const u8 = if (post.get(addr_hex)) |p| blk: {
-                if (p.object.get("code")) |pc| {
-                    break :blk try Hex.hexToBytes(allocator, pc.string);
-                }
-                break :blk from_code; // unchanged
-            } else null; // deleted
-            try setCodeChange(&diff, address, from_code, to_code);
-        }
-
-        // Storage
-        if (account_obj.get("storage")) |s| {
-            var storage_it = s.object.iterator();
-            while (storage_it.next()) |storage_entry| {
-                const slot_hex = storage_entry.key_ptr.*;
-                const from_val_hex = storage_entry.value_ptr.string;
-
-                var slot: [32]u8 = undefined;
-                slot = try Hex.hexToBytesFixed(32, slot_hex);
-
-                var from_val: [32]u8 = undefined;
-                from_val = try Hex.hexToBytesFixed(32, from_val_hex);
-
-                var to_val: ?[32]u8 = null;
-                if (post.get(addr_hex)) |p| {
-                    if (p.object.get("storage")) |ps| {
-                        if (ps.object.get(slot_hex)) |pv| {
-                            to_val = try Hex.hexToBytesFixed(32, pv.string);
-                        }
-                    }
-                }
-
-                try setStorageChange(&diff, address, slot, from_val, to_val);
-            }
-        }
+        const post_account: ?json.ObjectMap = if (post.get(entry.key_ptr.*)) |p| try jsonObject(p) else null;
+        try applyPreAccount(&diff, entry.key_ptr.*, try jsonObject(entry.value_ptr.*), post_account);
     }
 
-    // Process post-state for new accounts/slots (not in pre)
+    // Post-state: new slots of existing accounts, and new accounts
     var post_it = post.iterator();
     while (post_it.next()) |entry| {
-        const addr_hex = entry.key_ptr.*;
-        const account_obj = entry.value_ptr.object;
-
-        // Skip if already processed in pre
-        if (pre.contains(addr_hex)) {
-            // Check for new storage slots
-            if (account_obj.get("storage")) |s| {
-                const pre_account = pre.get(addr_hex).?.object;
-                const pre_storage = pre_account.get("storage");
-
-                var storage_it = s.object.iterator();
-                while (storage_it.next()) |storage_entry| {
-                    const slot_hex = storage_entry.key_ptr.*;
-
-                    // Skip if slot existed in pre
-                    if (pre_storage) |ps| {
-                        if (ps.object.contains(slot_hex)) continue;
-                    }
-
-                    var addr_bytes: [20]u8 = undefined;
-                    addr_bytes = try Hex.hexToBytesFixed(20, addr_hex);
-                    const address = Address.Address{ .bytes = addr_bytes };
-
-                    var slot: [32]u8 = undefined;
-                    slot = try Hex.hexToBytesFixed(32, slot_hex);
-
-                    var to_val: [32]u8 = undefined;
-                    to_val = try Hex.hexToBytesFixed(32, storage_entry.value_ptr.string);
-
-                    try setStorageChange(&diff, address, slot, null, to_val);
-                }
-            }
-            continue;
-        }
-
-        // New account (not in pre)
-        var addr_bytes: [20]u8 = undefined;
-        addr_bytes = try Hex.hexToBytesFixed(20, addr_hex);
-        const address = Address.Address{ .bytes = addr_bytes };
-
-        if (account_obj.get("balance")) |bal| {
-            const to_balance = try parseHexU256(bal.string);
-            try setBalanceChange(&diff, address, null, to_balance);
-        }
-
-        if (account_obj.get("nonce")) |n| {
-            const to_nonce: u64 = @intCast(n.integer);
-            try setNonceChange(&diff, address, null, to_nonce);
-        }
-
-        if (account_obj.get("code")) |c| {
-            const to_code = try Hex.hexToBytes(allocator, c.string);
-            try setCodeChange(&diff, address, null, to_code);
-        }
-
-        if (account_obj.get("storage")) |s| {
-            var storage_it = s.object.iterator();
-            while (storage_it.next()) |storage_entry| {
-                const slot_hex = storage_entry.key_ptr.*;
-                const to_val_hex = storage_entry.value_ptr.string;
-
-                var slot: [32]u8 = undefined;
-                slot = try Hex.hexToBytesFixed(32, slot_hex);
-
-                var to_val: [32]u8 = undefined;
-                to_val = try Hex.hexToBytesFixed(32, to_val_hex);
-
-                try setStorageChange(&diff, address, slot, null, to_val);
-            }
+        const account = try jsonObject(entry.value_ptr.*);
+        if (pre.get(entry.key_ptr.*)) |p| {
+            try applyNewSlots(&diff, entry.key_ptr.*, account, try jsonObject(p));
+        } else {
+            try applyNewAccount(&diff, entry.key_ptr.*, account);
         }
     }
 
     return diff;
 }
 
-/// Parse hex string to u256
+fn jsonObject(value: json.Value) !json.ObjectMap {
+    return switch (value) {
+        .object => |o| o,
+        else => error.InvalidJson,
+    };
+}
+
+fn jsonString(value: json.Value) ![]const u8 {
+    return switch (value) {
+        .string => |str| str,
+        else => error.InvalidJson,
+    };
+}
+
+fn jsonNonce(value: json.Value) !u64 {
+    return switch (value) {
+        .integer => |i| std.math.cast(u64, i) orelse error.InvalidJson,
+        else => error.InvalidJson,
+    };
+}
+
+fn parseAddress(addr_hex: []const u8) !Address.Address {
+    return .{ .bytes = try Hex.hexToBytesFixed(20, addr_hex) };
+}
+
+/// Record one pre-state account. A post entry without a field means the field
+/// is unchanged; a missing post account means the account was deleted.
+fn applyPreAccount(diff: *StateDiff, addr_hex: []const u8, account: json.ObjectMap, post_account: ?json.ObjectMap) !void {
+    const address = try parseAddress(addr_hex);
+
+    if (account.get("balance")) |bal| {
+        const from = try parseHexU256(try jsonString(bal));
+        const to: ?u256 = if (post_account) |p| (if (p.get("balance")) |pb| try parseHexU256(try jsonString(pb)) else from) else null;
+        try setBalanceChange(diff, address, from, to);
+    }
+
+    if (account.get("nonce")) |n| {
+        const from = try jsonNonce(n);
+        const to: ?u64 = if (post_account) |p| (if (p.get("nonce")) |pn| try jsonNonce(pn) else from) else null;
+        try setNonceChange(diff, address, from, to);
+    }
+
+    if (account.get("code")) |c| {
+        const from = try Hex.hexToBytes(diff.allocator, try jsonString(c));
+        defer diff.allocator.free(from);
+        const post_code: ?[]u8 = if (post_account) |p| (if (p.get("code")) |pc| try Hex.hexToBytes(diff.allocator, try jsonString(pc)) else null) else null;
+        defer if (post_code) |pc| diff.allocator.free(pc);
+        const to: ?[]const u8 = if (post_account == null) null else (post_code orelse from);
+        try setCodeChange(diff, address, from, to);
+    }
+
+    if (account.get("storage")) |storage| {
+        const post_storage: ?json.ObjectMap = if (post_account) |p| (if (p.get("storage")) |ps| try jsonObject(ps) else null) else null;
+        const slots = try jsonObject(storage);
+        var it = slots.iterator();
+        while (it.next()) |entry| {
+            const slot = try Hex.hexToBytesFixed(32, entry.key_ptr.*);
+            const from = try Hex.hexToBytesFixed(32, try jsonString(entry.value_ptr.*));
+            const to: ?[32]u8 = if (post_storage) |ps| (if (ps.get(entry.key_ptr.*)) |pv| try Hex.hexToBytesFixed(32, try jsonString(pv)) else null) else null;
+            try setStorageChange(diff, address, slot, from, to);
+        }
+    }
+}
+
+/// Record post-state slots of a pre-existing account that were absent in pre.
+fn applyNewSlots(diff: *StateDiff, addr_hex: []const u8, account: json.ObjectMap, pre_account: json.ObjectMap) !void {
+    const storage = try jsonObject(account.get("storage") orelse return);
+    const pre_storage: ?json.ObjectMap = if (pre_account.get("storage")) |ps| try jsonObject(ps) else null;
+    const address = try parseAddress(addr_hex);
+
+    var it = storage.iterator();
+    while (it.next()) |entry| {
+        if (pre_storage) |ps| {
+            if (ps.contains(entry.key_ptr.*)) continue;
+        }
+        const slot = try Hex.hexToBytesFixed(32, entry.key_ptr.*);
+        const to = try Hex.hexToBytesFixed(32, try jsonString(entry.value_ptr.*));
+        try setStorageChange(diff, address, slot, null, to);
+    }
+}
+
+/// Record an account that only exists in post (created by the transaction).
+fn applyNewAccount(diff: *StateDiff, addr_hex: []const u8, account: json.ObjectMap) !void {
+    const address = try parseAddress(addr_hex);
+
+    if (account.get("balance")) |bal| {
+        try setBalanceChange(diff, address, null, try parseHexU256(try jsonString(bal)));
+    }
+
+    if (account.get("nonce")) |n| {
+        try setNonceChange(diff, address, null, try jsonNonce(n));
+    }
+
+    if (account.get("code")) |c| {
+        const code = try Hex.hexToBytes(diff.allocator, try jsonString(c));
+        defer diff.allocator.free(code);
+        try setCodeChange(diff, address, null, code);
+    }
+
+    if (account.get("storage")) |storage| {
+        const slots = try jsonObject(storage);
+        var it = slots.iterator();
+        while (it.next()) |entry| {
+            const slot = try Hex.hexToBytesFixed(32, entry.key_ptr.*);
+            const to = try Hex.hexToBytesFixed(32, try jsonString(entry.value_ptr.*));
+            try setStorageChange(diff, address, slot, null, to);
+        }
+    }
+}
+
+/// Parse hex string to u256. More than 256 bits of value is error.Overflow.
 fn parseHexU256(hex: []const u8) !u256 {
     const start: usize = if (hex.len >= 2 and hex[0] == '0' and (hex[1] == 'x' or hex[1] == 'X')) 2 else 0;
     var result: u256 = 0;
@@ -385,7 +379,7 @@ fn parseHexU256(hex: []const u8) !u256 {
             'A'...'F' => c - 'A' + 10,
             else => return error.InvalidHexCharacter,
         };
-        result = result * 16 + digit;
+        result = try std.math.add(u256, try std.math.mul(u256, result, 16), digit);
     }
     return result;
 }
@@ -927,4 +921,84 @@ test "parseHexU256 parses various formats" {
     try std.testing.expectEqual(@as(u256, 255), try parseHexU256("0xFF"));
     try std.testing.expectEqual(@as(u256, 4096), try parseHexU256("0x1000"));
     try std.testing.expectEqual(@as(u256, 0x7a48429e177130a), try parseHexU256("0x7a48429e177130a"));
+}
+
+test "StateDiff.fromPrestateJson frees code buffers on deinit" {
+    // Regression: code buffers from hexToBytes were stored in AccountDiff.code
+    // but never freed, so every account with code leaked one or two buffers.
+    const json_input =
+        \\{"pre":{"0x00000000000000000000000000000000000000aa":{"code":"0x6000"},
+        \\"0x00000000000000000000000000000000000000bb":{"code":"0x6001"}},
+        \\"post":{"0x00000000000000000000000000000000000000aa":{"code":"0x600060"},
+        \\"0x00000000000000000000000000000000000000bb":{"balance":"0x1"},
+        \\"0x00000000000000000000000000000000000000cc":{"code":"0xfe"}}}
+    ;
+    var diff = try fromPrestateJson(std.testing.allocator, json_input);
+    defer diff.deinit();
+
+    const changed = getAccount(&diff, try parseAddress("0x00000000000000000000000000000000000000aa")).?;
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0x60, 0x00 }, changed.code.?.from.?);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0x60, 0x00, 0x60 }, changed.code.?.to.?);
+    // Post without code: unchanged, so `to` equals `from` (separately owned)
+    const same = getAccount(&diff, try parseAddress("0x00000000000000000000000000000000000000bb")).?;
+    try std.testing.expectEqualSlices(u8, same.code.?.from.?, same.code.?.to.?);
+    const created = getAccount(&diff, try parseAddress("0x00000000000000000000000000000000000000cc")).?;
+    try std.testing.expect(created.code.?.from == null);
+    try std.testing.expectEqualSlices(u8, &[_]u8{0xfe}, created.code.?.to.?);
+}
+
+test "StateDiff.fromPrestateJson frees code when a later field fails" {
+    // A bad post code after a good pre code, and a bad storage value after
+    // stored code, must not leak (std.testing.allocator checks).
+    const allocator = std.testing.allocator;
+    try std.testing.expectError(error.InvalidHexCharacter, fromPrestateJson(allocator,
+        \\{"pre":{"0x00000000000000000000000000000000000000aa":{"code":"0x6000"}},"post":{"0x00000000000000000000000000000000000000aa":{"code":"0xzz"}}}
+    ));
+    try std.testing.expectError(error.InvalidJson, fromPrestateJson(allocator,
+        \\{"pre":{"0x00000000000000000000000000000000000000aa":{"code":"0x6000","storage":{"0x0000000000000000000000000000000000000000000000000000000000000001":5}}},"post":{}}
+    ));
+}
+
+fn prestateRoundTrip(allocator: std.mem.Allocator) !void {
+    var diff = try fromPrestateJson(allocator,
+        \\{"pre":{"0x00000000000000000000000000000000000000aa":{"balance":"0x1","nonce":1,"code":"0x6000","storage":{"0x0000000000000000000000000000000000000000000000000000000000000001":"0x0000000000000000000000000000000000000000000000000000000000000002"}}},
+        \\"post":{"0x00000000000000000000000000000000000000aa":{"code":"0x6001","storage":{"0x0000000000000000000000000000000000000000000000000000000000000003":"0x0000000000000000000000000000000000000000000000000000000000000004"}},
+        \\"0x00000000000000000000000000000000000000bb":{"code":"0xfe","nonce":0}}}
+    );
+    defer diff.deinit();
+    try std.testing.expectEqual(@as(usize, 2), accountCount(&diff));
+}
+
+test "StateDiff.fromPrestateJson releases everything at every allocation failure" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, prestateRoundTrip, .{});
+}
+
+test "StateDiff.fromPrestateJson rejects malformed shapes with an error" {
+    // Regression: unchecked `.?`, union-field reads and @intCast panicked
+    // (illegal behavior in ReleaseFast) on malformed tracer output.
+    const allocator = std.testing.allocator;
+    const cases = [_][]const u8{
+        "[]",
+        "{}",
+        "{\"pre\":{}}",
+        "{\"pre\":[],\"post\":{}}",
+        "{\"pre\":{\"0x00000000000000000000000000000000000000aa\":1},\"post\":{}}",
+        "{\"pre\":{\"0x00000000000000000000000000000000000000aa\":{\"balance\":1}},\"post\":{}}",
+        "{\"pre\":{\"0x00000000000000000000000000000000000000aa\":{\"nonce\":-1}},\"post\":{}}",
+        "{\"pre\":{\"0x00000000000000000000000000000000000000aa\":{\"nonce\":\"0x1\"}},\"post\":{}}",
+        "{\"pre\":{\"0x00000000000000000000000000000000000000aa\":{\"storage\":[]}},\"post\":{}}",
+        "{\"pre\":{},\"post\":{\"0x00000000000000000000000000000000000000aa\":{\"code\":7}}}",
+        "{\"pre\":{\"0x00000000000000000000000000000000000000aa\":{}},\"post\":{\"0x00000000000000000000000000000000000000aa\":{\"storage\":{\"0x0000000000000000000000000000000000000000000000000000000000000001\":5}}}}",
+    };
+    for (cases) |case| {
+        try std.testing.expectError(error.InvalidJson, fromPrestateJson(allocator, case));
+    }
+}
+
+test "parseHexU256 rejects values wider than 256 bits" {
+    // Regression: `result * 16 + digit` overflowed u256 on 65+ digit values.
+    const max = "0x".* ++ @as([64]u8, @splat('f'));
+    try std.testing.expectEqual(@as(u256, std.math.maxInt(u256)), try parseHexU256(&max));
+    try std.testing.expectError(error.Overflow, parseHexU256(&("0x1".* ++ @as([64]u8, @splat('0')))));
+    try std.testing.expectEqual(@as(u256, 1), try parseHexU256(&("0x".* ++ @as([70]u8, @splat('0')) ++ "1".*)));
 }

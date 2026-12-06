@@ -902,19 +902,29 @@ pub const Trie = struct {
 
     // Internal methods
 
-    /// Store a node and return its hash
+    /// Store a node and return its hash. Takes ownership of `node` on every
+    /// path, including errors.
+    ///
+    /// Stored nodes are never replaced: an equal hash means equal content, so
+    /// the incoming copy is freed and the existing node is kept. Callers
+    /// (split_leaf, split_extension) hold shallow copies of map nodes whose
+    /// slices must stay valid across nested store_node calls.
     fn store_node(self: *Trie, node: Node) ![32]u8 {
-        const hash = try hash_node(self.allocator, &node);
-        const hash_str = try hash_to_string(self.allocator, &hash);
-        errdefer self.allocator.free(hash_str);
+        var owned = node;
+        errdefer owned.deinit(self.allocator);
 
-        const gop = try self.nodes.getOrPut(hash_str);
+        const hash = try hash_node(self.allocator, &owned);
+        const hash_str = try hash_to_string(self.allocator, &hash);
+        const gop = self.nodes.getOrPut(hash_str) catch |err| {
+            self.allocator.free(hash_str);
+            return err;
+        };
         if (gop.found_existing) {
             self.allocator.free(hash_str);
-            var existing = gop.value_ptr.*;
-            existing.deinit(self.allocator);
+            owned.deinit(self.allocator);
+            return hash;
         }
-        gop.value_ptr.* = node;
+        gop.value_ptr.* = owned;
         return hash;
     }
 
@@ -968,40 +978,36 @@ pub const Trie = struct {
                     return try self.split_extension(ext, nibbles, value, common_prefix_len);
                 }
             },
-            .Branch => |branch| {
-                if (nibbles.len == 0) {
-                    // Update branch value
-                    var new_branch = try branch.clone(self.allocator);
-                    if (new_branch.value) |old_val| {
-                        self.allocator.free(old_val);
-                    }
-                    new_branch.value = try self.allocator.dupe(u8, value);
+            .Branch => |branch| return try self.insert_into_branch(branch, nibbles, value),
+        }
+    }
 
-                    const node = Node{ .Branch = new_branch };
-                    return try self.store_node(node);
-                }
+    /// Insert below a branch: update its value or descend into one child.
+    /// Explicit error set breaks the inferred-set loop with insert_at.
+    fn insert_into_branch(self: *Trie, branch: BranchNode, nibbles: []const u8, value: []const u8) TrieError![32]u8 {
+        var new_branch = try branch.clone(self.allocator);
+        {
+            // Owned here until store_node takes it below.
+            errdefer new_branch.deinit(self.allocator);
 
-                // Insert into appropriate child
+            if (nibbles.len == 0) {
+                const new_value = try self.allocator.dupe(u8, value);
+                if (new_branch.value) |old_val| self.allocator.free(old_val);
+                new_branch.value = new_value;
+            } else {
                 const nibble: u4 = @intCast(nibbles[0]);
                 const remaining = nibbles[1..];
-
-                var new_branch = try branch.clone(self.allocator);
-
                 if (new_branch.get_child(nibble)) |child_hash| {
                     const new_child_hash = try self.insert_at(child_hash, remaining, value);
                     new_branch.set_child(nibble, new_child_hash);
                 } else {
-                    // Create new leaf for this branch
                     const leaf = try LeafNode.init(self.allocator, remaining, value);
-                    const leaf_node = Node{ .Leaf = leaf };
-                    const leaf_hash = try self.store_node(leaf_node);
+                    const leaf_hash = try self.store_node(Node{ .Leaf = leaf });
                     new_branch.set_child(nibble, leaf_hash);
                 }
-
-                const node = Node{ .Branch = new_branch };
-                return try self.store_node(node);
-            },
+            }
         }
+        return try self.store_node(Node{ .Branch = new_branch });
     }
 
     /// Get value at a specific node
@@ -1169,15 +1175,20 @@ pub const Trie = struct {
             return collapsed;
         }
 
-        return try self.store_node(Node{ .Branch = new_branch.* });
+        // store_node owns the branch from here, even on error; clear the
+        // caller's copy so its errdefer does not free the value twice.
+        const owned = new_branch.*;
+        new_branch.value = null;
+        return try self.store_node(Node{ .Branch = owned });
     }
 
     /// Split a leaf node when inserting a divergent key
     fn split_leaf(self: *Trie, leaf: LeafNode, new_nibbles: []const u8, new_value: []const u8) ![32]u8 {
         const common_len = common_prefix_length(leaf.nibbles, new_nibbles);
 
-        // Create branch node
+        // Create branch node; owned here until store_node takes it below.
         var branch = BranchNode.init();
+        errdefer branch.deinit(self.allocator);
 
         if (common_len == leaf.nibbles.len) {
             // Existing leaf becomes branch value
@@ -1211,6 +1222,7 @@ pub const Trie = struct {
         }
 
         const branch_node = Node{ .Branch = branch };
+        branch.value = null; // store_node owns it now; disarm the errdefer
         const branch_hash = try self.store_node(branch_node);
 
         // If there's a common prefix, wrap in extension
@@ -1225,8 +1237,9 @@ pub const Trie = struct {
 
     /// Split an extension node
     fn split_extension(self: *Trie, ext: ExtensionNode, new_nibbles: []const u8, new_value: []const u8, common_len: usize) ![32]u8 {
-        // Create a branch at the split point
+        // Create a branch at the split point; owned here until store_node takes it.
         var branch = BranchNode.init();
+        errdefer branch.deinit(self.allocator);
 
         // Old extension continues
         if (ext.nibbles.len > common_len + 1) {
@@ -1250,6 +1263,7 @@ pub const Trie = struct {
         }
 
         const branch_node = Node{ .Branch = branch };
+        branch.value = null; // store_node owns it now; disarm the errdefer
         const branch_hash = try self.store_node(branch_node);
 
         // If there's a common prefix, wrap in extension
@@ -1297,6 +1311,38 @@ fn wrapRlpList(allocator: Allocator, items: []const []const u8) ![]u8 {
     return out.toOwnedSlice(allocator);
 }
 
+/// RLP-encode a branch node: 16 child references then the value.
+fn encodeBranch(allocator: Allocator, branch: *const BranchNode) ![]u8 {
+    const Rlp = @import("Rlp/Rlp.zig");
+
+    var list = std.ArrayList([]const u8).empty;
+    defer {
+        for (list.items) |item| {
+            allocator.free(item);
+        }
+        list.deinit(allocator);
+    }
+    // Reserve up front: a failed append would leak the encoded item.
+    try list.ensureTotalCapacity(allocator, 17);
+
+    // 16 children
+    for (0..16) |i| {
+        if (branch.get_child(@intCast(i))) |child_hash| {
+            list.appendAssumeCapacity(try Rlp.encode(allocator, &child_hash));
+        } else {
+            list.appendAssumeCapacity(try Rlp.encode(allocator, ""));
+        }
+    }
+
+    // Value
+    if (branch.value) |v| {
+        list.appendAssumeCapacity(try Rlp.encode(allocator, v));
+    } else {
+        list.appendAssumeCapacity(try Rlp.encode(allocator, ""));
+    }
+    return wrapRlpList(allocator, list.items);
+}
+
 /// Hash a node using canonical Ethereum RLP encoding + Keccak256
 fn hash_node(allocator: Allocator, node: *const Node) ![32]u8 {
     const Rlp = @import("Rlp/Rlp.zig");
@@ -1314,9 +1360,11 @@ fn hash_node(allocator: Allocator, node: *const Node) ![32]u8 {
                 }
                 list.deinit(allocator);
             }
+            // Reserve up front: a failed append would leak the encoded item.
+            try list.ensureTotalCapacity(allocator, 2);
 
-            try list.append(allocator, try Rlp.encode(allocator, path_encoded));
-            try list.append(allocator, try Rlp.encode(allocator, leaf.value));
+            list.appendAssumeCapacity(try Rlp.encode(allocator, path_encoded));
+            list.appendAssumeCapacity(try Rlp.encode(allocator, leaf.value));
 
             break :blk try wrapRlpList(allocator, list.items);
         },
@@ -1331,39 +1379,15 @@ fn hash_node(allocator: Allocator, node: *const Node) ![32]u8 {
                 }
                 list.deinit(allocator);
             }
+            // Reserve up front: a failed append would leak the encoded item.
+            try list.ensureTotalCapacity(allocator, 2);
 
-            try list.append(allocator, try Rlp.encode(allocator, path_encoded));
-            try list.append(allocator, try Rlp.encode(allocator, &ext.child_hash));
-
-            break :blk try wrapRlpList(allocator, list.items);
-        },
-        .Branch => |branch| blk: {
-            var list = std.ArrayList([]const u8).empty;
-            defer {
-                for (list.items) |item| {
-                    allocator.free(item);
-                }
-                list.deinit(allocator);
-            }
-
-            // 16 children
-            for (0..16) |i| {
-                if (branch.get_child(@intCast(i))) |child_hash| {
-                    try list.append(allocator, try Rlp.encode(allocator, &child_hash));
-                } else {
-                    try list.append(allocator, try Rlp.encode(allocator, ""));
-                }
-            }
-
-            // Value
-            if (branch.value) |v| {
-                try list.append(allocator, try Rlp.encode(allocator, v));
-            } else {
-                try list.append(allocator, try Rlp.encode(allocator, ""));
-            }
+            list.appendAssumeCapacity(try Rlp.encode(allocator, path_encoded));
+            list.appendAssumeCapacity(try Rlp.encode(allocator, &ext.child_hash));
 
             break :blk try wrapRlpList(allocator, list.items);
         },
+        .Branch => |*branch| try encodeBranch(allocator, branch),
     };
     defer allocator.free(encoded);
 
@@ -2177,4 +2201,61 @@ test "Trie - delete collapse: extension to extension produces canonical root" {
     defer fresh_one.deinit();
     try fresh_one.put(&[_]u8{ 0xAB, 0x12, 0x30 }, "deep1");
     try testing.expectEqual(fresh_one.root_hash().?, trie.root_hash().?);
+}
+
+test "Trie - split_leaf re-storing an identical leaf keeps borrowed nibbles valid" {
+    const testing = std.testing;
+    const allocator = testing.allocator;
+
+    // Root leaf is ([1,2], "v"). Inserting nibbles [1,3,1,2] splits it at
+    // common_len 1 and rebuilds the old leaf as ([1,2], "v"): same content,
+    // same hash as the root leaf that split_leaf still borrows from.
+    var trie = Trie.init(allocator);
+    defer trie.deinit();
+    try trie.put(&[_]u8{0x12}, "v");
+    try trie.put(&[_]u8{ 0x13, 0x12 }, "v");
+
+    try testing.expectEqualStrings("v", (try trie.get(&[_]u8{0x12})).?);
+    try testing.expectEqualStrings("v", (try trie.get(&[_]u8{ 0x13, 0x12 })).?);
+
+    // The root is order independent; the reverse order never re-stores an
+    // identical node.
+    var reverse = Trie.init(allocator);
+    defer reverse.deinit();
+    try reverse.put(&[_]u8{ 0x13, 0x12 }, "v");
+    try reverse.put(&[_]u8{0x12}, "v");
+    try testing.expectEqual(reverse.root_hash().?, trie.root_hash().?);
+}
+
+fn putDeleteAllNodeTypes(allocator: Allocator) !void {
+    var trie = Trie.init(allocator);
+    defer trie.deinit();
+
+    try trie.put(&[_]u8{ 0x01, 0x23, 0x45 }, "leaf1");
+    try trie.put(&[_]u8{ 0x01, 0x23, 0x46 }, "leaf2");
+    // Ends exactly at the extension split point: branch value.
+    try trie.put(&[_]u8{ 0x01, 0x23 }, "branch_value");
+    // Same key again: branch value update path.
+    try trie.put(&[_]u8{ 0x01, 0x23 }, "branch_value2");
+    try trie.put(&[_]u8{ 0x01, 0x24 }, "split_ext");
+    try trie.put(&[_]u8{ 0x02, 0x00 }, "another_leaf");
+    try trie.put(&[_]u8{ 0x01, 0x23, 0x45 }, "leaf1_updated");
+    // Leaf split where the old leaf becomes the branch value.
+    try trie.put(&[_]u8{ 0x02, 0x00, 0x01 }, "under_leaf");
+    try trie.put(&[_]u8{0x12}, "v");
+    try trie.put(&[_]u8{ 0x13, 0x12 }, "v");
+
+    try trie.delete(&[_]u8{ 0x02, 0x00 });
+    try trie.delete(&[_]u8{ 0x01, 0x23 });
+    try trie.delete(&[_]u8{ 0x01, 0x24 });
+
+    try std.testing.expectEqualStrings("leaf1_updated", (try trie.get(&[_]u8{ 0x01, 0x23, 0x45 })).?);
+    try std.testing.expectEqualStrings("leaf2", (try trie.get(&[_]u8{ 0x01, 0x23, 0x46 })).?);
+    try std.testing.expectEqualStrings("under_leaf", (try trie.get(&[_]u8{ 0x02, 0x00, 0x01 })).?);
+    try std.testing.expectEqualStrings("v", (try trie.get(&[_]u8{0x12})).?);
+    try std.testing.expect((try trie.get(&[_]u8{ 0x01, 0x23 })) == null);
+}
+
+test "Trie - put and delete free every allocation on OutOfMemory" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, putDeleteAllNodeTypes, .{});
 }
