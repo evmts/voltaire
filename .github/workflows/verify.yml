@@ -34,12 +34,35 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install Z3
-        run: sudo apt-get update && sudo apt-get install -y z3
+      - name: Install pinned Bitwuzla 0.11.1 & Z3 5.4.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v unzip >/dev/null || (sudo apt-get update && sudo apt-get install -y unzip)
+          BITWUZLA_VER="0.11.1"
+          BITWUZLA_URL="https://github.com/bitwuzla/bitwuzla/releases/download/${BITWUZLA_VER}/Bitwuzla-Linux-x86_64-static.zip"
+          BITWUZLA_SHA256="d826fd0ea337f30f988657b44ce3e4867fc81f093f54c8b92178093fad3b4cbb"
+          curl -fsSL "$BITWUZLA_URL" -o "$RUNNER_TEMP/bitwuzla.zip"
+          echo "${BITWUZLA_SHA256}  $RUNNER_TEMP/bitwuzla.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/bitwuzla.zip" -d "$RUNNER_TEMP/bitwuzla"
+          chmod +x "$RUNNER_TEMP/bitwuzla/Bitwuzla-Linux-x86_64-static/bin/bitwuzla"
+          echo "$RUNNER_TEMP/bitwuzla/Bitwuzla-Linux-x86_64-static/bin" >> "$GITHUB_PATH"
+
+          Z3_VER="5.4.1"
+          Z3_URL="https://github.com/Z3Prover/z3/releases/download/z3-${Z3_VER}/z3-${Z3_VER}-x64-glibc-2.39.zip"
+          Z3_SHA256="b548bac48ef2452b4e09ea2945cf4b011d5f43fcf39e4799df268ee7e0769d85"
+          curl -fsSL "$Z3_URL" -o "$RUNNER_TEMP/z3.zip"
+          echo "${Z3_SHA256}  $RUNNER_TEMP/z3.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/z3.zip" -d "$RUNNER_TEMP/z3"
+          chmod +x "$RUNNER_TEMP/z3/z3-${Z3_VER}-x64-glibc-2.39/bin/z3"
+          echo "$RUNNER_TEMP/z3/z3-${Z3_VER}-x64-glibc-2.39/bin" >> "$GITHUB_PATH"
+
+          "$RUNNER_TEMP/bitwuzla/Bitwuzla-Linux-x86_64-static/bin/bitwuzla" --version
+          "$RUNNER_TEMP/z3/z3-${Z3_VER}-x64-glibc-2.39/bin/z3" --version
       - name: Model pins and committed proof files are current (fail closed on drift)
         run: python3 verify/smt/run_smt_suite.py --check-pins
       - name: Solve every theorem (unsat) and vacuity check (sat)
-        run: python3 verify/smt/run_smt_suite.py --solver z3
+        run: python3 verify/smt/run_smt_suite.py --solver auto
       - name: SMT suite unit tests (extractor, pins, fail-closed mutation)
         run: python3 -m unittest scripts/test_smt_suite.py
 
