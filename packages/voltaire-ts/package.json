@@ -548,6 +548,9 @@
 			"ConstantTime": [
 				"./types/crypto/ConstantTime/index.d.ts"
 			],
+			"CryptoService": [
+				"./types/crypto/CryptoService.d.ts"
+			],
 			"Ed25519": [
 				"./types/crypto/Ed25519/index.d.ts"
 			],
