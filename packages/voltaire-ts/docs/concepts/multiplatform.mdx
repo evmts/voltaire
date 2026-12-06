@@ -1,39 +1,32 @@
 ---
 title: Multiplatform Architecture
-description: One Zig core compiled to native libraries, WebAssembly, and C ABI for TypeScript, Rust, Go, Python, and Swift.
+description: One Zig 0.17.1 core compiled to native libraries, WebAssembly, and C99 ABI for TypeScript, Zig, C, Rust, Go, Python, and Swift.
 ---
 
-Ethereum primitives and cryptography should behave identically whether they run in a browser wallet, a Bun API server, a Rust indexer, a Go validator tool, or an iOS app. Voltaire implements core primitives, cryptography, and EVM execution in **Zig**, then exposes that core through WebAssembly and a stable C ABI.
+Ethereum primitives and cryptography should behave identically whether they run in a browser wallet, a Bun API server, a Zig EVM engine, a Rust indexer, a Go validator tool, or an iOS app. Voltaire implements core primitives, cryptography, and EVM precompiles once in **Zig 0.17.1**, then exposes that core through WebAssembly and a stable **C99 ABI** (`primitives.h` / `libprimitives_c`).
 
 ```mermaid
 flowchart TD
-  Core["packages/voltaire-zig\n(Zig 0.15 Core + Rust/C Crypto)"] --> Wasm["WebAssembly (.wasm)"]
-  Core --> CABI["C ABI (packages/voltaire-c/include/voltaire.h)"]
+  Core["packages/voltaire-zig\n(Zig 0.17.1 Core + blst / c-kzg-4844)"] --> Wasm["WebAssembly (.wasm)"]
+  Core --> CABI["C99 ABI (zig-out/include/primitives.h\n+ libprimitives_c.{a,so,dylib})"]
+  Core --> ZigApps["Native Zig Packages\n(Guillotine · guillotine-mini · ZEVM)"]
   Wasm --> TS["@tevm/voltaire/wasm\n(Browser · Node · Bun · Deno)"]
   CABI --> Bun["@tevm/voltaire/native (Bun FFI)"]
-  CABI --> C["voltaire-c (C / C++)"]
-  CABI --> RS["voltaire-rs (Rust)"]
-  CABI --> GO["voltaire-go (Go / CGO)"]
-  CABI --> PY["voltaire-py (Python / ctypes)"]
-  CABI --> SW["Voltaire Swift (iOS / macOS)"]
+  CABI --> FFI["C / C++ · Rust · Go · Python · Swift\n(docs/C_FFI_RECIPES.md)"]
 ```
 
-## Supported Packages
+## Published Packages & Bindings
 
-| Language | Package | Binding layer | Status | Docs |
-| --- | --- | --- | --- | --- |
-| **TypeScript** | `packages/voltaire-ts` (`@tevm/voltaire`) | Pure TS, WASM, Bun FFI | Production | [Getting Started](/getting-started) |
-| **Effect.ts** | `packages/voltaire-effect` (`voltaire-effect`) | Effect services & streams on TS primitives | Production | [voltaire-effect](https://github.com/evmts/voltaire/tree/main/packages/voltaire-effect) |
-| **Zig** | `packages/voltaire-zig` | Native Zig core | Production | [`packages/voltaire-zig`](https://github.com/evmts/voltaire/tree/main/packages/voltaire-zig) |
-| **C** | `packages/voltaire-c` | Direct C header (`voltaire.h`) | Beta | [`packages/voltaire-c`](https://github.com/evmts/voltaire/tree/main/packages/voltaire-c) |
-| **Rust** | `packages/voltaire-rs` | Idiomatic Rust (`no_std` + optional `native` FFI) | Beta | [`packages/voltaire-rs`](https://github.com/evmts/voltaire/tree/main/packages/voltaire-rs) |
-| **Go** | `packages/voltaire-go` | Go packages + CGO bindings | Beta | [`packages/voltaire-go`](https://github.com/evmts/voltaire/tree/main/packages/voltaire-go) |
-| **Python** | `packages/voltaire-py` | Typed Python + `ctypes` FFI | Beta | [`packages/voltaire-py`](https://github.com/evmts/voltaire/tree/main/packages/voltaire-py) |
-| **Swift** | `packages/voltaire-swift` | Swift Package Manager + C FFI | Beta | [Swift Docs](/swift/index) |
+| Target | Package / Artifact | Binding Layer | Where to Start |
+| --- | --- | --- | --- |
+| **TypeScript** | `packages/voltaire-ts` (`@tevm/voltaire`) | Pure TS, WASM, Bun Native FFI | [Getting Started](/getting-started) |
+| **Zig `0.17.1`** | `packages/voltaire-zig` (`@tevm/zig`, `build.zig.zon`) | Native Zig modules (`primitives`, `crypto`, `precompiles`, `state-manager`, `blockchain`, `jsonrpc`, `c_kzg`) | [`packages/voltaire-zig`](https://github.com/evmts/voltaire/tree/main/packages/voltaire-zig) |
+| **C / C++ / Rust / Go / Python / Swift** | `libprimitives_c.{a,so,dylib}` + `primitives.h` + `voltaire.pc` | C99 ABI (`zig build -Dwith-c-api=true`) | [`docs/C_FFI_RECIPES.md`](https://github.com/evmts/voltaire/blob/main/docs/C_FFI_RECIPES.md) |
+| **Effect.ts** | [`evmts/tevm-effect`](https://github.com/evmts/tevm-effect) | Effect-native Tevm interface over ZEVM and Voltaire | [`evmts/tevm-effect`](https://github.com/evmts/tevm-effect) |
 
 ## Cross-Language API Consistency
 
-Method names and semantics stay aligned across languages while respecting each language's idioms (error unions in Zig, `Result` in Rust, `(val, error)` in Go, exceptions in TS/Python, integer status codes in C):
+Method names and semantics stay aligned across languages while respecting each language's idioms (error unions in Zig, exceptions in TypeScript, integer status codes in C):
 
 <Tabs>
   <Tab title="TypeScript">
@@ -47,14 +40,7 @@ Method names and semantics stay aligned across languages while respecting each l
     ```zig
     const primitives = @import("primitives");
     const addr = try primitives.Address.fromHex("0xd8da6bf26964af9d7eed9e03e53415d37aa96045");
-    const checksum = addr.toChecksumHex();
-    ```
-  </Tab>
-  <Tab title="Rust">
-    ```rust
-    use voltaire::prelude::*;
-    let addr: Address = "0xd8da6bf26964af9d7eed9e03e53415d37aa96045".parse()?;
-    let checksum = addr.to_checksum();
+    const checksum = primitives.Address.toChecksummed(addr);
     ```
   </Tab>
   <Tab title="C">
@@ -67,14 +53,15 @@ Method names and semantics stay aligned across languages while respecting each l
 
 ## Building Native Artifacts From Source
 
-Native bindings compile Zig plus audited Rust/C crypto dependencies (`blst`, `c-kzg-4844`, `arkworks`):
+Default Zig builds require **only Zig `0.17.1`** (pure-Zig BN254/Keccak plus C `blst` and `c-kzg-4844` compiled directly by Zig; optional Rust `arkworks` / `keccak-asm` wrappers are enabled with `-Dwith-rust=true`):
 
 ```bash
 git clone https://github.com/evmts/voltaire.git
 cd voltaire
-git submodule update --init --recursive     # libwally-core, needed by -Dwith-c-api=true
-zig build                                   # Builds Zig modules, C libraries, and Rust crypto_wrappers
-zig build build-ts-native -Dwith-c-api=true # Builds shared library for FFI bindings
+zig build                                               # Default Zig libraries (zero Rust required)
+git submodule update --init --recursive packages/voltaire-zig/lib/libwally-core
+zig build -Dwith-c-api=true -Doptimize=ReleaseFast      # libprimitives_c + zig-out/include/primitives.h
+zig build build-ts-native -Dwith-c-api=true             # Shared library for Bun Native FFI
 ```
 
-Requires **Zig 0.15.1+** and **Rust / Cargo**.
+See [`docs/C_FFI_RECIPES.md`](https://github.com/evmts/voltaire/blob/main/docs/C_FFI_RECIPES.md) for complete C, C++, Rust, Go (CGO), Python (`ctypes`), and SwiftPM integration recipes.

@@ -145,6 +145,12 @@ Run from the repository root:
 # Run all Zig test suites (zero Rust/Cargo required by default)
 zig build test
 
+# Run Zig fuzz corpora (`--fuzz` on Linux for coverage-guided fuzzing)
+zig build fuzz
+
+# Verify Lean 4 formal proofs (formal/VoltaireFormal.lean, 43 theorems)
+pnpm run formal:verify
+
 # Run all Zig test suites with optional Rust arkworks + keccak-asm wrappers
 zig build test -Dwith-rust=true
 
@@ -184,6 +190,10 @@ zig build bench -Dwith-benches=true
 2. **Explicit ownership**: Any function returning a slice (`[]u8`, `[]AbiValue`, `Rlp.Decoded`) takes an explicit `std.mem.Allocator` and transfers ownership to the caller.
 3. **Zig 0.17 unmanaged collections & explicit `std.Io`**: Internal code uses unmanaged `std.ArrayList(T).empty` and passes `allocator` to `append`/`deinit`/`toOwnedSlice`; clock, randomness, and file APIs accept an explicit `io: std.Io`.
 4. **Audit boundaries**: Functions prefixed with `unaudited_` in `crypto.Crypto` and `crypto.secp256k1` are custom recovery/signing implementations that have not undergone an independent security audit. Production systems requiring audited native curves should use `blst` (BLS12-381), `c-kzg-4844` (KZG), `bn254_arkworks` (BN254), or `libsecp256k1`.
+
+## Tevm Ecosystem
+
+Voltaire (`@tevm/zig`) is the Zig primitives and cryptography foundation consumed directly by [Guillotine](https://guillotine.tevm.sh), [guillotine-mini](https://mini.tevm.sh), [ZEVM](https://zevm.sh), [Tevm](https://tevm.sh), [`tevm-effect`](https://github.com/evmts/tevm-effect), [Stax](https://stack.tevm.sh), and [Tevm Games](https://games.tevm.sh).
 
 ## Documentation
 

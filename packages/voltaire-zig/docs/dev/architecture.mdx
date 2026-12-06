@@ -1,22 +1,22 @@
 ---
 title: Architecture
-description: Zig build graph, vendored native crypto backends, WASM reactor pipeline, and C FFI boundary.
+description: Zig 0.17.1 build graph, vendored native crypto backends, WASM reactor pipeline, and C99 FFI boundary.
 ---
 
-Voltaire compiles a single Zig 0.15 core (`packages/voltaire-zig/`) into four artifact classes: standalone Zig package modules, C static/shared libraries (`libprimitives_c`), domain-specific native FFI shared libraries (`libvoltaire_state_manager`, `libvoltaire_blockchain`), and `wasm32-wasi` reactor binaries.
+Voltaire compiles a single **Zig 0.17.1** core (`packages/voltaire-zig/`) into four artifact classes: standalone Zig package modules, C99 static/shared libraries (`libprimitives_c` + `primitives.h`), domain-specific native FFI shared libraries (`libvoltaire_state_manager`, `libvoltaire_blockchain`), and `wasm32-wasi` reactor binaries. Default native and WASM builds require **zero Rust / Cargo**; optional Rust `arkworks` / `keccak-asm` wrappers are enabled with `-Dwith-rust=true`.
 
 ## System Topology
 
 ```mermaid
 flowchart TD
-    subgraph NativeBackends["Vendored C & Rust Crypto Backends"]
+    subgraph NativeBackends["Vendored C & Optional Rust Crypto Backends"]
         Blst["blst (C/ASM -> libblst.a)\nBLS12-381"]
         CKzg["c-kzg-4844 (C -> libc_kzg.a)\nEIP-4844 KZG"]
-        RustWrappers["Cargo crypto_wrappers\n(bn254 arkworks + keccak-asm)"]
-        Wally["libwally-core (lazy dep)\nOptional C API crypto"]
+        RustWrappers["Optional Cargo crypto_wrappers (-Dwith-rust=true)\n(bn254 arkworks + keccak-asm)"]
+        Wally["libwally-core (submodule)\nOptional C API HDWallet crypto"]
     end
 
-    subgraph ZigCore["Zig 0.15 Core Modules (build.zig)"]
+    subgraph ZigCore["Zig 0.17.1 Core Modules (build.zig)"]
         Primitives["primitives"]
         Crypto["crypto"]
         Precompiles["precompiles"]
@@ -27,7 +27,7 @@ flowchart TD
 
     Blst --> CKzg
     CKzg --> Crypto
-    RustWrappers --> Crypto
+    RustWrappers -.-> Crypto
     Primitives <--> Crypto
     Primitives --> Precompiles
     Crypto --> Precompiles
@@ -35,10 +35,10 @@ flowchart TD
     Crypto --> StateMgr
     Primitives --> Blockchain
 
-    subgraph Outputs["Build Artifacts"]
-        CApi["src/c_api.zig -> libprimitives_c + primitives.h\n(TS/Bun, Rust, Go, Python, Swift)"]
-        WasmOut["wasm32-wasi ReleaseSmall\nprimitives.wasm, state-manager.wasm, blockchain.wasm"]
-        ZigConsumers["External Zig Projects\n(build.zig.zon dependency)"]
+    subgraph Outputs["Build Artifacts & Tevm Ecosystem Consumers"]
+        CApi["src/c_api.zig -> libprimitives_c + primitives.h\n(Bun FFI, C, C++, Rust, Go, Python, Swift)"]
+        WasmOut["wasm32-wasi ReleaseSmall / ReleaseFast\nprimitives.wasm, state-manager.wasm, blockchain.wasm"]
+        ZigConsumers["Native Zig Consumers\n(Guillotine · guillotine-mini · ZEVM · @tevm/zig)"]
     end
 
     Wally -.->|"-Dwith-c-api=true"| CApi
@@ -59,17 +59,18 @@ flowchart TD
 
 ```text
 voltaire/
-├── build.zig                       # Root Zig 0.15 build graph (modules, tests, C API, WASM, benches)
-├── build.zig.zon                   # Package `.primitives`, minimum_zig_version = "0.15.1"
-├── Cargo.toml                      # Rust workspace building crypto_wrappers
+├── build.zig                       # Root Zig 0.17.1 build graph (modules, tests, fuzz, C API, WASM, benches)
+├── build.zig.zon                   # Package `.voltaire` (v0.5.0), minimum_zig_version = "0.17.1"
+├── Cargo.toml                      # Optional Rust workspace (-Dwith-rust=true) for crypto_wrappers
+├── formal/                         # Lean 4 formal proofs (VoltaireFormal.lean, 43 theorems, 0 sorry)
 └── packages/
     └── voltaire-zig/
         ├── src/
         │   ├── root.zig            # Top-level re-export (Primitives + Crypto)
-        │   ├── c_api.zig           # C ABI exports (also WASM reactor entrypoint)
+        │   ├── c_api.zig           # C99 ABI exports (also WASM reactor entrypoint)
         │   ├── primitives.h        # Auto-generated C header (`zig build generate-header`)
-        │   ├── primitives/         # Core types + root.zig
-        │   ├── crypto/             # Hash, curves, Rust FFI wrappers + root.zig
+        │   ├── primitives/         # Core types + root.zig + fuzz_test.zig
+        │   ├── crypto/             # Hash, curves, AEAD (aes_gcm), PQ (ml_dsa, ml_kem, lean_sphincs)
         │   ├── evm/                # Evm(config), Frame(config), HostInterface, precompiles/
         │   ├── state-manager/      # Account/storage state + state-manager/c_api.zig
         │   ├── blockchain/         # Block storage + blockchain/c_api.zig
@@ -98,25 +99,25 @@ Within a single module (for example inside `src/primitives/Address/address.zig`)
 ## Target-Conditional Compilation (Native vs WASM)
 
 `build.zig` builds separate native and `wasm32-wasi` target graphs:
-- **Native targets**: Link `blst` (assembly enabled), `c-kzg-4844`, and `libcrypto_wrappers.a` (Rust `arkworks` BN254 + `keccak-asm`). `crypto.bn254_arkworks` is active.
+- **Native targets**: Link `blst` (assembly enabled), `c-kzg-4844`, and pure-Zig BN254/Keccak by default (zero Rust required). Passing `-Dwith-rust=true` additionally links `libcrypto_wrappers.a` (Rust `arkworks` BN254 + `keccak-asm`) and enables `crypto.bn254_arkworks`.
 - **WASM targets (`wasm32-wasi`, `.ReleaseSmall` or `.ReleaseFast`)**:
   - Built as reactor executables (`entry = .disabled`, `rdynamic = true`) because WASM has no dynamic shared library loader.
   - `blst` compiles with `__BLST_PORTABLE__` and `__BLST_NO_ASM__`.
   - `c-kzg-4844` compiles as pure C.
-  - `crypto_wrappers` compiles for `wasm32-unknown-unknown` with portable Rust features.
   - `crypto.bn254_arkworks` compiles to a stub returning `error.NotSupported` when `builtin.target.cpu.arch == .wasm32`; callers on WASM use the pure-Zig `crypto.bn254` implementation.
 
 ## C FFI & Multi-Language Boundary
 
 `packages/voltaire-zig/src/c_api.zig` exposes flat C structs (`PrimitivesAddress`, `PrimitivesHash`, `PrimitivesU256`, `PrimitivesSignature`, `PrimitivesAuthorization`) and integer status codes (`PRIMITIVES_SUCCESS = 0`, negative error codes `-1` through `-22`).
 
-Run `zig build generate-header` to regenerate `packages/voltaire-zig/src/primitives.h` from `c_api.zig`. Downstream language packages (`voltaire-c`, `voltaire-ts`, `voltaire-rs`, `voltaire-go`, `voltaire-py`, `voltaire-swift`) bind to these C symbols or to the corresponding WASM reactor exports.
+Run `zig build generate-header` to regenerate `packages/voltaire-zig/src/primitives.h` from `c_api.zig`. `@tevm/voltaire` consumes the WASM reactor exports (`@tevm/voltaire/wasm`) and native shared library (`@tevm/voltaire/native`), while C, C++, Rust, Go, Python, and Swift consumers link `libprimitives_c` using the recipes in [`docs/C_FFI_RECIPES.md`](https://github.com/evmts/voltaire/blob/main/docs/C_FFI_RECIPES.md).
 
 ## Build Options & Steps
 
 | Command | Effect |
 | :--- | :--- |
 | `zig build test` | Runs unit tests for `primitives`, `crypto`, `precompiles`, `state-manager`, `blockchain`, and extra boundary tests |
+| `zig build fuzz` | Runs Zig `std.testing.fuzz` corpora (`--fuzz` on Linux for coverage-guided fuzzing) |
 | `zig build build-ts-wasm` | Builds `wasm/primitives.wasm`, `wasm/state-manager.wasm`, and `wasm/blockchain.wasm` (`ReleaseSmall`) |
 | `zig build build-ts-wasm-fast` | Builds `wasm/primitives-fast.wasm` (`ReleaseFast`) |
 | `zig build -Dwith-c-api=true` | Builds static & shared `libprimitives_c`, generates/installs `include/primitives.h` (requires `libwally-core`) |

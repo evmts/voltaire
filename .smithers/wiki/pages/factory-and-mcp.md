@@ -7,7 +7,7 @@ owner: evmts
 
 # Smithers Cloud Factory and MCP Server
 
-Voltaire develops in the open on Smithers Cloud at `https://smithers.sh/evmts/voltaire` with GitHub mirroring (`mirror: "push"`, `issues: "two-way"`, `changes: "land"`).
+Maintainers test, cache, audit, and maintain Voltaire using **[Smithers](https://smithers.sh)** (`https://smithers.sh/evmts/voltaire`) with GitHub mirroring (`mirror: "push"`, `issues: "two-way"`, `changes: "land"`). Smithers is maintainer engineering/CI infrastructure only and is never required to install or run `@tevm/voltaire` or `@tevm/zig`.
 
 ## Public Cloud MCP Server
 

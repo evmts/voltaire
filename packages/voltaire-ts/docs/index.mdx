@@ -477,46 +477,42 @@ const calldata = Abi.Function.encodeParams({
     </div>
 
     <div style={{ maxWidth: '1000px', margin: '5rem auto', padding: '0 1rem' }}>
-      <h2 style={{ fontSize: 'clamp(2rem, 5vw, 2.5rem)', fontWeight: '700', textAlign: 'center', marginBottom: '1rem', background: 'linear-gradient(135deg, #E6A23C 0%, #A0522D 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', backgroundClip: 'text' }}>Need Providers, Signers, or Contract Interactions?</h2>
+      <h2 style={{ fontSize: 'clamp(2rem, 5vw, 2.5rem)', fontWeight: '700', textAlign: 'center', marginBottom: '1rem', background: 'linear-gradient(135deg, #E6A23C 0%, #A0522D 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', backgroundClip: 'text' }}>Foundation of the Tevm Ethereum Stack</h2>
       <p style={{ fontSize: '1.1rem', color: '#999', textAlign: 'center', marginBottom: '2rem' }}>
-        Voltaire focuses on primitives and cryptography. For providers, signers, contract reads/writes, and composable Effect.ts operations, use <code style={{ background: 'rgba(255,255,255,0.1)', padding: '0.2rem 0.5rem', borderRadius: '4px' }}>voltaire-effect</code>.
+        Voltaire powers the entire Tevm stack — from Zig EVMs and full nodes to TypeScript toolkits, Effect-native workflows (<code style={{ background: 'rgba(255,255,255,0.1)', padding: '0.2rem 0.5rem', borderRadius: '4px' }}>tevm-effect</code>), and local-first apps.
       </p>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem', marginBottom: '2rem' }}>
-        <div style={{ padding: '1.25rem', border: '1px solid rgba(255, 255, 255, 0.1)', borderRadius: '12px', textAlign: 'center' }}>
-          <div style={{ fontSize: '1.5rem', marginBottom: '0.5rem' }}>🌐</div>
-          <h4 style={{ margin: '0 0 0.25rem 0', fontSize: '1rem', fontWeight: '600', color: '#D4931E' }}>Providers</h4>
-          <p style={{ margin: 0, fontSize: '0.85rem', color: '#999' }}>HTTP, WebSocket, and fallback transports with retry and rate limiting</p>
-        </div>
-        <div style={{ padding: '1.25rem', border: '1px solid rgba(255, 255, 255, 0.1)', borderRadius: '12px', textAlign: 'center' }}>
-          <div style={{ fontSize: '1.5rem', marginBottom: '0.5rem' }}>🔑</div>
-          <h4 style={{ margin: '0 0 0.25rem 0', fontSize: '1rem', fontWeight: '600', color: '#D4931E' }}>Signers</h4>
-          <p style={{ margin: 0, fontSize: '0.85rem', color: '#999' }}>HD wallets, private key signers, and EIP-712 typed data signing</p>
-        </div>
-        <div style={{ padding: '1.25rem', border: '1px solid rgba(255, 255, 255, 0.1)', borderRadius: '12px', textAlign: 'center' }}>
-          <div style={{ fontSize: '1.5rem', marginBottom: '0.5rem' }}>📜</div>
-          <h4 style={{ margin: '0 0 0.25rem 0', fontSize: '1rem', fontWeight: '600', color: '#D4931E' }}>Contracts</h4>
-          <p style={{ margin: 0, fontSize: '0.85rem', color: '#999' }}>Type-safe contract reads, writes, and event subscriptions</p>
-        </div>
-        <div style={{ padding: '1.25rem', border: '1px solid rgba(255, 255, 255, 0.1)', borderRadius: '12px', textAlign: 'center' }}>
-          <div style={{ fontSize: '1.5rem', marginBottom: '0.5rem' }}>⚡</div>
-          <h4 style={{ margin: '0 0 0.25rem 0', fontSize: '1rem', fontWeight: '600', color: '#D4931E' }}>Effect.ts</h4>
-          <p style={{ margin: 0, fontSize: '0.85rem', color: '#999' }}>Composable operations with typed errors, retries, and timeouts</p>
-        </div>
+        <a href="https://guillotine.tevm.sh" target="_blank" rel="noopener" style={{ padding: '1.25rem', border: '1px solid rgba(255, 255, 255, 0.1)', borderRadius: '12px', textAlign: 'center', textDecoration: 'none', color: 'inherit' }}>
+          <h4 style={{ margin: '0 0 0.25rem 0', fontSize: '1rem', fontWeight: '600', color: '#D4931E' }}>Guillotine &amp; Mini</h4>
+          <p style={{ margin: 0, fontSize: '0.85rem', color: '#999' }}>High-performance Zig EVM (JIT, Block-STM, L2) and compact WASM reference EVM</p>
+        </a>
+        <a href="https://zevm.sh" target="_blank" rel="noopener" style={{ padding: '1.25rem', border: '1px solid rgba(255, 255, 255, 0.1)', borderRadius: '12px', textAlign: 'center', textDecoration: 'none', color: 'inherit' }}>
+          <h4 style={{ margin: '0 0 0.25rem 0', fontSize: '1rem', fontWeight: '600', color: '#D4931E' }}>ZEVM &amp; ape-zevm</h4>
+          <p style={{ margin: 0, fontSize: '0.85rem', color: '#999' }}>Embeddable Zig execution &amp; light-client node (RPC, Engine API, flat_lsm, MCP)</p>
+        </a>
+        <a href="https://tevm.sh" target="_blank" rel="noopener" style={{ padding: '1.25rem', border: '1px solid rgba(255, 255, 255, 0.1)', borderRadius: '12px', textAlign: 'center', textDecoration: 'none', color: 'inherit' }}>
+          <h4 style={{ margin: '0 0 0.25rem 0', fontSize: '1rem', fontWeight: '600', color: '#D4931E' }}>Tevm &amp; tevm-effect</h4>
+          <p style={{ margin: 0, fontSize: '0.85rem', color: '#999' }}>TypeScript Ethereum node &amp; Effect-native interface over ZEVM and Voltaire</p>
+        </a>
+        <a href="https://stack.tevm.sh" target="_blank" rel="noopener" style={{ padding: '1.25rem', border: '1px solid rgba(255, 255, 255, 0.1)', borderRadius: '12px', textAlign: 'center', textDecoration: 'none', color: 'inherit' }}>
+          <h4 style={{ margin: '0 0 0.25rem 0', fontSize: '1rem', fontWeight: '600', color: '#D4931E' }}>Stax &amp; Tevm Games</h4>
+          <p style={{ margin: 0, fontSize: '0.85rem', color: '#999' }}>Local-first agentic full-stack framework, Simulator Studio, and Zig/WASM arcade</p>
+        </a>
       </div>
 
-      <div style={{ display: 'flex', gap: '1rem', justifyContent: 'center' }}>
-        <a href="https://github.com/evmts/voltaire/tree/main/packages/voltaire-effect" target="_blank" rel="noopener"
+      <div style={{ display: 'flex', gap: '1rem', justifyContent: 'center', flexWrap: 'wrap' }}>
+        <a href="https://github.com/evmts/tevm-effect" target="_blank" rel="noopener"
            style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '0.75rem 1.5rem', borderRadius: '8px', textDecoration: 'none', fontWeight: '600', background: 'linear-gradient(135deg, #E6A23C 0%, #A0522D 100%)', color: 'white', transition: 'all 0.15s ease' }}
            onMouseEnter={(e) => { e.currentTarget.style.transform = 'scale(1.02)'; e.currentTarget.style.boxShadow = '0 4px 12px rgba(230, 162, 60, 0.3)'; }}
            onMouseLeave={(e) => { e.currentTarget.style.transform = 'scale(1)'; e.currentTarget.style.boxShadow = 'none'; }}>
-          View voltaire-effect →
+          Explore tevm-effect →
         </a>
-        <a href="https://effect.website" target="_blank" rel="noopener"
+        <a href="https://tevm.sh" target="_blank" rel="noopener"
            style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '0.75rem 1.5rem', borderRadius: '8px', textDecoration: 'none', fontWeight: '600', background: 'transparent', color: 'currentColor', border: '2px solid rgba(128, 128, 128, 0.3)', transition: 'all 0.15s ease' }}
            onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(128, 128, 128, 0.1)'; e.currentTarget.style.borderColor = 'rgba(128, 128, 128, 0.5)'; }}
            onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.borderColor = 'rgba(128, 128, 128, 0.3)'; }}>
-          Learn Effect.ts
+          Explore Tevm
         </a>
       </div>
     </div>

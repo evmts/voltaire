@@ -3,7 +3,7 @@ title: Schema Annotations
 description: Attach titles, descriptions, examples, and custom error messages to Effect schemas for JSON Schema and UI forms.
 ---
 
-When using Voltaire's Effect.ts schemas (`voltaire-effect`), schema annotations carry human-readable metadata alongside runtime validation. That metadata drives clearer parse errors, OpenAPI / JSON Schema generation, and UI form labels from a single source of truth.
+When building Effect.ts schemas around Voltaire primitives (or consuming [`tevm-effect`](https://github.com/evmts/tevm-effect)), schema annotations carry human-readable metadata alongside runtime validation. That metadata drives clearer parse errors, OpenAPI / JSON Schema generation, and UI form labels from a single source of truth.
 
 ## Standard Annotations
 
@@ -48,4 +48,4 @@ const jsonSchema = JSONSchema.make(RecipientSchema);
 // }
 ```
 
-See the [`voltaire-effect` documentation](https://github.com/evmts/voltaire/tree/main/packages/voltaire-effect) for built-in schemas covering `Address`, `Hash`, `Hex`, `Uint`, `Signature`, `Transaction`, and `Siwe`.
+See [`evmts/tevm-effect`](https://github.com/evmts/tevm-effect) for Effect-native Tevm and Voltaire integrations.

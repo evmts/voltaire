@@ -3,21 +3,21 @@ title: What is Voltaire?
 description: Type-safe Ethereum primitives, cryptography, and EVM execution for TypeScript, Zig, C, Rust, Go, Python, and Swift.
 ---
 
-Voltaire is a general-purpose Ethereum library for TypeScript, Zig, C, Rust, Go, Python, and Swift. It gives you type-safe primitives, WASM and native-accelerated cryptography, and an API designed to mirror the Ethereum specification.
+Voltaire is the **Primitives & Crypto foundation of the [Tevm](https://tevm.sh) Ethereum stack**—a general-purpose Ethereum library for TypeScript, Zig `0.17.1`, and any language with a C99 FFI (C, C++, Rust, Go, Python, Swift). It provides branded, runtime-validated primitives, native and WASM-accelerated cryptography (including FIPS-204 `ML-DSA`, FIPS-203 `ML-KEM`, and `LeanSphincs` V2), and an API mirroring the Ethereum specification.
 
 ```mermaid
 flowchart LR
-  Z["Zig Core\n(Primitives, Crypto, EVM)"] --> W["WASM\n(@tevm/voltaire/wasm)"]
-  Z --> N["C-ABI / Native FFI\n(Bun, C, Rust, Go, Python, Swift)"]
+  Z["Zig 0.17.1 Core\n(Primitives, Crypto, Precompiles)"] --> W["WASM\n(@tevm/voltaire/wasm)"]
+  Z --> N["C99 ABI / Native FFI\n(Bun, C, Rust, Go, Python, Swift)"]
   TS["Pure TypeScript\n(@tevm/voltaire)"] --> API["Identical Branded API"]
   W --> API
   N --> API
   API --> S["Copyable Skills\n(Providers, Contracts, Hooks)"]
-  API --> E["voltaire-effect\n(Effect.ts Services & Streams)"]
+  API --> E["tevm-effect\n(Effect-Native Tevm over ZEVM & Voltaire)"]
 ```
 
 <Tip>
-**Need providers, signers, or contract registries out of the box?** Use [voltaire-effect](https://github.com/evmts/voltaire/tree/main/packages/voltaire-effect) — an Effect.ts integration with typed errors, composable layers, and event streams built on Voltaire primitives.
+**Need a full local node or Effect-native providers, signers, and contract layers?** Reach one layer up in the Tevm stack for [Tevm](https://tevm.sh) (TypeScript Ethereum node & toolkit) or [`tevm-effect`](https://github.com/evmts/tevm-effect) (Effect-native interface over ZEVM and Voltaire).
 </Tip>
 
 ## Simple, Spec-Aligned API
@@ -93,6 +93,23 @@ const calldata = Abi.Function.encodeParams(transferAbi, [
 - **[AI-native docs & MCP](/concepts/ai-and-mcp)** — Every primitive mirrors the Ethereum spec, paired with a hosted [MCP server](/concepts/ai-and-mcp) and `/llms.txt`.
 - **[Multiplatform core](/concepts/multiplatform)** — One Zig implementation compiles to WASM and exports a stable C ABI consumed by TypeScript, Rust, Go, Python, and Swift.
 - **[Skills](/concepts/skills)** — Higher-level abstractions (providers, contract wrappers, React hooks) ship as copyable source you own and customize — shadcn/ui for Ethereum.
+
+## Foundation of the Tevm Ethereum Stack
+
+Every engine, node, toolkit, and application in the Tevm ecosystem builds on Voltaire's primitives and cryptography:
+
+| Layer | Project | Role |
+| --- | --- | --- |
+| **Primitives & Crypto** | **Voltaire** (`evmts/voltaire`) | Ethereum primitives (`Address`, `Hash`, `U256`, RLP, ABI, SSZ) and native cryptography in Zig, TypeScript, and C99 ABI |
+| **EVM Engines** | [Guillotine](https://guillotine.tevm.sh) (`evmts/guillotine`) | High-performance Zig `0.17.1` EVM (3-tier adaptive execution, native JIT, Block-STM, L2/multi-chain, C/EVMC/Node-API/Bun) |
+| | [guillotine-mini](https://mini.tevm.sh) (`evmts/guillotine-mini`) | Minimal, spec-first Zig reference EVM (Frontier–Osaka + Glamsterdam + Bogotá EIP-8141, compact WASM ABI, Lean 4 oracle) |
+| **Nodes & Plugins** | [ZEVM](https://zevm.sh) (`evmts/zevm`) | Embeddable Zig Ethereum execution and light-client node (`Voltaire` + `Guillotine`, `flat_lsm`, JSON-RPC, Engine API, shadow-diff, MCP) |
+| | [`ape-zevm`](https://github.com/evmts/ape-zevm) (`evmts/ape-zevm`) | ApeWorX Python plugin for ZEVM |
+| | [Tevm](https://tevm.sh) (`evmts/tevm`) | TypeScript Ethereum node and developer toolkit for Browser, Bun, Deno, and Node.js |
+| | [`tevm-effect`](https://github.com/evmts/tevm-effect) (`evmts/tevm-effect`) | Effect-native Tevm interface over ZEVM and Voltaire |
+| **Apps & Frameworks** | [Stax](https://stack.tevm.sh) (`evmts/stax`) | Local-first, agentic full-stack Ethereum framework, Simulator Studio, and trustless wallet browser |
+| | [Tevm Games](https://games.tevm.sh) (`evmts/tevm-games`) | Local-first browser arcade with Zig/WASM games and verifiable state channels on Base |
+| **Benchmarks** | [`benchmark-methodology`](https://github.com/evmts/benchmark-methodology) · [`evm-client-benchmarks`](https://github.com/evmts/evm-client-benchmarks) | Cross-client Ethereum execution benchmarks ([benchmarks.tevm.sh](https://benchmarks.tevm.sh)) |
 
 ## Next Steps
 

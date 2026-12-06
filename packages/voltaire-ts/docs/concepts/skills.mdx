@@ -33,10 +33,10 @@ flowchart LR
 | **AI-assisted coding** | Agent guesses hidden internals | Agent reads and edits your exact implementation |
 | **Upgrades** | Breaking SDK major versions | Primitives stay stable; your wrapper evolves on your schedule |
 
-## When to Use Skills vs. `voltaire-effect`
+## When to Use Skills vs. `tevm-effect`
 
 - **Use Skills** when you want minimal, zero-magic TypeScript files tailored to your exact contracts and transport stack (the [shadcn/ui](https://ui.shadcn.com) model for Ethereum).
-- **Use [`voltaire-effect`](https://github.com/evmts/voltaire/tree/main/packages/voltaire-effect)** when you want a managed Effect.ts service layer with built-in retries, timeouts, typed errors, contract registries, and reorg-aware streams.
+- **Use [`tevm-effect`](https://github.com/evmts/tevm-effect)** when you want an Effect-native service layer over ZEVM and Voltaire with typed errors, composable layers, and structured concurrency.
 
 ## Two Ways to Adopt Skills
 

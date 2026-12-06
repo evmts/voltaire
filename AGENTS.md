@@ -4,6 +4,12 @@ Follow the [Uphill rules](.agents/uphill/rules.md), which `uphill rules --write`
 
 All engineering standards in [`CLAUDE.md`](CLAUDE.md) and Uphill rules in [`.agents/uphill/rules.md`](.agents/uphill/rules.md) apply to every agent working on Voltaire.
 
+Voltaire (`evmts/voltaire`) is the Ethereum primitives and cryptography foundation of the [Tevm](https://tevm.sh) stack (consumed by Guillotine, guillotine-mini, ZEVM, Tevm, tevm-effect, Stax, and Tevm Games). Maintainers use [Smithers](https://smithers.sh) strictly as engineering/CI factory tooling for caching, audits, and agent workflows—never as a runtime dependency for Voltaire users.
+
+## Version Control
+
+Use Jujutsu (`jj --no-pager`) for all repository version-control operations (status, diff, log, workspaces, bookmarks, fetch, push). Never invoke raw `git` CLI directly.
+
 ## Interact Through Smithers Cloud MCP
 
 Every agent (Claude Code, Codex, Antigravity, Cursor) should connect to Voltaire's live Smithers Cloud MCP server declared in [`.mcp.json`](.mcp.json):
@@ -40,7 +46,8 @@ node scripts/smthrs-auth.mjs mint --scope read:runs --ttl 15m --out /tmp/voltair
 ```sh
 scripts/smthrs ci //.smithers:factory-check //.smithers:home-check //.smithers:wiki-check //.smithers:mythical-check //.smithers:factory-test
 node scripts/audit-report.mjs --strict
-zig build && zig build test
+zig build && zig build test && zig build fuzz
 pnpm --filter @tevm/voltaire run typecheck
 pnpm --filter @tevm/voltaire run test:run
+pnpm run formal:verify
 ```

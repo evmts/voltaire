@@ -61,6 +61,10 @@ const calldata = erc20.encode("transfer", [recipient.toHex(), amount]);
 - **Cryptography:** `Keccak256`, `SHA256`, `Blake2`, `Ripemd160`, `HMAC`, `Secp256k1`, `P256`, `Ed25519`, `Bls12381`, `BN254`, `X25519`, `MlDsa` (`MlDsa44`/`65`/`87`), `MlKem` (`MlKem512`/`768`/`1024`), `LeanSphincs`, `EIP712`, `KZG`, `Bip39`, `HDWallet`, `Keystore`, `AesGcm`, `ChaCha20Poly1305`
 - **EVM & JSON-RPC:** `evm`, `precompiles`, `jsonrpc`, `provider`, `contract`, `stream`, `utils`
 
+## Tevm Ecosystem
+
+Voltaire is the primitives and cryptography foundation for the [Tevm](https://tevm.sh) Ethereum stack: [Guillotine](https://guillotine.tevm.sh), [guillotine-mini](https://mini.tevm.sh), [ZEVM](https://zevm.sh), [Tevm](https://tevm.sh), [`tevm-effect`](https://github.com/evmts/tevm-effect), [Stax](https://stack.tevm.sh), and [Tevm Games](https://games.tevm.sh).
+
 ## License
 
 MIT

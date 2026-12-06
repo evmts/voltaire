@@ -140,12 +140,12 @@
         {
           "type": "hero",
           "title": "Voltaire",
-          "tagline": "High-performance Ethereum primitives and cryptography built in Zig and TypeScript, with a C99 ABI for any language.",
-          "text": "Core Ethereum primitives, audited native cryptography (blst, c-kzg-4844, arkworks), Pure TS, WASM, Bun Native FFI, and C FFI recipes for C, Rust, Go, Python, and Swift.",
+          "tagline": "Ethereum primitives and native cryptography in Zig 0.17.1, TypeScript, and C99 ABI. Foundation of the Tevm stack.",
+          "text": "Core Ethereum primitives (Address, Hash, U256, RLP, ABI, SSZ), audited native crypto (blst, c-kzg-4844, FIPS-204 ML-DSA, ML-KEM, LeanSphincs), 43 Lean 4 formal theorems, Pure TS, WASM, Bun FFI, and C99 ABI.",
           "install": "npm install @tevm/voltaire",
           "announcement": {
-            "label": "Built publicly on Smithers Cloud with Cloud MCP, Wiki, and Lighthouse audits",
-            "url": "https://smithers.sh/evmts/voltaire/-/wiki"
+            "label": "Zig 0.17.1 zero-Rust core, Bogotá/Hegotá PQ crypto, and 43 Lean 4 formal proofs",
+            "url": "https://voltaire.tevm.sh/spec-compliance"
           },
           "actions": [
             {
@@ -177,19 +177,19 @@
             },
             {
               "value": "Zig 0.17.1 + TS",
-              "label": "Dual-language core"
+              "label": "Zero-Rust default core"
             },
             {
-              "value": "Native + WASM",
+              "value": "43 theorems",
+              "label": "Lean 4 proofs with 0 sorry"
+            },
+            {
+              "value": "C99 + WASM",
               "label": "FFI and tree-shakeable crypto"
             },
             {
-              "value": "C99 ABI",
-              "label": "C, Rust, Go, Python, and Swift"
-            },
-            {
-              "value": "Public MCP",
-              "label": "Smithers Cloud coding factory"
+              "value": "Frontier to Bogotá",
+              "label": "Full hardfork and PQ parity"
             }
           ]
         },
@@ -262,34 +262,52 @@
           "title": "Tevm Ecosystem",
           "cards": [
             {
-              "title": "Documentation",
-              "text": "Guides, API references, Osaka hardfork specs, and MCP docs.",
-              "url": "https://voltaire.tevm.sh"
-            },
-            {
-              "title": "ZEVM",
-              "text": "Embeddable Zig Ethereum node powered by Voltaire primitives.",
-              "url": "https://smithers.sh/evmts/zevm"
-            },
-            {
+              "label": "High-speed EVM",
               "title": "Guillotine",
-              "text": "High-performance EVM execution built by EVMTS.",
-              "url": "https://github.com/evmts/guillotine"
+              "text": "High-performance Zig 0.17.1 EVM with 3-tier execution, native JIT, Block-STM, L2, and multi-chain support.",
+              "url": "https://guillotine.tevm.sh"
             },
             {
-              "title": "Compiler",
-              "text": "Solidity compilation toolchain by EVMTS.",
-              "url": "https://github.com/evmts/compiler"
+              "label": "Reference EVM",
+              "title": "Guillotine Mini",
+              "text": "Minimal, spec-first Zig reference EVM with compact WASM ABI and 243-theorem Lean 4 oracle.",
+              "url": "https://mini.tevm.sh"
             },
             {
-              "title": "Telegram",
-              "text": "Community chat and engineering support.",
-              "url": "https://t.me/+ANThR9bHDLAwMjUx"
+              "label": "Zig Node",
+              "title": "ZEVM",
+              "text": "Embeddable Zig Ethereum execution and light-client node built on Voltaire and Guillotine.",
+              "url": "https://zevm.sh"
             },
             {
-              "title": "Twitter / X",
-              "text": "Releases and engineering updates from @tevmtools.",
-              "url": "https://twitter.com/tevmtools"
+              "label": "TS Toolkit",
+              "title": "Tevm",
+              "text": "TypeScript Ethereum node and developer toolkit for Browser, Bun, Deno, and Node.js.",
+              "url": "https://tevm.sh"
+            },
+            {
+              "label": "Effect.ts",
+              "title": "tevm-effect",
+              "text": "Effect-native Tevm interface over ZEVM and Voltaire.",
+              "url": "https://github.com/evmts/tevm-effect"
+            },
+            {
+              "label": "Full-Stack",
+              "title": "Stax",
+              "text": "Local-first, agentic full-stack Ethereum framework, Simulator Studio, and trustless wallet browser.",
+              "url": "https://stack.tevm.sh"
+            },
+            {
+              "label": "Arcade",
+              "title": "Tevm Games",
+              "text": "Local-first browser arcade with Zig/WASM games and verifiable state channels on Base.",
+              "url": "https://games.tevm.sh"
+            },
+            {
+              "label": "Benchmarks",
+              "title": "EVM Client Benchmarks",
+              "text": "Cross-client Ethereum execution benchmarks and shared methodology.",
+              "url": "https://benchmarks.tevm.sh"
             }
           ]
         },

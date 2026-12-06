@@ -72,7 +72,7 @@ Ethereum primitives + crypto. Multi-language: Zig + TypeScript (+ C ABI for exte
 
 **Packages**: `packages/voltaire-zig` (Zig core + C ABI, package `@tevm/zig`), `packages/voltaire-ts` (`@tevm/voltaire`), `apps/playground`. Other languages bind via C FFI recipes in `docs/C_FFI_RECIPES.md`.
 
-**Modules** (`packages/voltaire-zig/src/`, mirrored by name in `packages/voltaire-ts/src/`): primitives/ (Address, Hex, Uint, Hash, RLP, ABI, Transaction, Log), crypto/ (Keccak, secp256k1, BLS12-381, BN254, KZG, SHA256, RIPEMD160, Blake2), precompiles/ (EVM precompile impls), evm/, state-manager/, blockchain/, jsonrpc/. TS-only: wasm-loader/ (WASM infra), native-loader/ (Bun FFI / Node-API).
+**Modules** (`packages/voltaire-zig/src/`, mirrored by name in `packages/voltaire-ts/src/`): primitives/ (Address, Hex, Uint, Hash, RLP, ABI, SSZ, Transaction, FrameTransaction, Log, GasConstants, Hardfork), crypto/ (Keccak, secp256k1, BLS12-381, BN254, KZG, SHA256, RIPEMD160, Blake2, P256, Ed25519, X25519, AES-GCM, ChaCha20-Poly1305, ML-DSA, ML-KEM, LeanSphincs), precompiles/ (EVM precompile impls), evm/, state-manager/, blockchain/, jsonrpc/. Formal proofs live in `formal/` (`VoltaireFormal.lean`, 43 Lean 4 theorems, 0 `sorry`). TS-only: wasm-loader/ (WASM infra), native-loader/ (Bun FFI / Node-API).
 
 **Docs**: Mintlify site in `packages/voltaire-ts/docs` and C FFI recipes in `docs/C_FFI_RECIPES.md`.
 
@@ -86,8 +86,9 @@ Run from the repo root. `zig build -l` lists every step.
 
 ```bash
 # Core
-zig build                     # Zig libraries (default install step)
+zig build                     # Zig libraries (default install step, zero Rust required)
 zig build test                # All Zig tests (primitives + crypto + precompiles + state-manager + blockchain)
+zig build fuzz                # Zig std.testing.fuzz corpora (add --fuzz on Linux for coverage-guided fuzzing)
 zig build -Doptimize=ReleaseFast # Release build
 # No test-filter option exists in build.zig; run the full suite.
 
@@ -139,6 +140,10 @@ pnpm test:run                            # Every package
 
 # Docs
 cd packages/voltaire-ts/docs && npx mint dev   # Mintlify dev (localhost:3000)
+
+# Verification & Formal Proofs
+pnpm run formal:verify                   # Lean 4 formal proofs (lake --dir formal build)
+pnpm run test:fuzz                       # Vitest adversarial fuzzers
 
 # Quality
 pnpm --filter @tevm/voltaire format      # biome format
@@ -380,7 +385,7 @@ zig build                                # Zig deps + build C/Rust libs
 
 `scripts/` directory automation:
 
-- `run-benchmarks.ts` - Generate BENCHMARKS.md (bun; broken: reads a `comparisons/` dir that no longer exists)
+- `run-benchmarks.ts` - Run multi-workload Bun benchmarks (`pnpm run bench`, `pnpm run bench:smoke`)
 - `measure-bundle-sizes.ts` - Generate BUNDLE-SIZES.md (bun)
 - `generate-comparisons.ts` - Compare vs ethers/viem/noble (node)
 - `compare-wasm-modes.ts` - ReleaseSmall vs ReleaseFast (bun)
@@ -411,7 +416,7 @@ Propose→wait. Blocked: stop, explain, wait.
 
 ## Smithers Cloud Factory & MCP
 
-Voltaire runs publicly on Smithers Cloud at `https://smithers.sh/evmts/voltaire` with GitHub mirroring (`mirror: "push"`, `issues: "two-way"`, `changes: "land"`).
+Maintainers run Voltaire's CI, build caching, and coding-factory workflows on **[Smithers](https://smithers.sh)** (`https://smithers.sh/evmts/voltaire`) with GitHub mirroring (`mirror: "push"`, `issues: "two-way"`, `changes: "land"`). Smithers is maintainer engineering/CI infrastructure only and is never a runtime dependency for Voltaire users.
 
 - **Cloud MCP Server (`.mcp.json`):** Connect all coding agents to `https://smithers.sh/evmts/voltaire/mcp` (OAuth 2.1 PKCE `S256` at `https://smithers.sh/.well-known/oauth-protected-resource`) to read/create issues, draft TODOs, open PRs/Changes, manage stacked changesets, inspect flows, and read docs/wiki. Every write is attributed as `<login> (agent)`; person-only actions (merge, final triage, committing TODOs, secrets) stay maintainer-only.
 - **One-Time Sandbox & Agent Auth:** Run `node scripts/smthrs-auth.mjs status` to verify live Cloud MCP + trust mode, `node scripts/smthrs-auth.mjs attach-instructions` for one-time BYOA pairing, or `node scripts/smthrs-auth.mjs mint --scope read:runs --ttl 15m --out <mode-600-file>` for short-lived scoped tokens (never print raw tokens to logs).

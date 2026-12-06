@@ -59,16 +59,19 @@ if (Address.isValidChecksum(userInput)) {
 
 ## Typed-Error Composition
 
-Core `@tevm/voltaire` throws exceptions to match built-in JavaScript APIs (`JSON.parse`, `new URL`, `BigInt`). For application code that prefers typed error channels over `try`/`catch`, wrap constructors at the boundary or use [voltaire-effect](https://github.com/evmts/voltaire/tree/main/packages/voltaire-effect):
+Core `@tevm/voltaire` throws exceptions to match built-in JavaScript APIs (`JSON.parse`, `new URL`, `BigInt`). For application code that prefers typed error channels over `try`/`catch`, wrap constructors at the boundary (or use [`tevm-effect`](https://github.com/evmts/tevm-effect) for Effect-native Tevm + Voltaire workflows):
 
 <Tabs>
-  <Tab title="voltaire-effect (Effect.ts)">
+  <Tab title="Effect.ts">
     ```typescript
     import { Effect } from 'effect';
-    import * as Address from 'voltaire-effect/primitives/Address';
+    import { Address, type AddressType } from '@tevm/voltaire/Address';
 
-    // Typed error channel: Effect<AddressType, InvalidAddressError>
-    const parsed = Address.fromHex(userInput);
+    const parseAddress = (input: string): Effect.Effect<AddressType, Error> =>
+      Effect.try({
+        try: () => Address(input),
+        catch: (e) => (e instanceof Error ? e : new Error(String(e))),
+      });
     ```
   </Tab>
   <Tab title="neverthrow">

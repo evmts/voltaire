@@ -4,17 +4,17 @@
 
 [![npm version](https://img.shields.io/npm/v/@tevm/voltaire.svg)](https://www.npmjs.com/package/@tevm/voltaire) [![Zig 0.17.1](https://img.shields.io/badge/zig-0.17.1-orange.svg)](https://github.com/evmts/voltaire) [![CI status](https://img.shields.io/github/actions/workflow/status/evmts/voltaire/ci.yml?label=CI)](https://github.com/evmts/voltaire/actions/workflows/ci.yml) [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/evmts/voltaire/blob/main/LICENSE)
 
-[**Docs**](https://voltaire.tevm.sh) · [**Live Playground**](https://playground.tevm.sh) · [**Benchmarks**](https://voltaire.tevm.sh/benchmarks) · [**Spec Compliance**](https://voltaire.tevm.sh/spec-compliance) · [**Smithers Factory**](https://smithers.sh/evmts/voltaire) · [**Engineering Wiki**](https://smithers.sh/evmts/voltaire/-/wiki) · [**C FFI Recipes**](https://github.com/evmts/voltaire/blob/main/docs/C_FFI_RECIPES.md)
+[**Docs**](https://voltaire.tevm.sh) · [**Live Playground**](https://playground.tevm.sh) · [**Benchmarks**](https://voltaire.tevm.sh/benchmarks) · [**Spec Compliance**](https://voltaire.tevm.sh/spec-compliance) · [**C FFI Recipes**](https://github.com/evmts/voltaire/blob/main/docs/C_FFI_RECIPES.md) · [**Engineering Wiki**](https://smithers.sh/evmts/voltaire/-/wiki)
 
 ## Architecture
 
-Voltaire implements Ethereum primitives, cryptography, and EVM execution once in **Zig 0.17.1** (with `blst`, `c-kzg-4844`, and `arkworks`), then compiles to **WebAssembly** and exports a stable **C99 ABI** (`primitives.h` / `libprimitives_c`) consumed by TypeScript, Bun Native FFI, and any language with a C FFI.
+Voltaire is the **Primitives & Crypto foundation of the [Tevm](https://tevm.sh) Ethereum stack**. It implements Ethereum primitives (`Address`, `Hash`, `U256`, RLP, ABI, SSZ), native cryptography (including FIPS-204 `ML-DSA`, FIPS-203 `ML-KEM`, `LeanSphincs` V2, and high-level Zig `aes_gcm`), and precompiles once in **Zig 0.17.1** (with `blst`, `c-kzg-4844`, and optional `arkworks`), then compiles to **WebAssembly** and exports a stable **C99 ABI** (`primitives.h` / `libprimitives_c`) consumed across Zig, TypeScript, Bun Native FFI, and any language with a C FFI.
 
 | Layer | Source / Output | Consumers |
 | --- | --- | --- |
-| **Core** | `packages/voltaire-zig` (Zig 0.17.1 + `blst` / `c-kzg-4844` / `arkworks`) | Native Zig packages (`@tevm/zig`), ZEVM |
-| **WebAssembly** | `primitives.wasm` + per-module `crypto/*.wasm` | `@tevm/voltaire/wasm` (Browser, Node, Bun, Deno) |
-| **C99 ABI** | `zig-out/include/primitives.h` + `libprimitives_c.{so,dylib,a}` | `@tevm/voltaire/native` (Bun FFI) and C / C++ / Rust / Go / Python / Swift |
+| **Core** | `packages/voltaire-zig` (Zig 0.17.1 + `blst` / `c-kzg-4844`, optional `-Dwith-rust=true`) | `@tevm/zig`, [Guillotine](https://guillotine.tevm.sh), [guillotine-mini](https://mini.tevm.sh), [ZEVM](https://zevm.sh) |
+| **WebAssembly** | `primitives.wasm` + per-module `crypto/*.wasm` | `@tevm/voltaire/wasm` (Browser, Node, Bun, Deno), [Tevm](https://tevm.sh), [Tevm Games](https://games.tevm.sh) |
+| **C99 ABI** | `zig-out/include/primitives.h` + `libprimitives_c.{so,dylib,a}` | `@tevm/voltaire/native` (Bun FFI), [`tevm-effect`](https://github.com/evmts/tevm-effect), and C / C++ / Rust / Go / Python / Swift |
 
 ## Published Packages
 
@@ -119,10 +119,27 @@ Voltaire maintains six-pillar quality verification across Zig, TypeScript, WASM,
 | --- | --- | --- |
 | **Documentation** | [AGENTS.md](./AGENTS.md) · [CLAUDE.md](./CLAUDE.md) · [CONTRIBUTING.md](./CONTRIBUTING.md) · [C FFI Recipes](./docs/C_FFI_RECIPES.md) | Guides, Mintlify docs + `llms.txt`, link hygiene audited by Uphill |
 | **Unit & Integration Tests** | `zig build && zig build test`<br>`pnpm --filter @tevm/voltaire run test:run` | Zig primitives/crypto/precompiles/state-manager/blockchain + Vitest TS & WASM suites |
-| **Formal Verification** | `pnpm run formal:verify` (`lake --dir formal build`) | [`formal/VoltaireFormal.lean`](./formal/VoltaireFormal.lean) (Lean 4, 0 `sorry`, 0 custom axioms): 21-fork `Hardfork` total-order/bijection, ERC-165/ERC-20/ERC-1155 ABI word-padding & offset invariants, RLP length-prefix injectivity |
+| **Formal Verification** | `pnpm run formal:verify` (`lake --dir formal build`) | [`formal/VoltaireFormal.lean`](./formal/VoltaireFormal.lean) (`43` Lean 4 theorems, 0 `sorry`, 0 custom axioms): 21-fork `Hardfork` total-order/bijection, ERC-165/ERC-20/ERC-1155 ABI word-padding & offset invariants, RLP length-prefix injectivity |
 | **Fuzz Testing** | `zig build fuzz` (`zig build fuzz --fuzz`)<br>`pnpm run test:fuzz` | Zig `std.testing.fuzz` corpora (`Rlp`, `Hardfork`, `Hex`, `Address`, `HDWallet`) + Vitest adversarial fuzzers (`Rlp`, `Abi`, `Signature`, `Bytecode`, `standards`) |
 | **Benchmarks** | `pnpm run bench` (`pnpm run bench:smoke`)<br>`zig build bench -Dwith-benches=true` | Multi-workload Bun suite (`scripts/run-benchmarks.ts`: warmup, median/p99, ops/sec vs viem/ox/ethers) + Zig `zbench` |
-| **CI, Linting & Factory** | `zig fmt --check build.zig packages/voltaire-zig/src packages/voltaire-zig/lib packages/voltaire-zig/examples`<br>`pnpm --filter @tevm/voltaire run typecheck && pnpm -r run lint:check`<br>`scripts/smthrs ci //.smithers:factory-check //.smithers:home-check //.smithers:wiki-check //.smithers:mythical-check //.smithers:factory-test`<br>`node scripts/audit-report.mjs --strict` | Strict formatting, Biome + TypeScript checks, Smithers Cloud factory gates, and Uphill backpressure audit |
+| **CI, Linting & Tooling** | `zig fmt --check build.zig packages/voltaire-zig/src packages/voltaire-zig/lib packages/voltaire-zig/examples`<br>`pnpm --filter @tevm/voltaire run typecheck && pnpm -r run lint:check`<br>`scripts/smthrs ci //.smithers:factory-check //.smithers:home-check //.smithers:wiki-check //.smithers:mythical-check //.smithers:factory-test`<br>`node scripts/audit-report.mjs --strict` | Strict formatting, Biome + TypeScript checks, Uphill audit, and maintainer CI/caching via [Smithers](https://smithers.sh) (engineering tooling only; never required to use Voltaire) |
+
+## Tevm Ecosystem
+
+Voltaire is the foundation layer of the **Tevm** Ethereum stack—every engine, node, toolkit, and app below builds on Voltaire primitives and cryptography:
+
+| Layer | Project | Role |
+| --- | --- | --- |
+| **Primitives & Crypto** | **Voltaire** ([voltaire.tevm.sh](https://voltaire.tevm.sh), `evmts/voltaire`) | Ethereum primitives (`Address`, `Hash`, `U256`, RLP, ABI, SSZ) and native cryptography in Zig, TypeScript, and C ABI |
+| **EVM Engines** | [Guillotine](https://guillotine.tevm.sh) (`evmts/guillotine`) | High-performance Zig `0.17.1` EVM (3-tier adaptive execution, native JIT, Block-STM, L2/multi-chain, C/EVMC/Node-API/Bun) |
+| | [guillotine-mini](https://mini.tevm.sh) (`evmts/guillotine-mini`) | Minimal, spec-first Zig reference EVM (Frontier–Osaka + Glamsterdam + Bogotá EIP-8141, compact WASM ABI, Lean 4 oracle) |
+| **Nodes & Plugins** | [ZEVM](https://zevm.sh) (`evmts/zevm`) | Embeddable Zig Ethereum execution and light-client node (`Voltaire` + `Guillotine`, `flat_lsm`, JSON-RPC, Engine API, shadow-diff, MCP) |
+| | [`ape-zevm`](https://github.com/evmts/ape-zevm) (`evmts/ape-zevm`) | ApeWorX Python plugin for ZEVM |
+| | [Tevm](https://tevm.sh) (`evmts/tevm`) | TypeScript Ethereum node and developer toolkit for Browser, Bun, Deno, and Node.js |
+| | [`tevm-effect`](https://github.com/evmts/tevm-effect) (`evmts/tevm-effect`) | Effect-native Tevm interface over ZEVM and Voltaire |
+| **Apps & Frameworks** | [Stax](https://stack.tevm.sh) (`evmts/stax`) | Local-first, agentic full-stack Ethereum framework, Simulator Studio, and trustless wallet browser |
+| | [Tevm Games](https://games.tevm.sh) (`evmts/tevm-games`) | Local-first browser arcade with Zig/WASM games and verifiable state channels on Base |
+| **Benchmarks** | [`benchmark-methodology`](https://github.com/evmts/benchmark-methodology) · [`evm-client-benchmarks`](https://github.com/evmts/evm-client-benchmarks) | Cross-client Ethereum execution benchmarks ([benchmarks.tevm.sh](https://benchmarks.tevm.sh)) |
 
 ## Dependencies
 
@@ -133,6 +150,5 @@ Voltaire maintains six-pillar quality verification across Zig, TypeScript, WASM,
 
 - [Documentation](https://voltaire.tevm.sh/) · [Playground](https://playground.tevm.sh/) · [NPM (`@tevm/voltaire`)](https://www.npmjs.com/package/@tevm/voltaire) · [NPM (`@tevm/zig`)](https://www.npmjs.com/package/@tevm/zig)
 - [Telegram](https://t.me/+ANThR9bHDLAwMjUx) · [Twitter](https://twitter.com/tevmtools)
-- Related: [evmts/guillotine](https://github.com/evmts/guillotine) (EVM execution) · [evmts/compiler](https://github.com/evmts/compiler) (Solidity compilation)
 
 MIT License — see [LICENSE](./LICENSE).

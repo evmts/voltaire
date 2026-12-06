@@ -78,12 +78,16 @@ pub fn main() !void {
 
 | Import Name | Primary Types & Namespaces |
 | :--- | :--- |
-| `@import("primitives")` | `Address`, `Hash`, `Bytes32`, `Hex`, `Rlp`, `AbiEncoding`, `Transaction`, `Bytecode`, `Opcode`, `Hardfork`, `GasConstants`, `FeeMarket`, `Denomination`, `Trie`, `Ssz` |
-| `@import("crypto")` | `Keccak256`, `Hash`, `HashUtils`, `Keccak256_Accel`, `keccak_asm`, `Crypto`, `secp256k1`, `bls12_381`, `bn254`, `bn254_arkworks`, `c_kzg`, `ModExp`, `Blake2`, `Ripemd160`, `Eip712`, `bip39` |
+| `@import("primitives")` | `Address`, `Hash`, `Bytes32`, `Hex`, `Rlp`, `AbiEncoding`, `Transaction`, `FrameTransaction`, `Bytecode`, `Opcode`, `Hardfork` (Frontier–Osaka, Amsterdam, Bogotá), `GasConstants`, `FeeMarket`, `Denomination`, `Trie`, `Ssz` |
+| `@import("crypto")` | `Keccak256`, `Hash`, `HashUtils`, `Keccak256_Accel`, `keccak_asm`, `Crypto`, `secp256k1`, `bls12_381`, `bn254`, `bn254_arkworks`, `c_kzg`, `ModExp`, `Blake2`, `Ripemd160`, `Eip712`, `bip39`, `p256`, `ed25519`, `x25519`, `aes_gcm`, `chacha20_poly1305`, `ml_dsa`, `ml_kem`, `lean_sphincs` |
 | `@import("precompiles")` | `execute`, `isPrecompile`, `ecrecover`, `sha256`, `ripemd160`, `identity`, `modexp`, `bn254_*`, `blake2f`, `point_evaluation`, `bls12_*`, `p256verify` |
 | `@import("state-manager")` | `StateManager`, `ForkBackend`, snapshot/revert journals |
 | `@import("blockchain")` | `Blockchain`, block headers/bodies, canonical head management |
 | `@import("jsonrpc")` | Hand-written Ethereum JSON-RPC types and method definitions |
+
+## Foundation of the Tevm Stack
+
+Voltaire's Zig modules form the foundation for the Tevm Ethereum ecosystem: [Guillotine](https://guillotine.tevm.sh) (high-performance 3-tier/JIT EVM), [guillotine-mini](https://mini.tevm.sh) (spec-first reference EVM & compact WASM), [ZEVM](https://zevm.sh) (embeddable Zig execution & light-client node), [`ape-zevm`](https://github.com/evmts/ape-zevm), [Tevm](https://tevm.sh), [`tevm-effect`](https://github.com/evmts/tevm-effect), [Stax](https://stack.tevm.sh), and [Tevm Games](https://games.tevm.sh).
 
 ## Next Steps
 
