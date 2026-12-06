@@ -223,6 +223,39 @@ pub fn build(b: *std.Build) void {
     const run_primitives_extra_tests = b.addRunArtifact(primitives_extra_tests);
     test_step.dependOn(&run_primitives_extra_tests.step);
 
+    // Dedicated fuzz step (runs corpus regression by default; pass `--fuzz` for continuous fuzzing)
+    const primitives_fuzz_mod = b.createModule(.{
+        .root_source_file = b.path("packages/voltaire-zig/src/primitives/fuzz_test.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    primitives_fuzz_mod.addImport("primitives", primitives_mod);
+    const primitives_fuzz_tests = b.addTest(.{
+        .name = "primitives-fuzz-tests",
+        .root_module = primitives_fuzz_mod,
+    });
+    primitives_fuzz_tests.root_module.linkLibrary(c_kzg_lib);
+    primitives_fuzz_tests.root_module.linkLibrary(blst_lib);
+    linkOptionalRustCrypto(b, primitives_fuzz_tests, target, rust_crypto);
+    primitives_fuzz_tests.root_module.link_libc = true;
+    const run_primitives_fuzz = b.addRunArtifact(primitives_fuzz_tests);
+
+    const crypto_fuzz_tests = b.addTest(.{
+        .name = "crypto-fuzz-tests",
+        .root_module = crypto_mod,
+        .filters = &.{"fuzz"},
+    });
+    crypto_fuzz_tests.root_module.linkLibrary(c_kzg_lib);
+    crypto_fuzz_tests.root_module.linkLibrary(blst_lib);
+    linkOptionalRustCrypto(b, crypto_fuzz_tests, target, rust_crypto);
+    crypto_fuzz_tests.root_module.link_libc = true;
+    const run_crypto_fuzz = b.addRunArtifact(crypto_fuzz_tests);
+
+    const fuzz_step = b.step("fuzz", "Run Zig fuzz corpus tests (pass --fuzz for continuous fuzzing)");
+    fuzz_step.dependOn(&run_primitives_fuzz.step);
+    fuzz_step.dependOn(&run_crypto_fuzz.step);
+    test_step.dependOn(&run_primitives_fuzz.step);
+
     // TypeScript build steps (typecheck + build)
     const bun_typecheck = b.addSystemCommand(&[_][]const u8{ "bun", "run", "typecheck" });
     bun_typecheck.setName("bun-typecheck");

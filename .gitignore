@@ -265,3 +265,6 @@ tevm-monorepo/
 
 # Uphill generated reports
 .uphill/
+
+# Lean 4 / Lake
+formal/.lake/

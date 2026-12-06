@@ -47,6 +47,7 @@ export const Workspace = S.Workspace("evmts-voltaire", {
       "packages/voltaire-ts/dist",
       "packages/voltaire-ts/types",
       "apps/playground/dist",
+      "formal/.lake",
       "vendor",
       "skills"
     ]

@@ -1,0 +1,7 @@
+name = "voltaire_formal"
+version = "0.1.0"
+defaultTargets = ["VoltaireFormal"]
+moreLeanArgs = ["-DwarningAsError=true"]
+
+[[lean_lib]]
+name = "VoltaireFormal"

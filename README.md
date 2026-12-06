@@ -111,6 +111,19 @@ git clone https://github.com/evmts/skills ~/.claude/skills/voltaire-skills
 
 Machine-readable indexes: [`voltaire.tevm.sh/llms.txt`](https://voltaire.tevm.sh/llms.txt) · [`voltaire.tevm.sh/llms-full.txt`](https://voltaire.tevm.sh/llms-full.txt).
 
+## Verification, Formal Proofs, Fuzzing & Benchmarks
+
+Voltaire maintains six-pillar quality verification across Zig, TypeScript, WASM, C99 ABI, and Lean 4:
+
+| Pillar | Commands | Coverage |
+| --- | --- | --- |
+| **Documentation** | [AGENTS.md](./AGENTS.md) · [CLAUDE.md](./CLAUDE.md) · [CONTRIBUTING.md](./CONTRIBUTING.md) · [C FFI Recipes](./docs/C_FFI_RECIPES.md) | Guides, Mintlify docs + `llms.txt`, link hygiene audited by Uphill |
+| **Unit & Integration Tests** | `zig build && zig build test`<br>`pnpm --filter @tevm/voltaire run test:run` | Zig primitives/crypto/precompiles/state-manager/blockchain + Vitest TS & WASM suites |
+| **Formal Verification** | `pnpm run formal:verify` (`lake --dir formal build`) | [`formal/VoltaireFormal.lean`](./formal/VoltaireFormal.lean) (Lean 4, 0 `sorry`, 0 custom axioms): 21-fork `Hardfork` total-order/bijection, ERC-165/ERC-20/ERC-1155 ABI word-padding & offset invariants, RLP length-prefix injectivity |
+| **Fuzz Testing** | `zig build fuzz` (`zig build fuzz --fuzz`)<br>`pnpm run test:fuzz` | Zig `std.testing.fuzz` corpora (`Rlp`, `Hardfork`, `Hex`, `Address`, `HDWallet`) + Vitest adversarial fuzzers (`Rlp`, `Abi`, `Signature`, `Bytecode`, `standards`) |
+| **Benchmarks** | `pnpm run bench` (`pnpm run bench:smoke`)<br>`zig build bench -Dwith-benches=true` | Multi-workload Bun suite (`scripts/run-benchmarks.ts`: warmup, median/p99, ops/sec vs viem/ox/ethers) + Zig `zbench` |
+| **CI, Linting & Factory** | `zig fmt --check build.zig packages/voltaire-zig/src packages/voltaire-zig/lib packages/voltaire-zig/examples`<br>`pnpm --filter @tevm/voltaire run typecheck && pnpm -r run lint:check`<br>`scripts/smthrs ci //.smithers:factory-check //.smithers:home-check //.smithers:wiki-check //.smithers:mythical-check //.smithers:factory-test`<br>`node scripts/audit-report.mjs --strict` | Strict formatting, Biome + TypeScript checks, Smithers Cloud factory gates, and Uphill backpressure audit |
+
 ## Dependencies
 
 - **TypeScript:** `@noble/curves`, `@noble/hashes`, `@noble/ciphers`, `@noble/post-quantum`, `@scure/bip32`, `@scure/bip39`, `@adraffy/ens-normalize`, `abitype` (optional peer) — zero `ox`, zero `@tevm/chains`, zero UI deps

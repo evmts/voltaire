@@ -44,6 +44,9 @@ jobs:
           ls -la target/ 2>/dev/null || echo "target/ does not exist"
       - name: Test
         run: zig build test -Doptimize=${{ matrix.optimize }}
+      - name: Fuzz corpus smoke
+        if: matrix.optimize == 'Debug'
+        run: zig build fuzz -Doptimize=Debug
 
   examples:
     runs-on: ubuntu-latest
@@ -221,8 +224,24 @@ jobs:
       # Native FFI tests disabled until libwally-core C API is fixed
       # - name: Run native FFI tests
       #   run: pnpm run test:native
+      - name: Run TypeScript fuzz suites
+        run: pnpm --filter @tevm/voltaire run test:fuzz
       - name: Run WASM tests
         run: pnpm --filter @tevm/voltaire run test:wasm
+
+  formal:
+    name: Formal Verification (Lean 4)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lean 4 toolchain
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain "$(cat formal/lean-toolchain)"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build formal proofs (0 sorry, 0 custom axioms)
+        run: |
+          lake --dir formal build
+          ! grep -rnwE 'sorry|axiom' formal/VoltaireFormal.lean
 
   # Benchmarks disabled - keccak_wrapper.h include path issue needs fix in build.zig
   # benchmarks:

@@ -659,6 +659,7 @@
 		"lint:package": "pnpm dlx publint",
 		"test": "vitest --watch",
 		"test:coverage": "vitest --coverage --run",
+		"test:fuzz": "vitest run src/primitives/Rlp/fuzz.test.ts src/primitives/Abi/fuzz.test.ts src/primitives/Signature/fuzz.test.ts src/primitives/Bytecode/fuzz.test.ts src/standards/fuzz.test.ts",
 		"test:run": "vitest run",
 		"test:wasm": "vitest run wasm",
 		"typecheck": "tsc --noEmit",
