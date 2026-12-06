@@ -36,6 +36,12 @@ export type { CellIndex as KzgCellIndex, CellsAndKzgProofs as KzgCellsAndKzgProo
 export { KZG } from "./KZG/index.js";
 export type { KzgCommitmentType } from "./KZG/KzgCommitmentType.js";
 export type { KzgProofType } from "./KZG/KzgProofType.js";
+export type { LeanSphincsKeyPair, LeanSphincsParams, LeanSphincsPreset, } from "./LeanSphincs/index.js";
+export { LeanSphincs } from "./LeanSphincs/index.js";
+export type { MlDsaKeyPair, MlDsaLevel, MlDsaScheme, } from "./MlDsa/index.js";
+export { MlDsa, MlDsa44, MlDsa65, MlDsa87 } from "./MlDsa/index.js";
+export type { MlKemEncapsulation, MlKemKeyPair, MlKemLevel, MlKemScheme, } from "./MlKem/index.js";
+export { MlKem, MlKem512, MlKem768, MlKem1024 } from "./MlKem/index.js";
 export { ModExp } from "./ModExp/index.js";
 export { P256 } from "./P256/index.js";
 export { Ripemd160 } from "./Ripemd160/index.js";
