@@ -16,6 +16,8 @@ import ciFlow from "./flows/ci/flow.ts"
 import docsPublishFlow from "./flows/docs-publish/flow.ts"
 import gardeningFlow from "./flows/gardening/flow.ts"
 import hardforkParityFlow from "./flows/hardfork-parity/flow.ts"
+import microarchAuditFlow from "./flows/microarch-audit/flow.ts"
+import optLoopFlow from "./flows/opt-loop/flow.ts"
 import releaseFlow from "./flows/release/flow.ts"
 import uphillFlow from "./flows/uphill/flow.ts"
 
@@ -93,6 +95,18 @@ export const hardforkParity = S.Flow({
   summary: "Daily Zig/TS hardfork, post-quantum crypto, ERC standards parity, and docs/llms.txt freshness audit."
 })
 
+export const microarchAudit = S.Flow({
+  flow: "microarch-audit",
+  featured: true,
+  summary: "CPU cache-pressure ladders, RLP/Hex branch probes, constant-time side-channel invariant, observability lint, and agent evals."
+})
+
+export const optLoop = S.Flow({
+  flow: "opt-loop",
+  featured: true,
+  summary: "Repeatable hypothesis -> microarch/LLVM-MCA profile -> constant-time & statistical gate optimization loop."
+})
+
 // --- factory declaration ---------------------------------------------------
 
 export const factory = S.Factory({
@@ -109,7 +123,9 @@ export const factory = S.Factory({
     securityAudit,
     ciHealth,
     gardening,
-    hardforkParity
+    hardforkParity,
+    microarchAudit,
+    optLoop
   ],
   // Smithers Cloud plugin manifest triggers (emits apiVersion: 1 + contributes.triggers).
   // Fork and external contributor PRs run untrusted with read-only cache access and
@@ -174,6 +190,21 @@ export const factory = S.Factory({
       flow: hardforkParityFlow,
       on: On.manual(),
       title: "Run Daily Zig/TS hardfork, PQ & standards parity audit"
+    }),
+    "microarch-audit-daily": Trigger.bind({
+      flow: microarchAuditFlow,
+      on: On.cron("25 5 * * *", { timezone: "America/Los_Angeles", overlap: "skip", catchUp: "none" }),
+      title: "Daily microarch cache, branch, and constant-time audit"
+    }),
+    "microarch-audit-manual": Trigger.bind({
+      flow: microarchAuditFlow,
+      on: On.manual(),
+      title: "Run microarch cache, branch, and constant-time audit"
+    }),
+    "opt-loop-manual": Trigger.bind({
+      flow: optLoopFlow,
+      on: On.manual(),
+      title: "Run guided microarch/LLVM-MCA optimization loop"
     })
   },
   on: {

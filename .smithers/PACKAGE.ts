@@ -297,6 +297,29 @@ const auditReport = S.Shell.Build({
   data: [uphillSources, factorySources, wikiSources, mythicalSources, authSources, zig, ts]
 })
 
+const observabilityLint = S.Shell.Test({
+  ...nodeCommon,
+  args: ["scripts/observability-lint.mjs", "--stats"],
+  data: [
+    S.file("//scripts/observability-lint.mjs"),
+    S.file("//AGENTS.md"),
+    S.file("//.smithers/PACKAGE.ts"),
+    S.file("//packages/voltaire-zig/src/pmu.zig"),
+    S.file("//packages/voltaire-zig/src/microarch_bench.zig"),
+    S.glob("//.github/workflows/**")
+  ]
+})
+
+const testMicroarch = S.Shell.Test({
+  bin: S.Host.bin("sh"),
+  tools: [S.Host.bin("zig"), S.Host.bin("cargo"), S.Host.bin("rustc"), S.Host.bin("cc")],
+  env: zigEnv,
+  sandbox: "none",
+  timeout: "30m",
+  args: ["-eu", "-c", "bash scripts/agent-env.sh -- zig build test-microarch"],
+  data: [S.file("//scripts/agent-env.sh"), zig]
+})
+
 const factoryTest = S.Shell.Test({
   ...nodeCommon,
   args: ["--test", ".smithers/tests/factory.test.mjs"],
@@ -318,6 +341,8 @@ export const Package = S.Package({
     "mythical-check": mythicalCheck,
     "audit-report": auditReport,
     "factory-test": factoryTest,
+    "observability-lint": observabilityLint,
+    "test-microarch": testMicroarch,
     "zig-fmt": zigFmt,
     "zig-build": zigBuild,
     "zig-test": zigTest,

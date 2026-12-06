@@ -367,6 +367,98 @@
       "flows": []
     },
     {
+      "id": "microarch-audit",
+      "description": "Run Voltaire CPU cache-pressure ladders, RLP/Hex branch probes, constant-time side-channel invariant, observability lint, and agent evals.",
+      "summary": "CPU cache-pressure ladders, RLP/Hex branch probes, constant-time side-channel invariant, observability lint, and agent evals.",
+      "featured": true,
+      "kind": "ts",
+      "path": ".smithers/flows/microarch-audit/flow.ts",
+      "capabilities": [
+        "sandbox:job"
+      ],
+      "model": null,
+      "modelInvocable": true,
+      "inputSchema": {
+        "dialect": "draft-2020-12",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "run": {
+              "type": "string"
+            },
+            "repo": {
+              "type": "string"
+            },
+            "sha": {
+              "type": "string"
+            },
+            "ref": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "run",
+            "repo",
+            "sha",
+            "ref",
+            "event"
+          ],
+          "additionalProperties": true
+        },
+        "definitions": {}
+      },
+      "flows": []
+    },
+    {
+      "id": "opt-loop",
+      "description": "Repeatable hypothesis -> microarch/LLVM-MCA profile -> constant-time & statistical gate optimization loop for evmts/voltaire.",
+      "summary": "Repeatable hypothesis -> microarch/LLVM-MCA profile -> constant-time & statistical gate optimization loop.",
+      "featured": true,
+      "kind": "ts",
+      "path": ".smithers/flows/opt-loop/flow.ts",
+      "capabilities": [
+        "sandbox:job"
+      ],
+      "model": null,
+      "modelInvocable": true,
+      "inputSchema": {
+        "dialect": "draft-2020-12",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "run": {
+              "type": "string"
+            },
+            "repo": {
+              "type": "string"
+            },
+            "sha": {
+              "type": "string"
+            },
+            "ref": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "run",
+            "repo",
+            "sha",
+            "ref",
+            "event"
+          ],
+          "additionalProperties": true
+        },
+        "definitions": {}
+      },
+      "flows": []
+    },
+    {
       "id": "security-audit",
       "description": "Nightly audit of Voltaire cryptographic safety, constant-time invariants, Zig/Rust FFI ownership, and Smithers Cloud trust boundaries.",
       "summary": "Nightly audit of constant-time crypto, Zig/Rust FFI ownership, and cache trust boundaries.",
@@ -749,6 +841,25 @@
         "on": "manual",
         "flow": "hardfork-parity",
         "title": "Run Daily Zig/TS hardfork, PQ & standards parity audit"
+      },
+      {
+        "on": "cron",
+        "flow": "microarch-audit",
+        "title": "Daily microarch cache, branch, and constant-time audit",
+        "cron": "25 5 * * *",
+        "timezone": "America/Los_Angeles",
+        "overlap": "skip",
+        "catchUp": "none"
+      },
+      {
+        "on": "manual",
+        "flow": "microarch-audit",
+        "title": "Run microarch cache, branch, and constant-time audit"
+      },
+      {
+        "on": "manual",
+        "flow": "opt-loop",
+        "title": "Run guided microarch/LLVM-MCA optimization loop"
       }
     ]
   }

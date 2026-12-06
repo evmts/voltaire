@@ -1,0 +1,4 @@
+{"id":"voltaire-cache-knee","category":"microarch","prompt":"Diagnose L3 Keccak slot cache-pressure regression using Mann-Whitney U + bootstrap CI.","checker":"checkers/cache-knee.mjs"}
+{"id":"voltaire-constant-time-gate","category":"security-microarch","prompt":"Catch a timing side-channel regression in constant_time equality probes.","checker":"checkers/constant-time-gate.mjs"}
+{"id":"voltaire-static-icache","category":"microarch","prompt":"Detect I-cache code bloat, spill growth, and indirect branch additions in AArch64 crypto/RLP symbols.","checker":"checkers/static-icache.mjs"}
+{"id":"voltaire-observability-env","category":"devx","prompt":"Verify observability lint passes and agent-env.sh resolves Zig 0.17.1 and LLVM tooling.","checker":"checkers/observability-env.mjs"}

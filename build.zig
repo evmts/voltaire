@@ -835,6 +835,45 @@ pub fn build(b: *std.Build) void {
     // Individual crypto WASM modules for treeshaking
     addCryptoWasmBuilds(b, wasm_target, wasm_primitives_mod, wasm_crypto_mod, wasm_c_kzg_lib, wasm_blst_lib, wasm_rust_crypto);
 
+    // Microarchitecture cache-pressure, branch-prediction & constant-time regression suite
+    const pmu_mod = b.createModule(.{
+        .root_source_file = b.path("packages/voltaire-zig/src/pmu.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const microarch_mod = b.createModule(.{
+        .root_source_file = b.path("packages/voltaire-zig/src/microarch_bench.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    microarch_mod.addImport("pmu", pmu_mod);
+    microarch_mod.addImport("primitives", primitives_mod);
+    microarch_mod.addImport("crypto", crypto_mod);
+
+    const microarch_exe = b.addExecutable(.{
+        .name = "voltaire-microarch-bench",
+        .root_module = microarch_mod,
+    });
+    microarch_exe.root_module.linkLibrary(c_kzg_lib);
+    microarch_exe.root_module.linkLibrary(blst_lib);
+    linkOptionalRustCrypto(b, microarch_exe, target, rust_crypto);
+    microarch_exe.root_module.link_libc = true;
+    const install_microarch = b.addInstallArtifact(microarch_exe, .{});
+    const run_microarch = b.addRunArtifact(microarch_exe);
+    b.step("bench-microarch-build", "Build voltaire-microarch-bench executable").dependOn(&install_microarch.step);
+    b.step("bench-microarch", "Run Voltaire cache-pressure, branch & constant-time microarch suite").dependOn(&run_microarch.step);
+
+    const pmu_tests = b.addTest(.{ .name = "voltaire-pmu-tests", .root_module = pmu_mod });
+    pmu_tests.root_module.link_libc = true;
+    const microarch_tests = b.addTest(.{ .name = "voltaire-microarch-tests", .root_module = microarch_mod });
+    microarch_tests.root_module.linkLibrary(c_kzg_lib);
+    microarch_tests.root_module.linkLibrary(blst_lib);
+    linkOptionalRustCrypto(b, microarch_tests, target, rust_crypto);
+    microarch_tests.root_module.link_libc = true;
+    const test_microarch_step = b.step("test-microarch", "Run Voltaire PMU, struct-layout, and constant-time microarch tests");
+    test_microarch_step.dependOn(&b.addRunArtifact(pmu_tests).step);
+    test_microarch_step.dependOn(&b.addRunArtifact(microarch_tests).step);
+
     // Benchmark executables for WASM size and performance measurement (optional)
     if (with_benches) {
         const bench_filter = b.option([]const u8, "bench-filter", "Pattern to filter benchmarks (default: \"*\")") orelse "*";

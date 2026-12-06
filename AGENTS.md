@@ -41,6 +41,21 @@ node scripts/smthrs-auth.mjs mint --scope read:runs --ttl 15m --out /tmp/voltair
 - **Trusted runs** (controlled Smithers Cloud sandboxes on `main` and maintainer sessions) may populate the shared cache via `SMITHERS_CACHE_WRITE_TOKEN`.
 - **Untrusted / external contributor runs** are welcomed and encouraged, execute with read-only cache access (`SMITHERS_CACHE_READ_TOKEN`), and can never write to the shared cache, skip gates, or modify `protectedPaths` without maintainer approval.
 
+## Agent DevX, Microarchitecture & Constant-Time Observability
+
+```sh
+bash scripts/agent-env.sh --doctor                               # Verify Zig 0.17.1, smthrs, llvm-mca, xctrace/perf
+node scripts/observability-lint.mjs --stats                      # Workflow concurrency, cache hygiene, microarch & docs drift
+bash scripts/agent-env.sh -- zig build test-microarch            # Hot-struct cache-line gates, PMU & constant-time unit tests
+bash scripts/agent-env.sh -- zig build bench-microarch-build -Doptimize=ReleaseFast
+./zig-out/bin/voltaire-microarch-bench --iterations=15 --warmup=3 --check-invariants --json benchmark/microarch-baselines/latest.json
+node scripts/arch-profile.mjs static --binary ./zig-out/bin/voltaire-microarch-bench --cpu apple-m3
+node scripts/arch-profile.mjs compare <base.json> <cand.json>    # Mann-Whitney U + 95% bootstrap CI
+node evals/validate-suite.mjs && node evals/runner.mjs --self-check
+```
+
+Smithers Coding Factory flows `microarch-audit` and `opt-loop` encode the repeatable profiling and optimization loop (`.smithers/prompts/opt-loop.md`).
+
 ## Required Verification Before Landing
 
 ```sh

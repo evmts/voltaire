@@ -1,0 +1,328 @@
+{
+  "schema_version": "arch-profile-static.v1",
+  "arch": "aarch64",
+  "target_cpu": "apple-m3",
+  "mca_enabled": true,
+  "symbol_count": 17,
+  "total_code_bytes": 57416,
+  "total_icache_lines_64b": 898,
+  "total_spills": 2381,
+  "total_indirect_branches": 249,
+  "symbols": [
+    {
+      "symbol": "microarch_bench.run",
+      "short_name": "run",
+      "start_addr": 4294983908,
+      "end_addr": 4295027652,
+      "insns": 10937,
+      "cond_branches": 1017,
+      "indirect_branches": 207,
+      "calls": 556,
+      "spills": 1841,
+      "code_bytes": 43748,
+      "icache_lines_64b": 684,
+      "branch_density_pct": 11.191368748285637,
+      "mca": {
+        "ipc": 3.93,
+        "uops_per_cycle": 5.24,
+        "block_rthroughput": 10
+      }
+    },
+    {
+      "symbol": "Rlp.Rlp._decode",
+      "short_name": "_decode",
+      "start_addr": 4295255908,
+      "end_addr": 4295258092,
+      "insns": 547,
+      "cond_branches": 69,
+      "indirect_branches": 8,
+      "calls": 26,
+      "spills": 81,
+      "code_bytes": 2188,
+      "icache_lines_64b": 35,
+      "branch_density_pct": 14.076782449725778,
+      "mca": {
+        "ipc": 4.07,
+        "uops_per_cycle": 5.55,
+        "block_rthroughput": 7.5
+      }
+    },
+    {
+      "symbol": "microarch_bench.run__struct_56.loop",
+      "short_name": "loop",
+      "start_addr": 4295259760,
+      "end_addr": 4295261872,
+      "insns": 529,
+      "cond_branches": 3,
+      "indirect_branches": 0,
+      "calls": 0,
+      "spills": 68,
+      "code_bytes": 2116,
+      "icache_lines_64b": 34,
+      "branch_density_pct": 0.5671077504725899,
+      "mca": {
+        "ipc": 4.12,
+        "uops_per_cycle": 5.39,
+        "block_rthroughput": 9.5
+      }
+    },
+    {
+      "symbol": "microarch_bench.measureCase__func_65",
+      "short_name": "measureCase__func_65",
+      "start_addr": 4294980880,
+      "end_addr": 4294982392,
+      "insns": 379,
+      "cond_branches": 23,
+      "indirect_branches": 6,
+      "calls": 19,
+      "spills": 58,
+      "code_bytes": 1516,
+      "icache_lines_64b": 24,
+      "branch_density_pct": 7.651715039577836,
+      "mca": {
+        "ipc": 2.7,
+        "uops_per_cycle": 3.83,
+        "block_rthroughput": 12
+      }
+    },
+    {
+      "symbol": "microarch_bench.measureCase__func_61",
+      "short_name": "measureCase__func_61",
+      "start_addr": 4294979368,
+      "end_addr": 4294980876,
+      "insns": 378,
+      "cond_branches": 23,
+      "indirect_branches": 6,
+      "calls": 19,
+      "spills": 59,
+      "code_bytes": 1512,
+      "icache_lines_64b": 24,
+      "branch_density_pct": 7.671957671957672,
+      "mca": {
+        "ipc": 2.45,
+        "uops_per_cycle": 3.51,
+        "block_rthroughput": 12
+      }
+    },
+    {
+      "symbol": "microarch_bench.measureCase__func_70",
+      "short_name": "measureCase__func_70",
+      "start_addr": 4294982396,
+      "end_addr": 4294983904,
+      "insns": 378,
+      "cond_branches": 23,
+      "indirect_branches": 6,
+      "calls": 19,
+      "spills": 59,
+      "code_bytes": 1512,
+      "icache_lines_64b": 24,
+      "branch_density_pct": 7.671957671957672,
+      "mca": {
+        "ipc": 2.45,
+        "uops_per_cycle": 3.51,
+        "block_rthroughput": 12
+      }
+    },
+    {
+      "symbol": "microarch_bench.run__struct_69.loop",
+      "short_name": "loop",
+      "start_addr": 4295254088,
+      "end_addr": 4295255284,
+      "insns": 300,
+      "cond_branches": 2,
+      "indirect_branches": 0,
+      "calls": 0,
+      "spills": 73,
+      "code_bytes": 1200,
+      "icache_lines_64b": 19,
+      "branch_density_pct": 0.6666666666666667,
+      "mca": {
+        "ipc": 2.16,
+        "uops_per_cycle": 2.93,
+        "block_rthroughput": 11.5
+      }
+    },
+    {
+      "symbol": "array_list.Aligned(microarch_bench.CaseResult,null).append",
+      "short_name": "append",
+      "start_addr": 4295261876,
+      "end_addr": 4295262536,
+      "insns": 166,
+      "cond_branches": 18,
+      "indirect_branches": 2,
+      "calls": 9,
+      "spills": 12,
+      "code_bytes": 664,
+      "icache_lines_64b": 11,
+      "branch_density_pct": 12.048192771084338,
+      "mca": {
+        "ipc": 4.61,
+        "uops_per_cycle": 5.91,
+        "block_rthroughput": 8.3
+      }
+    },
+    {
+      "symbol": "array_list.Aligned(Rlp.Rlp.Data,null).toOwnedSlice",
+      "short_name": "toOwnedSlice",
+      "start_addr": 4295258384,
+      "end_addr": 4295258844,
+      "insns": 116,
+      "cond_branches": 13,
+      "indirect_branches": 4,
+      "calls": 6,
+      "spills": 12,
+      "code_bytes": 464,
+      "icache_lines_64b": 8,
+      "branch_density_pct": 14.655172413793101,
+      "mca": {
+        "ipc": 2.35,
+        "uops_per_cycle": 2.87,
+        "block_rthroughput": 17
+      }
+    },
+    {
+      "symbol": "array_list.Aligned(Rlp.Rlp.Data,null).append",
+      "short_name": "append",
+      "start_addr": 4295258848,
+      "end_addr": 4295259280,
+      "insns": 109,
+      "cond_branches": 8,
+      "indirect_branches": 3,
+      "calls": 4,
+      "spills": 12,
+      "code_bytes": 436,
+      "icache_lines_64b": 7,
+      "branch_density_pct": 10.091743119266056,
+      "mca": {
+        "ipc": 3.3,
+        "uops_per_cycle": 4.62,
+        "block_rthroughput": 12
+      }
+    },
+    {
+      "symbol": "debug.Dwarf.readAddress",
+      "short_name": "readAddress",
+      "start_addr": 4295067616,
+      "end_addr": 4295068036,
+      "insns": 106,
+      "cond_branches": 9,
+      "indirect_branches": 0,
+      "calls": 3,
+      "spills": 22,
+      "code_bytes": 424,
+      "icache_lines_64b": 7,
+      "branch_density_pct": 8.49056603773585,
+      "mca": {
+        "ipc": 4.17,
+        "uops_per_cycle": 4.91,
+        "block_rthroughput": 8
+      }
+    },
+    {
+      "symbol": "microarch_bench.run__struct_64.loop",
+      "short_name": "loop",
+      "start_addr": 4295255288,
+      "end_addr": 4295255660,
+      "insns": 94,
+      "cond_branches": 16,
+      "indirect_branches": 0,
+      "calls": 0,
+      "spills": 2,
+      "code_bytes": 376,
+      "icache_lines_64b": 6,
+      "branch_density_pct": 17.02127659574468,
+      "mca": {
+        "ipc": 3.98,
+        "uops_per_cycle": 4.1,
+        "block_rthroughput": 8
+      }
+    },
+    {
+      "symbol": "microarch_bench.run__struct_60.loop",
+      "short_name": "loop",
+      "start_addr": 4295258096,
+      "end_addr": 4295258380,
+      "insns": 72,
+      "cond_branches": 4,
+      "indirect_branches": 0,
+      "calls": 3,
+      "spills": 20,
+      "code_bytes": 288,
+      "icache_lines_64b": 5,
+      "branch_density_pct": 5.555555555555555,
+      "mca": {
+        "ipc": 2.78,
+        "uops_per_cycle": 3.57,
+        "block_rthroughput": 12.5
+      }
+    },
+    {
+      "symbol": "array_list.Aligned(microarch_bench.CaseResult,null).deinit",
+      "short_name": "deinit",
+      "start_addr": 4295279456,
+      "end_addr": 4295279700,
+      "insns": 62,
+      "cond_branches": 4,
+      "indirect_branches": 2,
+      "calls": 3,
+      "spills": 15,
+      "code_bytes": 248,
+      "icache_lines_64b": 4,
+      "branch_density_pct": 9.67741935483871,
+      "mca": {
+        "ipc": 2.73,
+        "uops_per_cycle": 4.23,
+        "block_rthroughput": 10
+      }
+    },
+    {
+      "symbol": "array_list.Aligned(microarch_bench.DerivedPair,null).deinit",
+      "short_name": "deinit",
+      "start_addr": 4295252488,
+      "end_addr": 4295252732,
+      "insns": 62,
+      "cond_branches": 4,
+      "indirect_branches": 2,
+      "calls": 3,
+      "spills": 15,
+      "code_bytes": 248,
+      "icache_lines_64b": 4,
+      "branch_density_pct": 9.67741935483871,
+      "mca": {
+        "ipc": 2.73,
+        "uops_per_cycle": 4.23,
+        "block_rthroughput": 10
+      }
+    },
+    {
+      "symbol": "microarch_bench.CaseResult.deinit",
+      "short_name": "deinit",
+      "start_addr": 4295279704,
+      "end_addr": 4295279944,
+      "insns": 61,
+      "cond_branches": 4,
+      "indirect_branches": 2,
+      "calls": 3,
+      "spills": 15,
+      "code_bytes": 244,
+      "icache_lines_64b": 4,
+      "branch_density_pct": 9.836065573770492,
+      "mca": null
+    },
+    {
+      "symbol": "Rlp.Rlp.Data.deinit",
+      "short_name": "deinit",
+      "start_addr": 4295259284,
+      "end_addr": 4295259512,
+      "insns": 58,
+      "cond_branches": 4,
+      "indirect_branches": 1,
+      "calls": 1,
+      "spills": 17,
+      "code_bytes": 232,
+      "icache_lines_64b": 4,
+      "branch_density_pct": 8.620689655172415,
+      "mca": null
+    }
+  ]
+}
