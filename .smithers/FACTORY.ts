@@ -14,6 +14,8 @@ import { Smithers as S } from "@smthrs/targets"
 import { On, Trigger } from "@smthrs/triggers"
 import ciFlow from "./flows/ci/flow.ts"
 import docsPublishFlow from "./flows/docs-publish/flow.ts"
+import gardeningFlow from "./flows/gardening/flow.ts"
+import hardforkParityFlow from "./flows/hardfork-parity/flow.ts"
 import releaseFlow from "./flows/release/flow.ts"
 import uphillFlow from "./flows/uphill/flow.ts"
 
@@ -79,6 +81,18 @@ export const ciHealth = S.Flow({
   summary: "Diagnose build graph cache hits, WASM size deltas, and Uphill Lighthouse score trends."
 })
 
+export const gardening = S.Flow({
+  flow: "gardening",
+  featured: false,
+  summary: "Daily repository gardening across Zig/TS tests, docs/home/wiki parity, and Uphill Lighthouse gates."
+})
+
+export const hardforkParity = S.Flow({
+  flow: "hardfork-parity",
+  featured: true,
+  summary: "Daily Zig/TS hardfork, post-quantum crypto, ERC standards parity, and docs/llms.txt freshness audit."
+})
+
 // --- factory declaration ---------------------------------------------------
 
 export const factory = S.Factory({
@@ -93,7 +107,9 @@ export const factory = S.Factory({
     issuePoc,
     prTriage,
     securityAudit,
-    ciHealth
+    ciHealth,
+    gardening,
+    hardforkParity
   ],
   // Smithers Cloud plugin manifest triggers (emits apiVersion: 1 + contributes.triggers).
   // Fork and external contributor PRs run untrusted with read-only cache access and
@@ -138,6 +154,26 @@ export const factory = S.Factory({
       flow: releaseFlow,
       on: On.manual(),
       title: "Run release rehearsal manually"
+    }),
+    "gardening-daily": Trigger.bind({
+      flow: gardeningFlow,
+      on: On.cron("10 6 * * *", { timezone: "America/Los_Angeles", overlap: "skip", catchUp: "none" }),
+      title: "Daily repository gardening"
+    }),
+    "gardening-manual": Trigger.bind({
+      flow: gardeningFlow,
+      on: On.manual(),
+      title: "Run Daily repository gardening"
+    }),
+    "hardfork-parity-daily": Trigger.bind({
+      flow: hardforkParityFlow,
+      on: On.cron("20 5 * * *", { timezone: "America/Los_Angeles", overlap: "skip", catchUp: "none" }),
+      title: "Daily Zig/TS hardfork, PQ & standards parity audit"
+    }),
+    "hardfork-parity-manual": Trigger.bind({
+      flow: hardforkParityFlow,
+      on: On.manual(),
+      title: "Run Daily Zig/TS hardfork, PQ & standards parity audit"
     })
   },
   on: {

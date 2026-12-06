@@ -321,6 +321,52 @@
       }
     },
     {
+      "id": "hardfork-parity",
+      "description": "Daily Zig/TS hardfork (Frontier to Bogota), post-quantum crypto, ERC standards parity, and docs/llms.txt freshness audit for evmts/voltaire.",
+      "summary": "Daily Zig/TS hardfork, post-quantum crypto, ERC standards parity, and docs/llms.txt freshness audit.",
+      "featured": true,
+      "kind": "ts",
+      "path": ".smithers/flows/hardfork-parity/flow.ts",
+      "capabilities": [
+        "sandbox:job"
+      ],
+      "model": null,
+      "modelInvocable": true,
+      "inputSchema": {
+        "dialect": "draft-2020-12",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "run": {
+              "type": "string"
+            },
+            "repo": {
+              "type": "string"
+            },
+            "sha": {
+              "type": "string"
+            },
+            "ref": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "run",
+            "repo",
+            "sha",
+            "ref",
+            "event"
+          ],
+          "additionalProperties": true
+        },
+        "definitions": {}
+      },
+      "flows": []
+    },
+    {
       "id": "security-audit",
       "description": "Nightly audit of Voltaire cryptographic safety, constant-time invariants, Zig/Rust FFI ownership, and Smithers Cloud trust boundaries.",
       "summary": "Nightly audit of constant-time crypto, Zig/Rust FFI ownership, and cache trust boundaries.",
@@ -392,6 +438,52 @@
         "tokens": 32000,
         "milliseconds": 300000
       }
+    },
+    {
+      "id": "gardening",
+      "description": "Daily repository gardening for evmts/voltaire: prompt integrity, factory/home/wiki parity, TS typecheck/Biome lint, and Zig fmt checks.",
+      "summary": "Daily repository gardening across Zig/TS tests, docs/home/wiki parity, and Uphill Lighthouse gates.",
+      "featured": false,
+      "kind": "ts",
+      "path": ".smithers/flows/gardening/flow.ts",
+      "capabilities": [
+        "sandbox:job"
+      ],
+      "model": null,
+      "modelInvocable": true,
+      "inputSchema": {
+        "dialect": "draft-2020-12",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "run": {
+              "type": "string"
+            },
+            "repo": {
+              "type": "string"
+            },
+            "sha": {
+              "type": "string"
+            },
+            "ref": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "run",
+            "repo",
+            "sha",
+            "ref",
+            "event"
+          ],
+          "additionalProperties": true
+        },
+        "definitions": {}
+      },
+      "flows": []
     }
   ],
   "on": [
@@ -629,6 +721,34 @@
         "on": "manual",
         "flow": "release",
         "title": "Run release rehearsal manually"
+      },
+      {
+        "on": "cron",
+        "flow": "gardening",
+        "title": "Daily repository gardening",
+        "cron": "10 6 * * *",
+        "timezone": "America/Los_Angeles",
+        "overlap": "skip",
+        "catchUp": "none"
+      },
+      {
+        "on": "manual",
+        "flow": "gardening",
+        "title": "Run Daily repository gardening"
+      },
+      {
+        "on": "cron",
+        "flow": "hardfork-parity",
+        "title": "Daily Zig/TS hardfork, PQ & standards parity audit",
+        "cron": "20 5 * * *",
+        "timezone": "America/Los_Angeles",
+        "overlap": "skip",
+        "catchUp": "none"
+      },
+      {
+        "on": "manual",
+        "flow": "hardfork-parity",
+        "title": "Run Daily Zig/TS hardfork, PQ & standards parity audit"
       }
     ]
   }
