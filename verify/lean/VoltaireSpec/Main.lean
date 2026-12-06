@@ -111,7 +111,7 @@ def handleLine (line : String) : String :=
 partial def loop (stdin : IO.FS.Stream) (stdout : IO.FS.Stream) : IO Unit := do
   let line ← stdin.getLine
   if line.isEmpty then return
-  let req := line.trimRight
+  let req := line.trimAsciiEnd.toString
   stdout.putStrLn (handleLine req)
   stdout.flush
   loop stdin stdout

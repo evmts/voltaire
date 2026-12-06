@@ -367,7 +367,9 @@ test "fromNumber - earlier results are not overwritten by later calls" {
 test "concat - rejects total length overflow instead of under-allocating" {
     const one = [_]u8{0};
     // Slice headers only; concat must fail before reading them.
-    const big: []const u8 = @as([*]const u8, &one)[0 .. std.math.maxInt(usize) / 2 + 1];
+    var big_len: usize = std.math.maxInt(usize) / 2 + 1;
+    _ = &big_len;
+    const big: []const u8 = @as([*]const u8, &one)[0..big_len];
     try std.testing.expectError(error.OutOfMemory, concat(std.testing.allocator, &.{ big, big }));
 }
 

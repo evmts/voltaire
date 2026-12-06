@@ -151,8 +151,8 @@ theorem lexLe_eq (xs ys : List UInt8) (h : xs.length = ys.length) :
       have hX := bytesToNat_lt xs
       have hY := bytesToNat_lt ys
       rw [← hl] at hY
-      simp only [lexLe, bytesToNat]
-      rw [ih ys hl, ← hl]
+      simp only [lexLe, bytesToNat, ← hl]
+      rw [ih ys hl]
       generalize 256 ^ xs.length = B at hX hY ⊢
       generalize bytesToNat xs = X at hX ⊢
       generalize bytesToNat ys = Y at hY ⊢
@@ -258,7 +258,7 @@ theorem normalize_pair (s v w : Nat) (h1 : 1 ≤ s) (h2 : s < n) :
   · rw [normalize_of_high v (by omega : halfN < s), normalize_of_low w (by omega : n - s ≤ halfN)]
       <;> rfl
 
-theorem normalize_pair_witness : (normalize 1 0 0).1 = (normalize (n - 1) 1).1 :=
+theorem normalize_pair_witness : (normalize 1 0).1 = (normalize (n - 1) 1).1 :=
   normalize_pair 1 0 1 (by decide) (by decide)
 
 /-! ## Signature validity -/

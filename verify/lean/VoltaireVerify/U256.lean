@@ -415,8 +415,8 @@ theorem zigSubmod_eq_submod_witness : zigSubmod 2 9 7 = submod 2 9 7 :=
 
 /-! ## `mulmod` generic u512 path -/
 
-/-- The u512 product of two reduced `u256` operands never overflows u512. -/
 set_option exponentiation.threshold 512 in
+/-- The u512 product of two reduced `u256` operands never overflows u512. -/
 theorem mulmod_product_lt (a b m : Nat) (hm0 : 0 < m) (hm : m < size) :
     (a % m) * (b % m) < 2 ^ 512 := by
   have hx : a % m < size := Nat.lt_trans (Nat.mod_lt _ hm0) hm

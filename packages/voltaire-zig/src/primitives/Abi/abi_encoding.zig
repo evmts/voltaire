@@ -7479,13 +7479,17 @@ test "decodeEventLog leaks no decoded string under allocation failure" {
 test "encodeAbiParameters rejects dynamic sizes that overflow usize" {
     // Slice headers only: the size check must fail before any byte is read.
     const fake_bytes: [*]const u8 = @ptrFromInt(0x10000);
-    const huge = fake_bytes[0 .. std.math.maxInt(usize) - 8];
+    var huge_len: usize = std.math.maxInt(usize) - 8;
+    _ = &huge_len;
+    const huge: []const u8 = fake_bytes[0..huge_len];
     const allocator = std.testing.allocator;
     try std.testing.expectError(AbiError.MaxLengthExceeded, encodeAbiParameters(allocator, &[_]AbiValue{.{ .string = huge }}));
     const names = [_][]const u8{ "ok", huge };
     try std.testing.expectError(AbiError.MaxLengthExceeded, encodeAbiParameters(allocator, &[_]AbiValue{.{ .@"string[]" = &names }}));
 
     const fake_words: [*]const u256 = @ptrFromInt(0x10000);
-    const inner = [_][]const u256{fake_words[0 .. std.math.maxInt(usize) / 16]};
+    var inner_len: usize = std.math.maxInt(usize) / 16;
+    _ = &inner_len;
+    const inner = [_][]const u256{fake_words[0..inner_len]};
     try std.testing.expectError(AbiError.MaxLengthExceeded, encodeAbiParameters(allocator, &[_]AbiValue{.{ .@"uint256[][]" = &inner }}));
 }

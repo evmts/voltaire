@@ -293,5 +293,21 @@ theorem hex_vectors :
     decode "0xgg".toList = none ∧
     decode "deadbeef".toList = none := by decide
 
+theorem lowerDigits_canonical_witness :
+    ∃ v, v < 16 ∧ hexVal 'a' = some v ∧ nibbleChar v = 'a' :=
+  lowerDigits_canonical 'a' (by decide)
+
+theorem upperDigits_case_insensitive_witness :
+    hexVal 'A' = hexVal (toLowerDigit 'A') ∧ toLowerDigit 'A' ∈ lowerDigits :=
+  upperDigits_case_insensitive 'A' (by decide)
+
+theorem hexValNat_ascii_table_witness :
+    (hexValNat 97).getD 16 < 16 ∧
+      (Char.ofNat 97 ∈ lowerDigits ∨ Char.ofNat 97 ∈ upperDigits) :=
+  hexValNat_ascii_table ⟨97, by decide⟩ (by decide)
+
+theorem hexVal_lt_128_witness : 'f'.toNat < 128 :=
+  hexVal_lt_128 'f' 15 (by decide)
+
 end Hex
 end VoltaireVerify

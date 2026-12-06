@@ -889,8 +889,25 @@ theorem decodeDynamic_of_layout (D : List UInt8) (p off : Nat) (b ts : List UInt
   have hdata : (D.drop (off + 32)).take b.length = b := by
     rw [hdrop, rightPadWords, List.append_assoc]
     exact take_append_exact _ _ _ rfl
-  simp only [decodeDynamic, hw, decode_u256Word off hoff, hw2, decode_u256Word b.length hb, hfit,
-    ↓reduceIte, hdata]
+  have hdec1 : bytesToNat (u256Word off) = off := decode_u256Word off hoff
+  have hdec2 : bytesToNat (u256Word b.length) = b.length := decode_u256Word b.length hb
+  unfold decodeDynamic
+  split
+  · rename_i hnone
+    rw [hw] at hnone
+    cases hnone
+  · rename_i w hw'
+    rw [hw] at hw'
+    cases Option.some.inj hw'
+    rw [hdec1]
+    split
+    · rename_i hnone2
+      rw [hw2] at hnone2
+      cases hnone2
+    · rename_i lw hw2'
+      rw [hw2] at hw2'
+      cases Option.some.inj hw2'
+      rw [hdec2, ite_eq_left hfit, hdata]
 
 theorem decodeAt_of_layout (D : List UInt8) (p off : Nat) (v : AbiValue) (ts : List UInt8)
     (hwf : v.WellFormed) (hD : D.length < 256 ^ 32)
@@ -1306,9 +1323,19 @@ theorem vector_bytes33 :
       List.replicate 31 0 ++ [0x21] ++
       List.replicate 33 0xff ++ List.replicate 31 0 := by decide
 
+private theorem lt_two_pow_256_of_lt_1024 {n : Nat} (h : n < 1024) : n < 2 ^ 256 :=
+  Nat.lt_trans h (by decide)
+
 theorem vector_roundtrip_bool_uint256_bytes :
     decodeTuple [.bool, .uint256, .bytes] (encodeTuple [.bool false, .uint256 7, .bytes [9, 8, 7]]) =
-      some [.bool false, .uint256 7, .bytes [9, 8, 7]] := by decide
+      some [.bool false, .uint256 7, .bytes [9, 8, 7]] :=
+  decodeTuple_encodeTuple [.bool false, .uint256 7, .bytes [9, 8, 7]]
+    (by
+      intro v hv
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
+      rcases hv with rfl | rfl | rfl <;> simp [AbiValue.WellFormed]
+      all_goals exact lt_two_pow_256_of_lt_1024 (by decide))
+    (lt_two_pow_256_of_lt_1024 (by simp [encodeTuple_length, tailsLen, AbiValue.tailLen, paddedByteLen]))
 
 theorem vector_rejects_dirty_address :
     decodeTuple [.address] (List.replicate 11 0 ++ [1] ++ List.replicate 20 0x11) = none := by
@@ -1377,15 +1404,15 @@ theorem lt_256_pow_32_witness : (5 : Nat) < 256 ^ 32 := lt_256_pow_32 (by decide
 
 theorem lt_2_pow_256_witness : (5 : Nat) < 2 ^ 256 := lt_2_pow_256 (by decide)
 
-theorem headWord_static_witness :
+theorem AbiValue.headWord_static_witness :
     (AbiValue.uint256 7).headWord 96 = (AbiValue.uint256 7).headWord 0 :=
   AbiValue.headWord_static 96 _ (by decide)
 
-theorem tail_static_witness :
+theorem AbiValue.tail_static_witness :
     (AbiValue.bool true).tail = [] ∧ (AbiValue.bool true).tailLen = 0 :=
   AbiValue.tail_static _ (by decide)
 
-theorem dynamic_layout_witness :
+theorem AbiValue.dynamic_layout_witness :
     (AbiValue.bytes [1]).headWord 64 = u256Word 64 ∧
       (AbiValue.bytes [1]).tail = u256Word (AbiValue.bytes [1]).payload.length ++
         rightPadWords (AbiValue.bytes [1]).payload ∧
@@ -1419,7 +1446,8 @@ theorem encodeTuple_dynamic_slot_witness :
         (32 * [AbiValue.uint256 42].length)).take 32) =
       32 * ([AbiValue.uint256 42] ++ AbiValue.bytes [1, 2] :: []).length +
         tailsLen [AbiValue.uint256 42] :=
-  (encodeTuple_dynamic_slot [.uint256 42] [] (.bytes [1, 2]) (by decide) (by decide)).1
+  (encodeTuple_dynamic_slot [.uint256 42] [] (.bytes [1, 2]) (by decide)
+    (lt_two_pow_256_of_lt_1024 (by simp [encodeTuple_length, tailsLen, AbiValue.tailLen, paddedByteLen]))).1
 
 theorem encodeTuple_offsets_ordered_witness :
     bytesToNat (((encodeTuple ([] ++ AbiValue.bytes [0xaa] :: [AbiValue.uint256 3] ++
@@ -1429,7 +1457,8 @@ theorem encodeTuple_offsets_ordered_witness :
         AbiValue.string [0x62] :: [])).drop
         (32 * ([] ++ AbiValue.bytes [0xaa] :: [AbiValue.uint256 3]).length)).take 32) :=
   encodeTuple_offsets_ordered [] [.uint256 3] [] (.bytes [0xaa]) (.string [0x62])
-    (by decide) (by decide) (by decide)
+    (by decide) (by decide)
+    (lt_two_pow_256_of_lt_1024 (by simp [encodeTuple_length, tailsLen, AbiValue.tailLen, paddedByteLen]))
 
 theorem heads_static_witness :
     heads 64 [AbiValue.uint256 1, AbiValue.bool false] =
@@ -1475,8 +1504,18 @@ theorem decodeAt_of_layout_witness :
 theorem decodeFrom_of_layout_witness :
     decodeFrom (encodeTuple [.uint256 5, .bytes [1]]) ([] : List UInt8).length
       ([AbiValue.uint256 5, .bytes [1]].map AbiValue.type) = some [.uint256 5, .bytes [1]] :=
-  decodeFrom_of_layout _ (by decide) [.uint256 5, .bytes [1]] [] (tails [.uint256 5, .bytes [1]]) 64
-    (by decide) (by decide) (by decide)
+  decodeFrom_of_layout _
+    (lt_256_pow_32 (lt_two_pow_256_of_lt_1024 (by simp [encodeTuple_length, tailsLen, AbiValue.tailLen, paddedByteLen])))
+    [.uint256 5, .bytes [1]] [] (tails [.uint256 5, .bytes [1]]) 64
+    (by
+      intro v hv
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
+      rcases hv with rfl | rfl <;> simp [AbiValue.WellFormed]
+      all_goals exact lt_two_pow_256_of_lt_1024 (by decide))
+    (by simp [encodeTuple])
+    (by
+      have h := (encodeTuple_head_tail_split [.uint256 5, .bytes [1]]).2
+      simpa using h)
 
 theorem decodeTuple_encodeTuple_witness :
     decodeTuple [.uint256, .address, .bool, .bytes, .string]
@@ -1485,13 +1524,30 @@ theorem decodeTuple_encodeTuple_witness :
       some [.uint256 42, .address (List.replicate 20 0x11), .bool true, .bytes [1, 2],
         .string [0x68, 0x69]] :=
   decodeTuple_encodeTuple [.uint256 42, .address (List.replicate 20 0x11), .bool true, .bytes [1, 2],
-    .string [0x68, 0x69]] (by decide) (by decide)
+    .string [0x68, 0x69]]
+    (by
+      intro v hv
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
+      rcases hv with rfl | rfl | rfl | rfl | rfl <;> simp [AbiValue.WellFormed]
+      all_goals exact lt_two_pow_256_of_lt_1024 (by decide))
+    (lt_two_pow_256_of_lt_1024 (by simp [encodeTuple_length, tailsLen, AbiValue.tailLen, paddedByteLen]))
 
 theorem encodeTuple_injective_witness :
     encodeTuple [.uint256 1, .bytes [1]] ≠ encodeTuple [.uint256 1, .bytes [2]] := by
   intro h
   have := encodeTuple_injective (vs := [.uint256 1, .bytes [1]]) (ws := [.uint256 1, .bytes [2]])
-    rfl (by decide) (by decide) (by decide) h
+    rfl
+    (by
+      intro v hv
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
+      rcases hv with rfl | rfl <;> simp [AbiValue.WellFormed]
+      all_goals exact lt_two_pow_256_of_lt_1024 (by decide))
+    (by
+      intro v hv
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
+      rcases hv with rfl | rfl <;> simp [AbiValue.WellFormed]
+      all_goals exact lt_two_pow_256_of_lt_1024 (by decide))
+    (lt_two_pow_256_of_lt_1024 (by simp [encodeTuple_length, tailsLen, AbiValue.tailLen, paddedByteLen])) h
   exact absurd this (by decide)
 
 theorem decodeDynamic_sound_witness :

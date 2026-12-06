@@ -50,10 +50,10 @@ def runAudit (minTheorems : Nat) : CommandElabM Unit := do
     throwError m!"voltaire-audit: custom axioms declared: {axs}"
   let mut bad : Array MessageData := #[]
   let mut missing : Array Name := #[]
-  let mut userPublic := 0
-  let mut userPrivate := 0
-  let mut witnesses := 0
-  let mut hypothesisThms := 0
+  let mut userPublic : Nat := 0
+  let mut userPrivate : Nat := 0
+  let mut witnesses : Nat := 0
+  let mut hypothesisThms : Nat := 0
   for n in thms do
     for a in (← collectAxioms n) do
       unless allowedAxioms.contains a do

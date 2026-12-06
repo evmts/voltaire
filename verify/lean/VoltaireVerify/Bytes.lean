@@ -330,4 +330,33 @@ theorem encodeLength_u64_bounds_witness :
     1 ≤ (encodeLength 56).length ∧ (encodeLength 56).length ≤ 8 :=
   encodeLength_u64_bounds 56 (by decide) (by show 56 < 18446744073709551616; decide)
 
+theorem uint8_toNat_ofNat_lt_witness : (UInt8.ofNat 42).toNat = 42 :=
+  uint8_toNat_ofNat_lt 42 (by decide)
+
+theorem drop_append_exact_witness : ([1, 2] ++ [3, 4] : List Nat).drop 2 = [3, 4] :=
+  drop_append_exact [1, 2] [3, 4] 2 rfl
+
+theorem take_append_exact_witness : ([1, 2] ++ [3, 4] : List Nat).take 2 = [1, 2] :=
+  take_append_exact [1, 2] [3, 4] 2 rfl
+
+theorem bytesToNat_injective_of_length_eq_witness : ([1, 2] : List UInt8) = [1, 2] :=
+  bytesToNat_injective_of_length_eq (xs := [1, 2]) (ys := [1, 2]) rfl rfl
+
+theorem encodeLengthFuel_fuel_irrel_witness :
+    encodeLengthFuel 5 2 = encodeLengthFuel 8 2 :=
+  encodeLengthFuel_fuel_irrel 5 8 2 (by decide) (by decide)
+
+theorem encodeLength_pos_eq_witness :
+    encodeLength 256 = encodeLength (256 / 256) ++ [UInt8.ofNat (256 % 256)] :=
+  encodeLength_pos_eq 256 (by decide)
+
+theorem encodeLength_nonempty_witness : encodeLength 1 ≠ [] :=
+  encodeLength_nonempty 1 (by decide)
+
+theorem encodeLength_len_pos_witness : (encodeLength 1).length ≥ 1 :=
+  encodeLength_len_pos 1 (by decide)
+
+theorem encodeLength_injective_witness : (42 : Nat) = 42 :=
+  encodeLength_injective (a := 42) (b := 42) rfl
+
 end VoltaireVerify

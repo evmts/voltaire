@@ -268,3 +268,4 @@ tevm-monorepo/
 
 # Lean 4 / Lake
 formal/.lake/
+verify/lean/.lake/

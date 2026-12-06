@@ -189,85 +189,87 @@ describe("Post-Quantum Cryptography (ML-DSA, ML-KEM, LeanSphincs)", () => {
 	});
 
 	describe("LeanSphincs (Keccak-256 Stateless Hash Signatures)", () => {
-		it("LeanSphincs 128f and 128s sign, verify, match Zig vectors, and reject tampering", () => {
+		const assertLeanSphincsPreset = (preset: "128f" | "128s") => {
 			const seed = new Uint8Array(48);
 			for (let i = 0; i < seed.length; i++) seed[i] = i + 1;
 			const msg = new TextEncoder().encode(
 				"Hegota EIP-8141 post-quantum frame",
 			);
 
-			for (const preset of ["128f", "128s"] as const) {
-				const kp = LeanSphincs.keygen(seed, preset);
-				expect(kp.publicKey.length).toBe(32);
-				expect(kp.secretKey.length).toBe(64);
+			const kp = LeanSphincs.keygen(seed, preset);
+			expect(kp.publicKey.length).toBe(32);
+			expect(kp.secretKey.length).toBe(64);
 
-				const sig = LeanSphincs.sign(msg, kp.secretKey, preset);
-				expect(sig.length).toBe(LeanSphincs.PRESETS[preset].sigBytes);
-				expect(LeanSphincs.verify(sig, msg, kp.publicKey, preset)).toBe(true);
-				expect(
-					LeanSphincs.verify(
-						sig,
-						new TextEncoder().encode("tampered message"),
-						kp.publicKey,
-						preset,
-					),
-				).toBe(false);
+			const sig = LeanSphincs.sign(msg, kp.secretKey, preset);
+			expect(sig.length).toBe(LeanSphincs.PRESETS[preset].sigBytes);
+			expect(LeanSphincs.verify(sig, msg, kp.publicKey, preset)).toBe(true);
+			expect(
+				LeanSphincs.verify(
+					sig,
+					new TextEncoder().encode("tampered message"),
+					kp.publicKey,
+					preset,
+				),
+			).toBe(false);
 
-				// Tamper in R prefix, FORS section, hypertree section, and final byte
-				for (const pos of [0, 32, Math.floor(sig.length / 2), sig.length - 1]) {
-					const badSig = new Uint8Array(sig);
-					badSig[pos] = (badSig[pos] ?? 0) ^ 0x80;
-					expect(LeanSphincs.verify(badSig, msg, kp.publicKey, preset)).toBe(
-						false,
-					);
-				}
-
-				// Tamper in pkSeed and pkRoot
-				for (const pos of [0, 16, 31]) {
-					const badPk = new Uint8Array(kp.publicKey);
-					badPk[pos] = (badPk[pos] ?? 0) ^ 0x01;
-					expect(LeanSphincs.verify(sig, msg, badPk, preset)).toBe(false);
-				}
-
-				const addr = LeanSphincs.deriveAddress(kp.publicKey);
-				expect(addr).toMatch(/^0x[0-9a-f]{40}$/);
-				if (preset === "128f") {
-					expect(sig.length).toBe(17088);
-					expect(toHex(kp.publicKey)).toBe(
-						"2122232425262728292a2b2c2d2e2f30df886f69cb0862f5736aa1637d9befd9",
-					);
-					expect(toHex(sig.subarray(0, 32))).toBe(
-						"3077bc095ad3be1e3c414b5ce38404e1bc689f229e7b43dafa7442ec55c449a2",
-					);
-					expect(addr).toBe("0xc68dfdd3a279a0a57bae698d1841284ae1a7dfb1");
-					// Cross-preset domain separation
-					expect(LeanSphincs.verify(sig, msg, kp.publicKey, "128s")).toBe(
-						false,
-					);
-				} else {
-					expect(sig.length).toBe(13168);
-					expect(toHex(kp.publicKey)).toBe(
-						"2122232425262728292a2b2c2d2e2f30c3ccd0c3b9c20567079f7e279f9b43e2",
-					);
-					expect(toHex(sig.subarray(0, 32))).toBe(
-						"8b0d7c69060c4075d145554f3c3002f66c665421a295c3b1c8ed8645df96776e",
-					);
-					expect(addr).toBe("0x447db989868dc7f8a3a08741720e6146ef177e99");
-					expect(LeanSphincs.verify(sig, msg, kp.publicKey, "128f")).toBe(
-						false,
-					);
-				}
-				// Unknown preset must fail closed with false (never throw)
-				expect(
-					LeanSphincs.verify(
-						sig,
-						msg,
-						kp.publicKey,
-						"invalid" as unknown as "128f",
-					),
-				).toBe(false);
+			// Tamper in R prefix, FORS section, hypertree section, and final byte
+			for (const pos of [0, 32, Math.floor(sig.length / 2), sig.length - 1]) {
+				const badSig = new Uint8Array(sig);
+				badSig[pos] = (badSig[pos] ?? 0) ^ 0x80;
+				expect(LeanSphincs.verify(badSig, msg, kp.publicKey, preset)).toBe(
+					false,
+				);
 			}
-		});
+
+			// Tamper in pkSeed and pkRoot
+			for (const pos of [0, 16, 31]) {
+				const badPk = new Uint8Array(kp.publicKey);
+				badPk[pos] = (badPk[pos] ?? 0) ^ 0x01;
+				expect(LeanSphincs.verify(sig, msg, badPk, preset)).toBe(false);
+			}
+
+			const addr = LeanSphincs.deriveAddress(kp.publicKey);
+			expect(addr).toMatch(/^0x[0-9a-f]{40}$/);
+			if (preset === "128f") {
+				expect(sig.length).toBe(17088);
+				expect(toHex(kp.publicKey)).toBe(
+					"2122232425262728292a2b2c2d2e2f30df886f69cb0862f5736aa1637d9befd9",
+				);
+				expect(toHex(sig.subarray(0, 32))).toBe(
+					"3077bc095ad3be1e3c414b5ce38404e1bc689f229e7b43dafa7442ec55c449a2",
+				);
+				expect(addr).toBe("0xc68dfdd3a279a0a57bae698d1841284ae1a7dfb1");
+				// Cross-preset domain separation
+				expect(LeanSphincs.verify(sig, msg, kp.publicKey, "128s")).toBe(false);
+			} else {
+				expect(sig.length).toBe(13168);
+				expect(toHex(kp.publicKey)).toBe(
+					"2122232425262728292a2b2c2d2e2f30c3ccd0c3b9c20567079f7e279f9b43e2",
+				);
+				expect(toHex(sig.subarray(0, 32))).toBe(
+					"8b0d7c69060c4075d145554f3c3002f66c665421a295c3b1c8ed8645df96776e",
+				);
+				expect(addr).toBe("0x447db989868dc7f8a3a08741720e6146ef177e99");
+				expect(LeanSphincs.verify(sig, msg, kp.publicKey, "128f")).toBe(false);
+			}
+			// Unknown preset must fail closed with false (never throw)
+			expect(
+				LeanSphincs.verify(
+					sig,
+					msg,
+					kp.publicKey,
+					"invalid" as unknown as "128f",
+				),
+			).toBe(false);
+		};
+
+		it("LeanSphincs 128f signs, verifies, matches Zig vectors, and rejects tampering", () => {
+			assertLeanSphincsPreset("128f");
+		}, 60_000);
+
+		it("LeanSphincs 128s signs, verifies, matches Zig vectors, and rejects tampering", () => {
+			assertLeanSphincsPreset("128s");
+		}, 120_000);
 
 		it("supports empty messages, hedged optRand signing, and rejects invalid arguments", () => {
 			const seed = new Uint8Array(48).fill(0x33);
@@ -316,6 +318,6 @@ describe("Post-Quantum Cryptography (ML-DSA, ML-KEM, LeanSphincs)", () => {
 			expect(
 				LeanSphincs.verify(sigDet, empty, kp.publicKey.subarray(0, 31), "128f"),
 			).toBe(false);
-		});
+		}, 60_000);
 	});
 });

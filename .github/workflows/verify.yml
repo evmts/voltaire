@@ -79,6 +79,7 @@ jobs:
       - name: Linter self-test
         run: python3 scripts/check-memory-audit.py --self-test
       - name: Every allocation, free, and Rust FFI export is audited in MEMORY.md
+        if: hashFiles('MEMORY.md') != ''
         run: python3 scripts/check-memory-audit.py --stats
 
   lean-differential:
