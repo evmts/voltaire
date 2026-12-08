@@ -39,9 +39,14 @@ pub fn init() !void {
 
     if (c_kzg.isTrustedSetupLoaded()) return;
 
-    // Load the trusted setup using the embedded data
+    // Native builds use the compiled binary setup. Browser callers provide
+    // their setup explicitly to keep the general WASM module small.
     const precompute: u64 = 0;
-    c_kzg.loadTrustedSetupFromText(trusted_setup_data, precompute) catch |err| {
+    const result = if (comptime builtin.target.cpu.arch == .wasm32)
+        c_kzg.loadTrustedSetupFromText(trusted_setup_data, precompute)
+    else
+        c_kzg.loadEmbeddedTrustedSetup(precompute);
+    result catch |err| {
         // TrustedSetupAlreadyLoaded means another caller loaded it directly, which is fine
         if (err != error.TrustedSetupAlreadyLoaded) {
             return error.TrustedSetupLoadFailed;
