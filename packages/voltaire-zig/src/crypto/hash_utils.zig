@@ -38,7 +38,7 @@
 //! ```
 
 const std = @import("std");
-const crypto = std.crypto;
+const keccak_arm64 = @import("keccak_arm64.zig");
 const testing = std.testing;
 const constant_time = @import("constant_time.zig");
 
@@ -50,9 +50,6 @@ pub const TxHash = Hash;
 pub const StorageKey = Hash;
 pub const StorageValue = Hash;
 pub const Selector = [4]u8;
-
-// Keccak256 implementation
-const Keccak256 = crypto.hash.sha3.Keccak256;
 
 // Constants
 pub const ZERO_HASH: Hash = @as([32]u8, @splat(0));
@@ -136,9 +133,7 @@ pub fn equal(a: Hash, b: Hash) bool {
 
 // Keccak256 hashing functions
 pub fn keccak256(data: []const u8) Hash {
-    var hash: Hash = undefined;
-    Keccak256.hash(data, &hash, .{});
-    return hash;
+    return keccak_arm64.digest(data);
 }
 
 pub fn keccak256Empty() Hash {
