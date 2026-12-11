@@ -16,7 +16,8 @@ Smithers Cloud Land (person-approved Change, mirror: "push") or merged GitHub pu
   └──▶ Push to GitHub main
         ├──▶ Smithers Cloud CI (.smithers/flows/ci/flow.ts) + Lighthouse Audit Report
         ├──▶ GitHub Actions CI (.github/workflows/ci.yml) with shared build.smithers.sh cache
-        │     └──▶ Release (.github/workflows/release.yml)
+        ├──▶ Build Native Bindings (.github/workflows/build-native.yml)
+        │     └──▶ Release (.github/workflows/release.yml), after both succeed on the main head
         │           ├──▶ Changesets version PR or `pnpm release` (scripts/publish-npm.mjs)
         │           └──▶ Builds WASM + TS -> verify-packaging --load -> npm publish --provenance
         ├──▶ Docs Publishing (voltaire.tevm.sh via Mintlify + docs-check workflow + docs-publish flow)
@@ -30,8 +31,8 @@ Smithers Cloud Land (person-approved Change, mirror: "push") or merged GitHub pu
 2. `scripts/verify-packaging.mjs --load` imports every exported subpath of `@tevm/voltaire` and `@tevm/zig` before publishing.
 3. Publishing uses `--ignore-scripts` and `--provenance` so the exact verified artifacts ship unchanged.
 4. `.smithers/flows/release/flow.ts` only rehearses a release (`node scripts/publish-npm.mjs --dry-run` plus the strict Lighthouse audit). It has no approval gate and never publishes; `.github/workflows/release.yml` is the only automated publishing path.
-5. Release review happens on the pull request that adds the changeset and on the Changesets `chore: version packages` pull request, before either merges to `main`. A human maintainer merges both, or explicitly authorizes the merge; the maintainer may delegate the review itself to an independent agent review. Nothing after the merge asks for approval: a successful GitHub Actions `ci.yml` push run on the exact `main` commit is the last gate.
-6. Native platform packages publish only when a successful Build Native Bindings run exists for the release commit; otherwise `release.yml` skips them, and `publish-npm.mjs` lists in `optionalDependencies` only native packages confirmed on npm at the release version, so the release ships JS/WASM-only when none are.
+5. Release review happens on the pull request that adds the changeset and on the Changesets `chore: version packages` pull request, before either merges to `main`. Maintainers have assigned the Voltaire npm package family to release agents. An independent Claude Fable session reviews each release change. Once findings are fixed and the repository checks pass, the assigned agent merges the verified pull request through GitHub. Smithers Cloud retains its person-only Land operation. Successful `ci.yml` and `build-native.yml` push runs on the merged `main` commit trigger publication.
+6. `release.yml` runs when CI or Build Native Bindings completes and proceeds only when both succeeded on the current `main` head; a superseded commit is skipped. Before publishing a new `@tevm/voltaire`, `scripts/publish-native.mjs` packs all five native platform packages from that Build Native Bindings artifact, submits the missing ones, and waits up to 90 minutes for the public registry to return the verified SHA-512 integrity for every accepted upload. A missing target or mismatched archive stops the parent publish.
 
 ## Related Pages
 
