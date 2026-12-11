@@ -19,9 +19,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
 	appendFileSync,
-	existsSync,
 	mkdtempSync,
-	readdirSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
@@ -30,6 +28,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { findPublishablePackages, main as verify } from "./verify-packaging.mjs";
+
+import { publishNativeDependencies } from "./publish-native.mjs";
 
 const PRIMARY = "@tevm/voltaire";
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -205,50 +205,6 @@ function publishTarball(name, version, tarball) {
 	}
 }
 
-/**
- * Discover prebuilt @tevm/voltaire-<platform> packages packaged in dist-native/npm
- * whose exact version is already published on npm so @tevm/voltaire can safely
- * advertise them in optionalDependencies without breaking dev installs.
- *
- * @param {string} targetVersion
- * @returns {Record<string, string>}
- */
-function resolvePublishedNativeOptionalDeps(targetVersion) {
-	const nativeNpmDir = path.join(rootDir, "dist-native", "npm");
-	if (!existsSync(nativeNpmDir)) return {};
-	const markerPath = path.join(
-		rootDir,
-		"dist-native",
-		"published-native-packages.txt",
-	);
-	const confirmedInRun = new Set(
-		existsSync(markerPath)
-			? readFileSync(markerPath, "utf8")
-					.split(/\r?\n/)
-					.map((line) => line.trim())
-					.filter(Boolean)
-			: [],
-	);
-	/** @type {Record<string, string>} */
-	const optionalDeps = {};
-	for (const entry of readdirSync(nativeNpmDir, { withFileTypes: true })) {
-		if (!entry.isDirectory()) continue;
-		const manifestPath = path.join(nativeNpmDir, entry.name, "package.json");
-		if (!existsSync(manifestPath)) continue;
-		const pkg = JSON.parse(readFileSync(manifestPath, "utf8"));
-		if (
-			typeof pkg.name === "string" &&
-			pkg.version === targetVersion &&
-			(dryRun ||
-				confirmedInRun.has(`${pkg.name}@${targetVersion}`) ||
-				publishedVersions(pkg.name).includes(targetVersion))
-		) {
-			optionalDeps[pkg.name] = targetVersion;
-		}
-	}
-	return optionalDeps;
-}
-
 const published = [];
 for (const { name, version, dir } of packages) {
 	if (publishedVersions(name).includes(version)) {
@@ -256,7 +212,14 @@ for (const { name, version, dir } of packages) {
 		continue;
 	}
 	const nativeOptionalDeps =
-		name === PRIMARY ? resolvePublishedNativeOptionalDeps(version) : {};
+		name === PRIMARY
+			? await publishNativeDependencies({
+					directory: path.join(rootDir, "dist-native", "npm"),
+					version,
+					dryRun,
+					publish: publishTarball,
+				})
+			: {};
 	const nativeDepNames = Object.keys(nativeOptionalDeps).sort();
 	if (dryRun) {
 		const extra =
