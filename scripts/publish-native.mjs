@@ -7,12 +7,32 @@ import { PLATFORM_SPECS } from "./package-native-platforms.mjs";
 
 async function registryIntegrity(name, version) {
 	const url = `https://registry.npmjs.org/${encodeURIComponent(name)}/${encodeURIComponent(version)}`;
-	const response = await fetch(url, { signal: AbortSignal.timeout(20_000) });
-	if (response.status === 404) return undefined;
-	if (!response.ok)
-		throw new Error(
-			`Registry returned HTTP ${response.status} for ${name}@${version}.`,
+	let response;
+	try {
+		response = await fetch(url, { signal: AbortSignal.timeout(20_000) });
+	} catch (cause) {
+		throw Object.assign(
+			new Error(
+				`Registry request failed for ${name}@${version}: ${cause.message}`,
+				{ cause },
+			),
+			{ retryable: true },
 		);
+	}
+	if (response.status === 404) return undefined;
+	if (!response.ok) {
+		throw Object.assign(
+			new Error(
+				`Registry returned HTTP ${response.status} for ${name}@${version}.`,
+			),
+			{
+				retryable:
+					response.status === 408 ||
+					response.status === 429 ||
+					response.status >= 500,
+			},
+		);
+	}
 	const manifest = await response.json();
 	if (
 		manifest.name !== name ||
@@ -36,6 +56,56 @@ export async function publishNativeDependencies({
 	now = Date.now,
 	report = console.log,
 }) {
+	// npm can accept an upload several minutes before its exact version is visible.
+	// Every successful submission shares one window, regardless of platform count.
+	async function verifyVisible(packages, timeout) {
+		const deadline = now() + timeout;
+		let nextReport = 0;
+		let pending = packages;
+		const failures = new Map();
+		while (pending.length) {
+			const visible = await Promise.all(
+				pending.map(async (pkg) => {
+					try {
+						const actual = await readIntegrity(pkg.name, version);
+						failures.delete(pkg.name);
+						if (actual === undefined) return false;
+						if (actual !== pkg.integrity) {
+							throw new Error(
+								`Registry integrity for ${pkg.name}@${version} differs from the verified archive: expected ${pkg.integrity}, received ${actual}.`,
+							);
+						}
+						return true;
+					} catch (error) {
+						if (!error.retryable) throw error;
+						failures.set(pkg.name, error.message);
+						return false;
+					}
+				}),
+			);
+			pending = pending.filter((pkg, index) => !visible[index]);
+			if (!pending.length) return;
+			const remaining = deadline - now();
+			const names = pending
+				.map((pkg) =>
+					failures.has(pkg.name)
+						? `${pkg.name}@${version} (${failures.get(pkg.name)})`
+						: `${pkg.name}@${version}`,
+				)
+				.join(", ");
+			if (remaining <= 0) {
+				throw new Error(
+					`Timed out waiting for packages on the public registry: ${names}. The parent was withheld.`,
+				);
+			}
+			if (now() >= nextReport) {
+				report(`Waiting for npm registry verification: ${names}`);
+				nextReport = now() + 5 * 60_000;
+			}
+			await wait(Math.min(30_000, remaining));
+		}
+	}
+
 	if (dryRun && !existsSync(directory)) return {};
 	const temporary = mkdtempSync(path.join(tmpdir(), "voltaire-native-npm-"));
 	try {
@@ -77,46 +147,20 @@ export async function publishNativeDependencies({
 				try {
 					await publish(pkg.name, version, pkg.tarball);
 				} catch (error) {
-					// A registry write can succeed even when npm loses the response.
-					if ((await readIntegrity(pkg.name, version)) === pkg.integrity)
-						continue;
-					throw error;
+					// A version conflict or a lost response can follow an accepted upload.
+					// Wait briefly for proof of that exact write before surfacing the error.
+					try {
+						await verifyVisible([pkg], 10 * 60_000);
+					} catch (verificationError) {
+						throw new AggregateError(
+							[error, verificationError],
+							`Failed to publish ${pkg.name}@${version}: ${error.message} Registry verification: ${verificationError.message}`,
+						);
+					}
 				}
 			}
 
-			// npm accepts uploads before its public registry serves them. Submit
-			// the complete set, then give all accepted packages one shared window.
-			const deadline = now() + 90 * 60_000;
-			let nextReport = 0;
-			let pending = needed;
-			while (pending.length) {
-				const visible = await Promise.all(
-					pending.map((pkg) => readIntegrity(pkg.name, version)),
-				);
-				pending = pending.filter((pkg, index) => {
-					const actual = visible[index];
-					if (actual === undefined) return true;
-					if (actual !== pkg.integrity) {
-						throw new Error(
-							`Registry integrity for ${pkg.name}@${version} differs from the verified archive: expected ${pkg.integrity}, received ${actual}.`,
-						);
-					}
-					return false;
-				});
-				if (!pending.length) break;
-				const remaining = deadline - now();
-				const names = pending.map((pkg) => `${pkg.name}@${version}`).join(", ");
-				if (remaining <= 0) {
-					throw new Error(
-						`Timed out waiting for accepted uploads to appear on the public registry: ${names}. The parent was withheld.`,
-					);
-				}
-				if (now() >= nextReport) {
-					report(`Waiting for npm to serve accepted uploads: ${names}`);
-					nextReport = now() + 5 * 60_000;
-				}
-				await wait(Math.min(30_000, remaining));
-			}
+			await verifyVisible(needed, 90 * 60_000);
 		}
 		return Object.fromEntries(packages.map(({ name }) => [name, version]));
 	} finally {

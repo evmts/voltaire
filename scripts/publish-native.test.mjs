@@ -162,3 +162,54 @@ test("accepted uploads process together and the parent waits through asynchronou
 	assert.equal(Object.keys(result).length, platforms.length);
 	assert.ok(messages.some((line) => line.includes("darwin-arm64")));
 });
+
+test("a version conflict during npm processing resumes after a transient registry outage", async (t) => {
+	const { options, platforms, registry } = setup(t);
+	await publishNativeDependencies(options);
+	const hidden = `@tevm/voltaire-${platforms[0]}`;
+	let reads = 0;
+	let writes = 0;
+	const result = await publishNativeDependencies({
+		...options,
+		publish() {
+			writes++;
+			throw new Error("version already submitted");
+		},
+		readIntegrity(name) {
+			if (name !== hidden) return registry.get(name);
+			if (++reads === 1) return undefined;
+			if (reads === 2)
+				throw Object.assign(new Error("registry HTTP 503"), {
+					retryable: true,
+				});
+			if (reads === 3) return undefined;
+			return registry.get(name);
+		},
+		report() {},
+	});
+	assert.equal(writes, 1);
+	assert.equal(Object.keys(result).length, platforms.length);
+});
+
+test("invalid registry metadata fails immediately and the original upload error is retained", async (t) => {
+	const { options } = setup(t);
+	let attempted = false;
+	await assert.rejects(
+		publishNativeDependencies({
+			...options,
+			publish() {
+				attempted = true;
+				throw new Error("registry denied write");
+			},
+			readIntegrity() {
+				if (attempted) throw new Error("invalid registry metadata");
+			},
+			wait() {
+				throw new Error("unexpected wait");
+			},
+		}),
+		(error) =>
+			error.message.includes("registry denied write") &&
+			error.message.includes("invalid registry metadata"),
+	);
+});
