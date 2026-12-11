@@ -33,6 +33,9 @@ export async function publishNativeDependencies({
 	publish,
 	readIntegrity = registryIntegrity,
 	wait = sleep,
+	// npm can take minutes to serve a new version after `npm publish` returns.
+	visibilityAttempts = 60,
+	visibilityIntervalMs = 10_000,
 }) {
 	if (dryRun && !existsSync(directory)) return {};
 	const temporary = mkdtempSync(path.join(tmpdir(), "voltaire-native-npm-"));
@@ -71,19 +74,38 @@ export async function publishNativeDependencies({
 						`Existing ${pkg.name}@${version} differs from the verified archive.`,
 					);
 			}
+			// Poll until npm serves the version. Treat read errors as not yet
+			// visible so one transient failure cannot abort a release.
+			const awaitIntegrity = async (name) => {
+				let lastError;
+				for (let attempt = 0; attempt < visibilityAttempts; attempt++) {
+					if (attempt > 0) await wait(visibilityIntervalMs);
+					try {
+						const actual = await readIntegrity(name, version);
+						if (actual !== undefined) return actual;
+					} catch (error) {
+						lastError = error;
+					}
+				}
+				throw new Error(
+					`Registry integrity for ${name}@${version} did not appear after ${visibilityAttempts} reads; rerun Release to resume.`,
+					{ cause: lastError },
+				);
+			};
 			for (const pkg of needed) {
+				// A registry write can succeed even when npm loses the response, and
+				// a rerun inside npm's visibility lag gets a version conflict.
+				let publishError;
 				try {
 					await publish(pkg.name, version, pkg.tarball);
 				} catch (error) {
-					// A registry write can succeed even when npm loses the response.
-					if ((await readIntegrity(pkg.name, version)) === pkg.integrity)
-						continue;
-					throw error;
+					publishError = error;
 				}
-				let actual = await readIntegrity(pkg.name, version);
-				for (let attempt = 1; actual === undefined && attempt < 6; attempt++) {
-					await wait(3000);
-					actual = await readIntegrity(pkg.name, version);
+				let actual;
+				try {
+					actual = await awaitIntegrity(pkg.name);
+				} catch (error) {
+					throw publishError ?? error;
 				}
 				if (actual !== pkg.integrity)
 					throw new Error(

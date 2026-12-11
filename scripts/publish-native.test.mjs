@@ -120,7 +120,7 @@ test("the parent cannot proceed after a successful npm response with missing or 
 	const { options } = setup(t);
 	await assert.rejects(
 		publishNativeDependencies({ ...options, publish() {} }),
-		/Registry integrity/,
+		/did not appear after 60 reads/,
 	);
 	let written = false;
 	await assert.rejects(
@@ -133,6 +133,77 @@ test("the parent cannot proceed after a successful npm response with missing or 
 				return written ? "sha512-wrong" : undefined;
 			},
 		}),
-		/Registry integrity/,
+		/differs from the verified archive/,
+	);
+});
+
+test("a newly published target that npm serves only after a delay still verifies", async (t) => {
+	const { options, registry, platforms, writes } = setup(t);
+	const hiddenReads = new Map();
+	const waits = [];
+	const expected = await publishNativeDependencies({
+		...options,
+		readIntegrity(name) {
+			if (!registry.has(name)) return undefined;
+			// The real registry served darwin-arm64@0.7.0 about 150 s after publish.
+			const reads = (hiddenReads.get(name) ?? 0) + 1;
+			hiddenReads.set(name, reads);
+			return reads <= 15 ? undefined : registry.get(name);
+		},
+		wait(ms) {
+			waits.push(ms);
+		},
+	});
+	assert.equal(Object.keys(expected).length, platforms.length);
+	assert.equal(writes.length, platforms.length);
+	assert.equal(waits.length, platforms.length * 15);
+	assert.ok(waits.every((ms) => ms === 10_000));
+});
+
+test("a target npm never serves stops the parent with a resumable error", async (t) => {
+	const { options } = setup(t);
+	await assert.rejects(
+		publishNativeDependencies({
+			...options,
+			publish() {},
+			visibilityAttempts: 3,
+		}),
+		/did not appear after 3 reads; rerun Release to resume/,
+	);
+});
+
+test("a rerun inside the visibility lag waits out the version conflict and transient read errors", async (t) => {
+	const { options, registry, platforms } = setup(t);
+	// The previous attempt already wrote every target, but npm still hides them.
+	await publishNativeDependencies(options);
+	const reads = new Map();
+	const expected = await publishNativeDependencies({
+		...options,
+		readIntegrity(name) {
+			const count = (reads.get(name) ?? 0) + 1;
+			reads.set(name, count);
+			if (count === 2) throw new Error("Registry returned HTTP 503");
+			return count <= 4 ? undefined : registry.get(name);
+		},
+		publish() {
+			throw new Error(
+				"You cannot publish over the previously published versions",
+			);
+		},
+	});
+	assert.equal(Object.keys(expected).length, platforms.length);
+});
+
+test("a failed publish whose version never appears reports the publish error", async (t) => {
+	const { options } = setup(t);
+	await assert.rejects(
+		publishNativeDependencies({
+			...options,
+			publish() {
+				throw new Error("permission denied");
+			},
+			visibilityAttempts: 2,
+		}),
+		/permission denied/,
 	);
 });
