@@ -29,6 +29,7 @@ function setup(t) {
 		writeFileSync(path.join(cwd, "native.bin"), platform);
 	}
 	const writes = [];
+	let clock = 0;
 	const options = {
 		directory,
 		version,
@@ -44,7 +45,10 @@ function setup(t) {
 				`sha512-${createHash("sha512").update(readFileSync(archive)).digest("base64")}`,
 			);
 		},
-		wait() {},
+		now: () => clock,
+		wait(milliseconds) {
+			clock += milliseconds;
+		},
 	};
 	return { options, platforms, registry, writes };
 }
@@ -119,8 +123,8 @@ test("retries resume a verified partial release and accept a committed write aft
 test("the parent cannot proceed after a successful npm response with missing or wrong public bytes", async (t) => {
 	const { options } = setup(t);
 	await assert.rejects(
-		publishNativeDependencies({ ...options, publish() {} }),
-		/Registry integrity/,
+		publishNativeDependencies({ ...options, publish() {}, report() {} }),
+		/Timed out.*public registry/,
 	);
 	let written = false;
 	await assert.rejects(
@@ -135,4 +139,26 @@ test("the parent cannot proceed after a successful npm response with missing or 
 		}),
 		/Registry integrity/,
 	);
+});
+
+test("accepted uploads process together and the parent waits through asynchronous registry reads", async (t) => {
+	const { options, platforms, writes } = setup(t);
+	let polls = 0;
+	const messages = [];
+	const result = await publishNativeDependencies({
+		...options,
+		readIntegrity(name) {
+			return polls >= 9 ? options.readIntegrity(name) : undefined;
+		},
+		wait() {
+			assert.equal(writes.length, platforms.length);
+			polls++;
+		},
+		report(message) {
+			messages.push(message);
+		},
+	});
+	assert.equal(polls, 9);
+	assert.equal(Object.keys(result).length, platforms.length);
+	assert.ok(messages.some((line) => line.includes("darwin-arm64")));
 });

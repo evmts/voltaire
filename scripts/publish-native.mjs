@@ -33,6 +33,8 @@ export async function publishNativeDependencies({
 	publish,
 	readIntegrity = registryIntegrity,
 	wait = sleep,
+	now = Date.now,
+	report = console.log,
 }) {
 	if (dryRun && !existsSync(directory)) return {};
 	const temporary = mkdtempSync(path.join(tmpdir(), "voltaire-native-npm-"));
@@ -80,15 +82,40 @@ export async function publishNativeDependencies({
 						continue;
 					throw error;
 				}
-				let actual = await readIntegrity(pkg.name, version);
-				for (let attempt = 1; actual === undefined && attempt < 6; attempt++) {
-					await wait(3000);
-					actual = await readIntegrity(pkg.name, version);
-				}
-				if (actual !== pkg.integrity)
+			}
+
+			// npm accepts uploads before its public registry serves them. Submit
+			// the complete set, then give all accepted packages one shared window.
+			const deadline = now() + 90 * 60_000;
+			let nextReport = 0;
+			let pending = needed;
+			while (pending.length) {
+				const visible = await Promise.all(
+					pending.map((pkg) => readIntegrity(pkg.name, version)),
+				);
+				pending = pending.filter((pkg, index) => {
+					const actual = visible[index];
+					if (actual === undefined) return true;
+					if (actual !== pkg.integrity) {
+						throw new Error(
+							`Registry integrity for ${pkg.name}@${version} differs from the verified archive: expected ${pkg.integrity}, received ${actual}.`,
+						);
+					}
+					return false;
+				});
+				if (!pending.length) break;
+				const remaining = deadline - now();
+				const names = pending.map((pkg) => `${pkg.name}@${version}`).join(", ");
+				if (remaining <= 0) {
 					throw new Error(
-						`Registry integrity for ${pkg.name}@${version} differs from the verified archive.`,
+						`Timed out waiting for accepted uploads to appear on the public registry: ${names}. The parent was withheld.`,
 					);
+				}
+				if (now() >= nextReport) {
+					report(`Waiting for npm to serve accepted uploads: ${names}`);
+					nextReport = now() + 5 * 60_000;
+				}
+				await wait(Math.min(30_000, remaining));
 			}
 		}
 		return Object.fromEntries(packages.map(({ name }) => [name, version]));
