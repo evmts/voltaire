@@ -221,6 +221,8 @@ jobs:
         run: pnpm --filter @tevm/voltaire run build:types
       - name: Run package validation
         run: pnpm --filter @tevm/voltaire run lint:package
+      - name: Test native release archive verification
+        run: node --test scripts/publish-native.test.mjs
       - name: Verify workspace packaging
         run: node scripts/verify-packaging.mjs --load
       - name: Run TypeScript tests with coverage
