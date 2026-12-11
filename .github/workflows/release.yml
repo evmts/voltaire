@@ -1,11 +1,10 @@
 name: Release
 
-# Publishing waits for CI to pass on the exact main commit it ships. A
-# manual dispatch gets no bypass: it publishes only if the CI workflow
-# already succeeded for a push of that same commit.
+# The last required workflow to finish releases the exact main push. A manual
+# dispatch uses the same CI and native artifact gates.
 on:
   workflow_run:
-    workflows: ["CI"]
+    workflows: ["CI", "Build Native Bindings"]
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -33,41 +32,40 @@ jobs:
     env:
       RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
-      - name: Skip stale release run if main has moved forward
-        id: head_check
+      - name: Require CI and native builds for the current main commit
+        id: release_gate
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           main_sha=$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')
-          echo "main_sha=$main_sha"
-          echo "release_sha=$RELEASE_SHA"
-          if [ "$main_sha" != "$RELEASE_SHA" ]; then
-            echo "::notice::Skipping stale Release run for $RELEASE_SHA because main is already at $main_sha (the newer commit's CI/Release run will ship)."
-            echo "is_head=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "is_head=true" >> "$GITHUB_OUTPUT"
+          if [[ $main_sha != "$RELEASE_SHA" ]]; then
+            echo "::notice::Skipping superseded release $RELEASE_SHA; main is at $main_sha."
+            echo 'ready=false' >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-
-      - name: Require CI success for this commit
-        if: steps.head_check.outputs.is_head == 'true' && github.event_name == 'workflow_dispatch'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          count=$(gh api \
-            "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$RELEASE_SHA&event=push&branch=main&status=success&per_page=1" \
-            --jq '.total_count')
-          if [ "$count" -lt 1 ]; then
-            echo "::error::No successful CI push run on main for $RELEASE_SHA; refusing to publish."
-            exit 1
-          fi
-          echo "CI succeeded for $RELEASE_SHA."
+          for workflow in ci.yml build-native.yml; do
+            run_id=$(gh api \
+              "repos/$REPO/actions/workflows/$workflow/runs?head_sha=$RELEASE_SHA&event=push&branch=main&status=success&per_page=1" \
+              --jq '.workflow_runs[0].id // empty')
+            if [[ -z $run_id ]]; then
+              if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+                echo "::error::No successful main push run for $workflow at $RELEASE_SHA."
+                exit 1
+              fi
+              echo "::notice::Waiting for $workflow to succeed on $RELEASE_SHA; its completion triggers Release."
+              echo 'ready=false' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [[ $workflow == build-native.yml ]]; then
+              echo "native_run=$run_id" >> "$GITHUB_OUTPUT"
+            fi
+          done
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v4
-        if: steps.head_check.outputs.is_head == 'true'
+        if: steps.release_gate.outputs.ready == 'true'
         with:
           submodules: recursive
           fetch-depth: 0
@@ -76,64 +74,54 @@ jobs:
       # Prevent `git fetch` inside changesets/action from trying to recurse into
       # historical submodule commits that no longer exist upstream.
       - name: Disable recursive submodule fetch
-        if: steps.head_check.outputs.is_head == 'true'
+        if: steps.release_gate.outputs.ready == 'true'
         run: git config fetch.recurseSubmodules false
 
       - name: Install Zig 0.17.1
-        if: steps.head_check.outputs.is_head == 'true'
+        if: steps.release_gate.outputs.ready == 'true'
         uses: goto-bus-stop/setup-zig@v2
         with:
           version: 0.17.1
 
       - name: Install Rust wasm32 target
-        if: steps.head_check.outputs.is_head == 'true'
+        if: steps.release_gate.outputs.ready == 'true'
         run: rustup target add wasm32-unknown-unknown
 
       - name: Install pnpm
-        if: steps.head_check.outputs.is_head == 'true'
+        if: steps.release_gate.outputs.ready == 'true'
         uses: pnpm/action-setup@v4
 
       - name: Setup Node.js
-        if: steps.head_check.outputs.is_head == 'true'
+        if: steps.release_gate.outputs.ready == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '24'
           cache: 'pnpm'
 
       - name: Install dependencies
-        if: steps.head_check.outputs.is_head == 'true'
+        if: steps.release_gate.outputs.ready == 'true'
         run: pnpm install --frozen-lockfile
 
-      - name: Fetch verified native artifacts for this commit (if built)
-        id: fetch_native
-        if: steps.head_check.outputs.is_head == 'true'
+      - name: Fetch the complete native artifact for this commit
+        if: steps.release_gate.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          NATIVE_RUN: ${{ steps.release_gate.outputs.native_run }}
         run: |
           set -euo pipefail
-          run_id=$(gh api \
-            "repos/$REPO/actions/workflows/build-native.yml/runs?head_sha=$RELEASE_SHA&branch=main&status=success&per_page=1" \
-            --jq '.workflow_runs[0].id // empty')
-          if [ -z "$run_id" ]; then
-            echo "No completed Build Native Bindings run found for $RELEASE_SHA; skipping native platform packages."
-            echo "has_native=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           mkdir -p native
-          gh run download "$run_id" --repo "$REPO" --name native-all-platforms --dir native
+          gh run download "$NATIVE_RUN" --repo "$REPO" --name native-all-platforms --dir native
           node scripts/package-native-platforms.mjs \
             --input-dir native \
             --out-dir dist-native \
-            --allow-partial \
             --verify
-          echo "has_native=true" >> "$GITHUB_OUTPUT"
 
       # Publish prebuilt @tevm/voltaire-<platform> packages before @tevm/voltaire
       # so optionalDependencies resolve immediately on install. Preserves the
       # CI_VERIFIED_SHA safety gate and prefers OIDC Trusted Publishing over NPM_TOKEN.
       - name: Publish native platform npm packages
-        if: steps.head_check.outputs.is_head == 'true' && steps.fetch_native.outputs.has_native == 'true'
+        if: steps.release_gate.outputs.ready == 'true'
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           CI_VERIFIED_SHA: ${{ env.RELEASE_SHA }}
@@ -154,18 +142,20 @@ jobs:
               echo "${name}@${version}" >> dist-native/published-native-packages.txt
               continue
             fi
-            if env -u NPM_TOKEN -u NODE_AUTH_TOKEN NPM_CONFIG_USERCONFIG=/dev/null npm publish "$pkg_dir" --registry=https://registry.npmjs.org --access public --provenance --ignore-scripts; then
+            if env -u NPM_TOKEN -u NODE_AUTH_TOKEN NPM_CONFIG_USERCONFIG=/dev/null npm publish "$PWD/$pkg_dir" --registry=https://registry.npmjs.org --access public --provenance --ignore-scripts; then
               echo "${name}@${version}" >> dist-native/published-native-packages.txt
               continue
             fi
             if [ -n "${NPM_TOKEN:-}" ]; then
-              if env NPM_CONFIG_USERCONFIG=/dev/null "npm_config_//registry.npmjs.org/:_authToken=${NPM_TOKEN}" npm publish "$pkg_dir" --registry=https://registry.npmjs.org --access public --provenance --ignore-scripts; then
+              if env NPM_CONFIG_USERCONFIG=/dev/null "npm_config_//registry.npmjs.org/:_authToken=${NPM_TOKEN}" npm publish "$PWD/$pkg_dir" --registry=https://registry.npmjs.org --access public --provenance --ignore-scripts; then
                 echo "${name}@${version}" >> dist-native/published-native-packages.txt
               else
-                echo "::warning::Skipping ${name}@${version}; configure npm Trusted Publishing or rotate NPM_TOKEN."
+                echo "::error::Could not publish ${name}@${version} with either available npm credential."
+                exit 1
               fi
             else
-              echo "::warning::Skipping ${name}@${version}; configure npm Trusted Publishing for ${name}."
+              echo "::error::Could not publish ${name}@${version} with npm Trusted Publishing."
+              exit 1
             fi
           done
 
@@ -173,7 +163,7 @@ jobs:
       # --load, then publishes those exact files with --ignore-scripts.
       - name: Create Release Pull Request or Publish
         id: changesets
-        if: steps.head_check.outputs.is_head == 'true'
+        if: steps.release_gate.outputs.ready == 'true'
         uses: changesets/action@v1
         with:
           publish: pnpm release
@@ -191,7 +181,7 @@ jobs:
           CI_VERIFIED_SHA: ${{ env.RELEASE_SHA }}
 
       - name: Attach C99 ABI release tarballs to GitHub Release
-        if: steps.head_check.outputs.is_head == 'true' && steps.fetch_native.outputs.has_native == 'true' && steps.changesets.outputs.published == 'true'
+        if: steps.release_gate.outputs.ready == 'true' && steps.changesets.outputs.published == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
