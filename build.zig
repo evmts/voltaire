@@ -1,5 +1,7 @@
 const std = @import("std");
 const lib_build = @import("packages/voltaire-zig/lib/c_libs.zig");
+const kzg_setup_format = @import("packages/voltaire-zig/lib/kzg_setup_format.zig");
+const kzg_setup_path = "packages/voltaire-zig/lib/c-kzg-4844/bindings/zig/trusted_setup.txt";
 
 const RustCrypto = struct {
     lib_path: std.Build.LazyPath,
@@ -35,6 +37,14 @@ pub fn build(b: *std.Build) void {
     build_options.addOption(bool, "with_rust", with_rust);
     const build_options_mod = build_options.createModule();
 
+    // Disk-backed StateBackend support in the state-manager module. When false,
+    // JournaledState's backend fields are `void` and every backend branch is
+    // comptime-dead, so light builds pay nothing for it.
+    const state_backend = b.option(bool, "state-backend", "Enable StateBackend (disk-backed state) support in state-manager (default: true)") orelse true;
+    const voltaire_build_options = b.addOptions();
+    voltaire_build_options.addOption(bool, "state_backend", state_backend);
+    const voltaire_build_options_mod = voltaire_build_options.createModule();
+
     // STEP 1: Verify vendored dependencies exist
     lib_build.checkVendoredDeps(b);
 
@@ -65,7 +75,8 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(c_kzg_lib);
 
     // Create c_kzg module with proper bindings root (via addTranslateC)
-    const c_kzg_mod = createCKzgModule(b, "c_kzg", target, optimize, c_kzg_lib, blst_lib);
+    const kzg_setup_binary = writeKzgSetupBinary(b);
+    const c_kzg_mod = createCKzgModule(b, "c_kzg", target, optimize, c_kzg_lib, blst_lib, kzg_setup_binary);
 
     // Crypto module - export for external packages
     const crypto_mod = b.addModule("crypto", .{
@@ -124,6 +135,7 @@ pub fn build(b: *std.Build) void {
     });
     state_manager_mod.addImport("primitives", primitives_mod);
     state_manager_mod.addImport("crypto", crypto_mod);
+    state_manager_mod.addImport("voltaire_build_options", voltaire_build_options_mod);
 
     // Blockchain module
     const blockchain_mod = b.addModule("blockchain", .{
@@ -781,7 +793,7 @@ pub fn build(b: *std.Build) void {
         const ts_native_target = b.resolveTargetQuery(.{});
 
         // Cross-platform native builds for distribution
-        addCrossPlatformNativeBuilds(b, with_rust, build_options_mod, primitives_mod, crypto_mod, state_manager_mod, blockchain_mod, c_kzg_lib, blst_lib, rust_crypto);
+        addCrossPlatformNativeBuilds(b, with_rust, build_options_mod, primitives_mod, crypto_mod, state_manager_mod, blockchain_mod, c_kzg_lib, blst_lib, rust_crypto, voltaire_build_options_mod, kzg_setup_binary);
         _ = addTypeScriptNativeBuild(b, ts_native_target, primitives_mod, crypto_mod, state_manager_mod, blockchain_mod, c_kzg_lib, blst_lib, rust_crypto);
     }
 
@@ -803,7 +815,7 @@ pub fn build(b: *std.Build) void {
     const wasm_c_kzg_lib = lib_build.CKzgLib.createCKzgLibrary(b, wasm_target, .ReleaseSmall, wasm_blst_lib);
 
     // Create WASM-targeted c_kzg module
-    const wasm_c_kzg_mod = createCKzgModule(b, "c_kzg_wasm", wasm_target, .ReleaseSmall, wasm_c_kzg_lib, wasm_blst_lib);
+    const wasm_c_kzg_mod = createCKzgModule(b, "c_kzg_wasm", wasm_target, .ReleaseSmall, wasm_c_kzg_lib, wasm_blst_lib, kzg_setup_binary);
 
     // Create WASM-targeted crypto module
     const wasm_crypto_mod = b.addModule("crypto_wasm", .{
@@ -849,6 +861,7 @@ pub fn build(b: *std.Build) void {
     });
     wasm_state_manager_mod.addImport("primitives", wasm_primitives_mod);
     wasm_state_manager_mod.addImport("crypto", wasm_crypto_mod);
+    wasm_state_manager_mod.addImport("voltaire_build_options", voltaire_build_options_mod);
 
     const wasm_blockchain_mod = b.addModule("blockchain_wasm", .{
         .root_source_file = b.path("packages/voltaire-zig/src/blockchain/root.zig"),
@@ -1309,6 +1322,8 @@ fn addCrossPlatformNativeBuilds(
     c_kzg_lib: *std.Build.Step.Compile,
     blst_lib: *std.Build.Step.Compile,
     rust_crypto: ?RustCrypto,
+    voltaire_build_options_mod: *std.Build.Module,
+    kzg_setup_binary: std.Build.LazyPath,
 ) void {
     // These params are kept for API compatibility but not used for cross-compilation
     // Cross-compilation requires rebuilding all libraries for each target
@@ -1353,7 +1368,7 @@ fn addCrossPlatformNativeBuilds(
         } else null;
 
         // Create target-specific c_kzg module
-        const target_c_kzg_mod = createCKzgModule(b, b.fmt("c_kzg_{s}", .{platform.name}), target, .ReleaseFast, target_c_kzg_lib, target_blst_lib);
+        const target_c_kzg_mod = createCKzgModule(b, b.fmt("c_kzg_{s}", .{platform.name}), target, .ReleaseFast, target_c_kzg_lib, target_blst_lib, kzg_setup_binary);
 
         // Create target-specific crypto module
         const target_crypto_mod = b.addModule(b.fmt("crypto_{s}", .{platform.name}), .{
@@ -1395,6 +1410,7 @@ fn addCrossPlatformNativeBuilds(
         });
         target_state_manager_mod.addImport("primitives", target_primitives_mod);
         target_state_manager_mod.addImport("crypto", target_crypto_mod);
+        target_state_manager_mod.addImport("voltaire_build_options", voltaire_build_options_mod);
 
         // Create target-specific blockchain module
         const target_blockchain_mod = b.addModule(b.fmt("blockchain_{s}", .{platform.name}), .{
@@ -1538,6 +1554,18 @@ fn addCryptoWasmBuilds(
     crypto_wasm_step.dependOn(&echo_msg.step);
 }
 
+fn writeKzgSetupBinary(b: *std.Build) std.Build.LazyPath {
+    b.dependOnFileContents(b.path(kzg_setup_path));
+    const input = b.root.join(b.allocator, kzg_setup_path) catch @panic("out of memory");
+    const text = input.root_dir.handle.readFileAlloc(b.graph.io, input.sub_path, b.allocator, .limited(1024 * 1024)) catch |err|
+        std.debug.panic("cannot read KZG ceremony setup: {s}", .{@errorName(err)});
+    defer b.allocator.free(text);
+
+    const bytes = b.allocator.create([kzg_setup_format.binary_len]u8) catch @panic("out of memory");
+    kzg_setup_format.encodeBinary(text, bytes) catch @panic("invalid embedded KZG ceremony setup");
+    return b.addWriteFiles().add("trusted_setup_bin", bytes);
+}
+
 fn createCKzgModule(
     b: *std.Build,
     name: []const u8,
@@ -1545,6 +1573,7 @@ fn createCKzgModule(
     optimize: std.builtin.OptimizeMode,
     c_kzg_lib: *std.Build.Step.Compile,
     blst_lib: *std.Build.Step.Compile,
+    kzg_setup_binary: std.Build.LazyPath,
 ) *std.Build.Module {
     const ckzg_c = b.addTranslateC(.{
         .root_source_file = b.path("packages/voltaire-zig/lib/c-kzg-4844/src/ckzg.h"),
@@ -1572,10 +1601,9 @@ fn createCKzgModule(
     c_kzg_mod.addImport("ckzg_c", ckzg_c.createModule());
     c_kzg_mod.addImport("blst_c", blst_c.createModule());
     if (target.result.cpu.arch != .wasm32) {
-        c_kzg_mod.addAnonymousImport("trusted_setup.txt", .{
-            .root_source_file = b.path("packages/voltaire-zig/lib/c-kzg-4844/bindings/zig/trusted_setup.txt"),
-        });
+        c_kzg_mod.addAnonymousImport("trusted_setup.txt", .{ .root_source_file = b.path(kzg_setup_path) });
     }
+    c_kzg_mod.addAnonymousImport("trusted_setup_bin", .{ .root_source_file = kzg_setup_binary });
     c_kzg_mod.linkLibrary(c_kzg_lib);
     c_kzg_mod.linkLibrary(blst_lib);
     c_kzg_mod.addIncludePath(b.path("packages/voltaire-zig/lib/c-kzg-4844/src"));
