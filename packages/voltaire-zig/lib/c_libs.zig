@@ -79,7 +79,8 @@ pub fn checkVendoredDeps(b: *std.Build) void {
     var missing = false;
 
     for (deps) |dep| {
-        std.Io.Dir.cwd().access(b.graph.io, dep.path, .{}) catch {
+        b.dependOnDirectoryMetadata(b.path(dep.path));
+        b.root.access(b.graph.io, dep.path, .{}) catch {
             if (!missing) {
                 std.debug.print("\n", .{});
                 std.debug.print("❌ ERROR: Required vendored dependencies are missing!\n", .{});
