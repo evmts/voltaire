@@ -102,12 +102,15 @@ See [**`docs/C_FFI_RECIPES.md`**](./docs/C_FFI_RECIPES.md) for copy-paste build,
 Connect the hosted MCP server, Context7 docs index (`context7.json`), or Voltaire skills:
 
 ```bash
-# Claude Code MCP
+# Docs search over MCP (read-only)
 claude mcp add --transport http voltaire https://voltaire.tevm.sh/mcp
 
-# Claude Code / Codex Skills
-git clone https://github.com/evmts/skills ~/.claude/skills/voltaire-skills
+# Agent skills for Claude Code, Codex, Cursor and others, from github.com/evmts/skills
+npx skills add evmts/skills --skill voltaire          # @tevm/voltaire
+npx skills add evmts/skills --skill voltaire-effect   # voltaire-effect
 ```
+
+The docs site serves a short entry skill at [`voltaire.tevm.sh/skill.md`](https://voltaire.tevm.sh/skill.md), which `npx skills add https://voltaire.tevm.sh` installs. Its source is [`packages/voltaire-ts/docs/skill.md`](./packages/voltaire-ts/docs/skill.md), and [`docs/skill.test.ts`](./packages/voltaire-ts/docs/skill.test.ts) runs its examples against the source.
 
 Machine-readable indexes: [`voltaire.tevm.sh/llms.txt`](https://voltaire.tevm.sh/llms.txt) · [`voltaire.tevm.sh/llms-full.txt`](https://voltaire.tevm.sh/llms-full.txt).
 
