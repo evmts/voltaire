@@ -30,37 +30,34 @@ import {
  */
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: opcode implementation
 export function call(frame, host) {
-	// Pop all 7 arguments (stack order: bottom to top)
-	// Stack layout: [..., gas, address, value, inOffset, inLength, outOffset, outLength]
-	// Pop order (top to bottom): outLength, outOffset, inLength, inOffset, value, address, gas
-
-	const resultOutLength = popStack(frame);
-	if (resultOutLength.error) return resultOutLength.error;
-	const outLength = resultOutLength.value;
-
-	const resultOutOffset = popStack(frame);
-	if (resultOutOffset.error) return resultOutOffset.error;
-	const outOffset = resultOutOffset.value;
-
-	const resultInLength = popStack(frame);
-	if (resultInLength.error) return resultInLength.error;
-	const inLength = resultInLength.value;
-
-	const resultInOffset = popStack(frame);
-	if (resultInOffset.error) return resultInOffset.error;
-	const inOffset = resultInOffset.value;
-
-	const resultValue = popStack(frame);
-	if (resultValue.error) return resultValue.error;
-	const value = resultValue.value;
+	// The top of the EVM stack is the last array element, starting with gas.
+	const resultGas = popStack(frame);
+	if (resultGas.error) return resultGas.error;
+	const gas = resultGas.value;
 
 	const resultAddress = popStack(frame);
 	if (resultAddress.error) return resultAddress.error;
 	const address = resultAddress.value;
 
-	const resultGas = popStack(frame);
-	if (resultGas.error) return resultGas.error;
-	const gas = resultGas.value;
+	const resultValue = popStack(frame);
+	if (resultValue.error) return resultValue.error;
+	const value = resultValue.value;
+
+	const resultInOffset = popStack(frame);
+	if (resultInOffset.error) return resultInOffset.error;
+	const inOffset = resultInOffset.value;
+
+	const resultInLength = popStack(frame);
+	if (resultInLength.error) return resultInLength.error;
+	const inLength = resultInLength.value;
+
+	const resultOutOffset = popStack(frame);
+	if (resultOutOffset.error) return resultOutOffset.error;
+	const outOffset = resultOutOffset.value;
+
+	const resultOutLength = popStack(frame);
+	if (resultOutLength.error) return resultOutLength.error;
+	const outLength = resultOutLength.value;
 
 	// EIP-214: CALL with non-zero value cannot be executed in static call context
 	if (frame.isStatic && value > 0n) {

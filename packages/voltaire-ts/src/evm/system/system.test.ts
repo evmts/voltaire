@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { BrandedFrame } from "../Frame/FrameType.js";
+import { Frame } from "../Frame/index.js";
+import { Host } from "../Host/index.js";
 import { create } from "./0xf0_CREATE.js";
 import { call } from "./0xf1_CALL.js";
 import { delegatecall } from "./0xf4_DELEGATECALL.js";
@@ -129,10 +131,36 @@ describe("CREATE (0xf0)", () => {
 });
 
 describe("CALL (0xf1)", () => {
+	test.each([0n, 5n])("dispatches operands in EVM order with value %s", (value) => {
+		const frame = Frame({ isStatic: value === 0n });
+		for (const word of [1n, 40n, 2n, 7n, value, 0x1234n, 10000n]) {
+			Frame.pushStack(frame, word);
+		}
+		frame.memory.set(7, 10);
+		frame.memory.set(8, 11);
+		const host = Host.createMemoryHost();
+		host.call = ({ gasLimit, target, value: sent, input }) => {
+			expect(gasLimit).toBe(value ? 12300n : 10000n);
+			expect(target).toEqual(new Uint8Array([...new Uint8Array(18), 18, 52]));
+			expect(sent).toBe(value);
+			expect(input).toEqual(new Uint8Array([10, 11]));
+			return {
+				success: true,
+				output: new Uint8Array([12, 13]),
+				gasUsed: 0n,
+				gasRefund: 0n,
+				logs: [],
+			};
+		};
+		expect(call(frame, host)).toBeNull();
+		expect(frame.stack).toEqual([1n]);
+		expect(frame.memory.get(40)).toBe(12);
+		expect(frame.memory.has(41)).toBe(false);
+	});
+
 	test("rejects value transfer in static context", () => {
 		const frame = createFrame({ isStatic: true });
-		// Stack: gas, address, value, inOffset, inLength, outOffset, outLength (bottom to top)
-		frame.stack = [10000n, 0n, 1n, 0n, 0n, 0n, 0n];
+		frame.stack = [0n, 0n, 0n, 0n, 1n, 0n, 10000n];
 
 		const err = call(frame);
 
@@ -141,8 +169,7 @@ describe("CALL (0xf1)", () => {
 
 	test("allows zero value in static context (returns NotImplemented)", () => {
 		const frame = createFrame({ isStatic: true });
-		// Stack: gas, address, value=0, inOffset, inLength, outOffset, outLength (bottom to top)
-		frame.stack = [10000n, 0n, 0n, 0n, 0n, 0n, 0n];
+		frame.stack = [0n, 0n, 0n, 0n, 0n, 0n, 10000n];
 
 		const err = call(frame);
 
@@ -156,8 +183,7 @@ describe("CALL (0xf1)", () => {
 
 	test("consumes base gas cost (before NotImplemented)", () => {
 		const frame = createFrame();
-		// Stack: gas, address, value, inOffset, inLength, outOffset, outLength (bottom to top)
-		frame.stack = [10000n, 0n, 0n, 0n, 0n, 0n, 0n];
+		frame.stack = [0n, 0n, 0n, 0n, 0n, 0n, 10000n];
 		const initialGas = frame.gasRemaining;
 
 		const err = call(frame);
@@ -174,8 +200,7 @@ describe("CALL (0xf1)", () => {
 
 	test("adds value transfer cost (before NotImplemented)", () => {
 		const frame = createFrame();
-		// Stack: gas, address, value, inOffset, inLength, outOffset, outLength (bottom to top)
-		frame.stack = [10000n, 0n, 1n, 0n, 0n, 0n, 0n];
+		frame.stack = [0n, 0n, 0n, 0n, 1n, 0n, 10000n];
 		const initialGas = frame.gasRemaining;
 
 		const err = call(frame);
@@ -192,8 +217,7 @@ describe("CALL (0xf1)", () => {
 
 	test("handles memory expansion (before NotImplemented)", () => {
 		const frame = createFrame();
-		// Stack: gas, address, value, inOffset, inLength, outOffset, outLength (bottom to top)
-		frame.stack = [10000n, 0n, 0n, 0n, 32n, 0n, 0n];
+		frame.stack = [0n, 0n, 32n, 0n, 0n, 0n, 10000n];
 		const initialGas = frame.gasRemaining;
 
 		const err = call(frame);
@@ -210,7 +234,7 @@ describe("CALL (0xf1)", () => {
 
 	test("returns NotImplemented when host.call not provided", () => {
 		const frame = createFrame();
-		frame.stack = [10000n, 0n, 0n, 0n, 0n, 0n, 0n];
+		frame.stack = [0n, 0n, 0n, 0n, 0n, 0n, 10000n];
 
 		const err = call(frame);
 
@@ -232,7 +256,7 @@ describe("CALL (0xf1)", () => {
 
 	test("fails on out of gas", () => {
 		const frame = createFrame({ gasRemaining: 100n });
-		frame.stack = [10000n, 0n, 0n, 0n, 0n, 0n, 0n];
+		frame.stack = [0n, 0n, 0n, 0n, 0n, 0n, 10000n];
 
 		const err = call(frame);
 
