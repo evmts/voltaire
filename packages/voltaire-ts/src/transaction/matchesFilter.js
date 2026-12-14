@@ -29,7 +29,8 @@ export function matchesFilter(tx, filter) {
 		if (bytesToHex(tx.to) !== bytesToHex(filterTo)) return false;
 	}
 
-	if (filter.methodId && tx.input.length >= 4) {
+	if (filter.methodId) {
+		if (tx.input.length < 4) return false;
 		const filterMethod =
 			typeof filter.methodId === "string"
 				? hexToBytes(filter.methodId)

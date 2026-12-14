@@ -6,8 +6,8 @@
  * @module transaction/TransactionStream
  */
 
+import { fromRpc as parseReceipt } from "../primitives/Receipt/fromRpc.js";
 import { bytesToHex } from "./bytesToHex.js";
-import { getTransactionType } from "./getTransactionType.js";
 import { hexToBytes } from "./hexToBytes.js";
 import { matchesFilter } from "./matchesFilter.js";
 import { parsePendingTransaction } from "./parsePendingTransaction.js";
@@ -29,6 +29,48 @@ import { sleep } from "./sleep.js";
 
 const DEFAULT_POLLING_INTERVAL = 1000;
 const DEFAULT_TIMEOUT = 300000; // 5 minutes
+
+/**
+ * @template T
+ * @param {() => Promise<T>} read
+ * @param {WatchConfirmedOptions} opts
+ * @returns {Promise<T | undefined>}
+ */
+async function retryRead(read, { signal, retry = {} }) {
+	const { maxRetries = 3, initialDelay = 1000, maxDelay = 30000 } = retry;
+	for (let attempt = 0; !signal?.aborted; attempt++) {
+		try {
+			return await read();
+		} catch (error) {
+			if (signal?.aborted) return undefined;
+			if (attempt >= maxRetries) throw error;
+			await sleep(Math.min(maxDelay, initialDelay * 2 ** attempt));
+		}
+	}
+	return undefined;
+}
+
+/**
+ * @param {ConfirmedTransaction[]} batch
+ * @param {bigint} chainHead
+ * @param {AbortSignal} [signal]
+ * @returns {Generator<ConfirmedTransactionEvent>}
+ */
+function* confirmedEvents(batch, chainHead, signal) {
+	for (const transaction of batch) {
+		if (signal?.aborted) return;
+		yield {
+			type: "confirmed",
+			transaction,
+			metadata: { chainHead, timestamp: Date.now() },
+		};
+	}
+}
+
+/**
+ * @typedef {{hash: string, transactions: (string | {hash: string})[]}} RpcBlock
+ * @typedef {[{Method:"eth_getBlockByNumber", Parameters: [string, true], ReturnType: RpcBlock | null}]} BlockSchema
+ */
 
 /**
  * Create a TransactionStream instance
@@ -146,100 +188,75 @@ export function TransactionStream(options) {
 	}
 
 	/**
-	 * Watch for confirmed transactions
+	 * @param {string} hash
+	 * @param {string} blockHash
+	 */
+	async function matchingReceipt(hash, blockHash) {
+		const raw = await getReceipt(hash);
+		if (!raw || raw.blockHash !== blockHash || raw.transactionHash !== hash) {
+			throw new Error(`Missing or inconsistent receipt for ${hash}`);
+		}
+		return parseReceipt(raw);
+	}
+
+	/**
+	 * Resolve an entire block before publishing its first event. A retry
+	 * can then discard all partial results without duplicating any yield.
+	 * @param {bigint} height
+	 * @param {WatchConfirmedOptions} opts
+	 * @returns {Promise<ConfirmedTransaction[]>}
+	 */
+	async function readBlock(height, opts) {
+		const blocks =
+			/** @type {import("../provider/TypedProvider.js").TypedProvider<BlockSchema>} */ (
+				/** @type {unknown} */ (provider)
+			);
+		const block = await blocks.request({
+			method: "eth_getBlockByNumber",
+			params: [`0x${height.toString(16)}`, true],
+		});
+		if (!block) throw new Error(`Block ${height} unavailable`);
+		const transactions = [];
+		for (const tx of block.transactions) {
+			if (opts.signal?.aborted) return [];
+			if (typeof tx === "string") throw new Error("Expected full transactions");
+			const parsed = parsePendingTransaction(tx);
+			if (!matchesFilter(parsed, opts.filter)) continue;
+			const receipt = await matchingReceipt(tx.hash, block.hash);
+			transactions.push({
+				...parsed,
+				blockHash: receipt.blockHash,
+				blockNumber: receipt.blockNumber,
+				transactionIndex: receipt.transactionIndex,
+				receipt,
+			});
+		}
+		return transactions;
+	}
+
+	/**
 	 * @param {WatchConfirmedOptions} [opts]
 	 * @returns {AsyncGenerator<ConfirmedTransactionEvent>}
 	 */
-	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: streaming logic
 	async function* watchConfirmed(opts = {}) {
 		const {
-			filter,
 			pollingInterval = DEFAULT_POLLING_INTERVAL,
-			fromBlock,
 			confirmations = 1,
 			signal,
 		} = opts;
-
-		let lastBlock = fromBlock ?? (await getBlockNumber());
-
+		let nextBlock = opts.fromBlock;
 		while (!signal?.aborted) {
-			try {
-				const chainHead = await getBlockNumber();
-				const confirmedBlock = chainHead - BigInt(confirmations - 1);
-
-				// Process new blocks
-				while (lastBlock <= confirmedBlock && !signal?.aborted) {
-					const block = await provider.request(
-						/** @type {any} */ ({
-							method: "eth_getBlockByNumber",
-							params: [`0x${lastBlock.toString(16)}`, true],
-						}),
-					);
-
-					if (!block) break;
-
-					const blockData = /** @type {any} */ (block);
-					const transactions = blockData.transactions || [];
-
-					for (const tx of transactions) {
-						if (typeof tx === "string") continue; // Only hash, skip
-
-						const parsed = parsePendingTransaction(tx);
-						if (!matchesFilter(parsed, filter)) continue;
-
-						// Get receipt
-						const receipt = await getReceipt(tx.hash);
-						if (!receipt) continue;
-
-						const receiptData = /** @type {any} */ (receipt);
-
-						/** @type {ConfirmedTransaction} */
-						const confirmed = {
-							...parsed,
-							blockHash:
-								/** @type {import('../primitives/BlockHash/BlockHashType.js').BlockHashType} */ (
-									hexToBytes(blockData.hash)
-								),
-							blockNumber: BigInt(blockData.number),
-							transactionIndex: Number.parseInt(tx.transactionIndex, 16),
-							receipt: /** @type {any} */ ({
-								transactionHash: hexToBytes(receiptData.transactionHash),
-								transactionIndex: Number.parseInt(
-									receiptData.transactionIndex,
-									16,
-								),
-								blockHash: hexToBytes(receiptData.blockHash),
-								blockNumber: BigInt(receiptData.blockNumber),
-								from: hexToBytes(receiptData.from),
-								to: receiptData.to ? hexToBytes(receiptData.to) : null,
-								cumulativeGasUsed: BigInt(receiptData.cumulativeGasUsed),
-								gasUsed: BigInt(receiptData.gasUsed),
-								contractAddress: receiptData.contractAddress
-									? hexToBytes(receiptData.contractAddress)
-									: null,
-								logs: [],
-								logsBloom: hexToBytes(receiptData.logsBloom),
-								status: receiptData.status === "0x1" ? 1 : 0,
-								effectiveGasPrice: BigInt(
-									receiptData.effectiveGasPrice || "0x0",
-								),
-								type: getTransactionType(receiptData.type),
-							}),
-						};
-
-						yield/** @type {ConfirmedTransactionEvent} */ ({
-							type: "confirmed",
-							transaction: confirmed,
-							metadata: { chainHead, timestamp: Date.now() },
-						});
-					}
-
-					lastBlock++;
-				}
-			} catch {
-				// Continue on errors
+			const chainHead = await retryRead(getBlockNumber, opts);
+			if (chainHead === undefined) return;
+			nextBlock ??= chainHead;
+			const confirmedBlock = chainHead - BigInt(confirmations - 1);
+			while (nextBlock <= confirmedBlock) {
+				const height = nextBlock;
+				const batch = await retryRead(() => readBlock(height, opts), opts);
+				if (!batch || signal?.aborted) return;
+				yield* confirmedEvents(batch, chainHead, signal);
+				nextBlock++;
 			}
-
 			await sleep(pollingInterval);
 		}
 	}
@@ -304,44 +321,13 @@ export function TransactionStream(options) {
 						if (confirms >= BigInt(confirmations)) {
 							const receipt = await getReceipt(hashHex);
 							if (receipt) {
-								const receiptData = /** @type {any} */ (receipt);
-								const parsed = parsePendingTransaction(txData);
-
-								/** @type {ConfirmedTransaction} */
+								const result = parseReceipt(receipt);
 								const confirmed = {
-									...parsed,
-									blockHash:
-										/** @type {import('../primitives/BlockHash/BlockHashType.js').BlockHashType} */ (
-											hexToBytes(txData.blockHash)
-										),
-									blockNumber,
-									transactionIndex: Number.parseInt(
-										txData.transactionIndex,
-										16,
-									),
-									receipt: /** @type {any} */ ({
-										transactionHash: hexToBytes(receiptData.transactionHash),
-										transactionIndex: Number.parseInt(
-											receiptData.transactionIndex,
-											16,
-										),
-										blockHash: hexToBytes(receiptData.blockHash),
-										blockNumber: BigInt(receiptData.blockNumber),
-										from: hexToBytes(receiptData.from),
-										to: receiptData.to ? hexToBytes(receiptData.to) : null,
-										cumulativeGasUsed: BigInt(receiptData.cumulativeGasUsed),
-										gasUsed: BigInt(receiptData.gasUsed),
-										contractAddress: receiptData.contractAddress
-											? hexToBytes(receiptData.contractAddress)
-											: null,
-										logs: [],
-										logsBloom: hexToBytes(receiptData.logsBloom),
-										status: receiptData.status === "0x1" ? 1 : 0,
-										effectiveGasPrice: BigInt(
-											receiptData.effectiveGasPrice || "0x0",
-										),
-										type: getTransactionType(receiptData.type),
-									}),
+									...parsePendingTransaction(txData),
+									blockHash: result.blockHash,
+									blockNumber: result.blockNumber,
+									transactionIndex: result.transactionIndex,
+									receipt: result,
 								};
 
 								yield/** @type {ConfirmedTransactionEvent} */ ({

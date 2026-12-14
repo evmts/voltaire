@@ -1,3 +1,4 @@
+import { assertValid } from "./assertValid.js";
 import { InvalidReceiptError, InvalidReceiptLengthError } from "./errors.js";
 
 /**
@@ -56,10 +57,8 @@ export function from(data) {
 			data.logsBloom.length,
 		);
 	}
-	if (data.status === undefined) {
-		throw new InvalidReceiptError("status is required");
-	}
-	if (!data.effectiveGasPrice) {
+	assertValid(data);
+	if (data.effectiveGasPrice == null) {
 		throw new InvalidReceiptError("effectiveGasPrice is required");
 	}
 	if (!data.type) {
