@@ -219,7 +219,7 @@ fn sszOps(a: Allocator, data: []const u8) !void {
     defer a.free(vec);
     const list = try Ssz.encodeList(a, u32, &.{ 7, 8 }, 16);
     defer a.free(list);
-    try testing.expectEqual(@as(u32, 2), try Ssz.decodeUint32(list[0..4]));
+    try testing.expectEqualSlices(u8, &.{ 7, 0, 0, 0, 8, 0, 0, 0 }, list);
     const bits = [_]bool{ true, false, true, true, false, false, true, false, true };
     const bv = try Ssz.encodeBitvector(a, &bits);
     defer a.free(bv);
