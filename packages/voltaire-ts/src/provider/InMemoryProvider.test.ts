@@ -35,6 +35,15 @@ describe("InMemoryProvider", () => {
 		provider.destroy();
 	});
 
+	const rpc = (method: string, ...params: unknown[]) =>
+		provider.request({ method, params });
+	const sendTransfer = () =>
+		rpc("eth_sendTransaction", {
+			from: "0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb0",
+			to: "0x8626f6940E2eb28930eFb4CeF49B2d1F2C9C1199",
+			value: "0x1",
+		});
+
 	describe("Constructor", () => {
 		it("creates provider with default options", () => {
 			const p = new InMemoryProvider();
@@ -227,27 +236,44 @@ describe("InMemoryProvider", () => {
 			);
 		});
 
-		it("eth_getTransactionByHash returns transaction", async () => {
-			const txHash = await provider.request({
-				method: "eth_sendTransaction",
-				params: [
-					{
-						from: "0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb0",
-						to: "0x8626f6940E2eb28930eFb4CeF49B2d1F2C9C1199",
-						value: "0x1",
-					},
-				],
-			});
+		it.each([true, false])(
+			"links submissions to blocks and receipts (automine %s)",
+			async (auto) => {
+				await rpc("evm_setAutomine", auto);
+				const start = BigInt((await rpc("eth_blockNumber")) as string);
+				const hashes = [await sendTransfer(), await sendTransfer()];
+				expect(hashes[0]).not.toBe(hashes[1]);
+				if (!auto) await rpc("evm_mine");
 
-			// The auto-mined tx should be findable
-			// Note: simplified impl returns based on hash generation
-			const _result = await provider.request({
-				method: "eth_getTransactionByHash",
-				params: [txHash],
-			});
-			// May be null due to hash mismatch in simplified impl
-			// This tests the method works
-		});
+				const blocks = auto ? hashes.map((hash) => [hash]) : [hashes];
+				for (const [i, transactions] of blocks.entries()) {
+					const number = `0x${(start + BigInt(i + 1)).toString(16)}`;
+					const block = (await rpc("eth_getBlockByNumber", number, false)) as {
+						hash: string;
+					};
+					expect(block).toMatchObject({
+						transactions,
+						gasUsed: `0x${(21000 * transactions.length).toString(16)}`,
+					});
+					for (const [index, hash] of transactions.entries()) {
+						const position = {
+							blockHash: block.hash,
+							blockNumber: number,
+							transactionIndex: `0x${index}`,
+						};
+						expect(await rpc("eth_getTransactionByHash", hash)).toMatchObject({
+							hash,
+							...position,
+						});
+						expect(await rpc("eth_getTransactionReceipt", hash)).toMatchObject({
+							transactionHash: hash,
+							...position,
+							cumulativeGasUsed: `0x${(21000 * (index + 1)).toString(16)}`,
+						});
+					}
+				}
+			},
+		);
 
 		it("eth_estimateGas returns gas estimate", async () => {
 			const result = await provider.request({
@@ -524,6 +550,56 @@ describe("InMemoryProvider", () => {
 				params: ["0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb0", "latest"],
 			});
 			expect(balanceAfterRevert).toBe("0x56bc75e2d63100000");
+		});
+
+		it("prunes discarded history and invalidates later snapshots", async () => {
+			const retained = await sendTransfer();
+			const height = await rpc("eth_blockNumber");
+			const a = await rpc("evm_snapshot");
+			const sameHeight = await rpc("evm_snapshot");
+			const discarded = await sendTransfer();
+			const block = (await rpc("eth_getBlockByNumber", "latest", false)) as {
+				number: string;
+				hash: string;
+			};
+			const b = await rpc("evm_snapshot");
+			await rpc("evm_mine");
+
+			expect(await rpc("evm_revert", a)).toBe(true);
+			expect(await rpc("eth_blockNumber")).toBe(height);
+			expect(await rpc("eth_getBlockByNumber", block.number, false)).toBeNull();
+			expect(await rpc("eth_getBlockByHash", block.hash, false)).toBeNull();
+			expect(await rpc("eth_getTransactionByHash", discarded)).toBeNull();
+			expect(await rpc("eth_getTransactionReceipt", discarded)).toBeNull();
+			expect(await rpc("eth_getTransactionReceipt", retained)).toMatchObject({
+				blockNumber: height,
+			});
+			for (const id of [a, sameHeight, b]) {
+				expect(await rpc("evm_revert", id)).toBe(false);
+			}
+			expect(await sendTransfer()).not.toBe(discarded);
+		});
+
+		it("restores pending transfers and the next block timestamp", async () => {
+			await rpc("evm_setAutomine", false);
+			const pending = await sendTransfer();
+			const timestamp = await rpc("evm_increaseTime", 3600);
+			const snapshot = await rpc("evm_snapshot");
+			await rpc("evm_mine");
+			const discarded = await sendTransfer();
+			await rpc("evm_increaseTime", 7200);
+
+			expect(await rpc("evm_revert", snapshot)).toBe(true);
+			expect(await rpc("eth_getTransactionReceipt", pending)).toBeNull();
+			await rpc("evm_mine");
+			expect(await rpc("eth_getBlockByNumber", "latest", false)).toMatchObject({
+				transactions: [pending],
+				timestamp,
+			});
+			expect(await rpc("eth_getTransactionReceipt", pending)).toMatchObject({
+				transactionHash: pending,
+			});
+			expect(await rpc("eth_getTransactionReceipt", discarded)).toBeNull();
 		});
 
 		it("evm_revert returns false for invalid snapshot", async () => {

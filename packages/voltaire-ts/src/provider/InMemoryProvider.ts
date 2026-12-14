@@ -127,7 +127,7 @@ interface RpcCallRequest {
 
 interface PendingTransactionRequest extends RpcCallRequest {
 	from: string;
-	hash?: string;
+	hash: string;
 }
 
 type ProviderFilter =
@@ -213,6 +213,8 @@ export class InMemoryProvider implements Provider {
 	private transactions: Map<string, StoredTransaction> = new Map();
 	private receipts: Map<string, TransactionReceipt> = new Map();
 	private pendingTransactions: PendingTransactionRequest[] = [];
+	// Keep mock transaction identifiers unique even across snapshot reverts.
+	private nextTransactionId = 0n;
 	private currentBlockNumber: bigint;
 	private currentTimestamp: bigint;
 	private nextBlockTimestamp: bigint | null = null;
@@ -227,6 +229,9 @@ export class InMemoryProvider implements Provider {
 			accounts: Map<string, AccountState>;
 			blockNumber: bigint;
 			timestamp: bigint;
+			nextBlockTimestamp: bigint | null;
+			pendingTransactions: PendingTransactionRequest[];
+			coinbase: string;
 		}
 	> = new Map();
 	private snapshotIdCounter = 0;
@@ -282,10 +287,47 @@ export class InMemoryProvider implements Provider {
 		return account;
 	}
 
+	private revertSnapshot(id: string): boolean {
+		const snapshot = this.snapshots.get(id);
+		if (!snapshot) return false;
+
+		// Blocks are append-only. Drop all indexes for the discarded suffix.
+		for (
+			let height = this.currentBlockNumber;
+			height > snapshot.blockNumber;
+			height--
+		) {
+			const block = this.blocks.get(height);
+			if (!block) continue;
+			for (const hash of block.transactions) {
+				this.transactions.delete(hash);
+				this.receipts.delete(hash);
+			}
+			this.blocksByHash.delete(block.hash);
+			this.blocks.delete(height);
+		}
+		this.accounts = snapshot.accounts;
+		this.currentBlockNumber = snapshot.blockNumber;
+		this.currentTimestamp = snapshot.timestamp;
+		this.nextBlockTimestamp = snapshot.nextBlockTimestamp;
+		this.pendingTransactions = snapshot.pendingTransactions;
+		this.coinbase = snapshot.coinbase;
+		for (const filter of this.filters.values()) {
+			if ("lastBlock" in filter && filter.lastBlock > snapshot.blockNumber) {
+				filter.lastBlock = snapshot.blockNumber;
+			}
+		}
+		// Multiple snapshots can share a height, so compare creation order.
+		for (const key of this.snapshots.keys()) {
+			if (BigInt(key) >= BigInt(id)) this.snapshots.delete(key);
+		}
+		return true;
+	}
+
 	/**
 	 * Create a new block
 	 */
-	private createBlock(transactions: string[] = []): BlockHeader {
+	private createBlock(): BlockHeader {
 		const parentBlock = this.blocks.get(this.currentBlockNumber);
 		const parentHash = parentBlock?.hash ?? `0x${"0".repeat(64)}`;
 
@@ -304,11 +346,17 @@ export class InMemoryProvider implements Provider {
 			baseFeePerGas: this.baseFeePerGas,
 			coinbase: this.coinbase,
 			difficulty: 0n,
-			transactions,
+			transactions: [],
 			transactionsRoot: `0x${"0".repeat(64)}`,
 			stateRoot: `0x${"0".repeat(64)}`,
 			receiptsRoot: `0x${"0".repeat(64)}`,
 		};
+
+		for (const tx of this.pendingTransactions) {
+			this.executeTx(tx, block);
+		}
+		this.pendingTransactions = [];
+		this.transientStorage.clear();
 
 		this.blocks.set(blockNumber, block);
 		this.blocksByHash.set(blockHash, block);
@@ -367,7 +415,7 @@ export class InMemoryProvider implements Provider {
 			receiptsRoot: block.receiptsRoot,
 			transactions: fullTransactions
 				? block.transactions.map((hash) => this.transactions.get(hash))
-				: block.transactions,
+				: [...block.transactions],
 			uncles: [],
 		};
 	}
@@ -395,20 +443,6 @@ export class InMemoryProvider implements Provider {
 	 * Mine pending transactions into a new block
 	 */
 	private mine(): BlockHeader {
-		const txHashes: string[] = [];
-
-		// Process pending transactions
-		for (const tx of this.pendingTransactions) {
-			const receipt = this.executeTx(tx);
-			txHashes.push(receipt.transactionHash);
-		}
-
-		// Clear pending
-		this.pendingTransactions = [];
-
-		// Clear transient storage at end of block
-		this.transientStorage.clear();
-
 		// Use next block timestamp if set, otherwise use current time
 		if (this.nextBlockTimestamp !== null) {
 			this.currentTimestamp = this.nextBlockTimestamp;
@@ -423,14 +457,14 @@ export class InMemoryProvider implements Provider {
 				this.currentTimestamp += 1n;
 			}
 		}
-		return this.createBlock(txHashes);
+		return this.createBlock();
 	}
 
 	/**
 	 * Execute a transaction
 	 */
 	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: tx execution inherently complex
-	private executeTx(tx: PendingTransactionRequest): TransactionReceipt {
+	private executeTx(tx: PendingTransactionRequest, block: BlockHeader): void {
 		const from = tx.from.toLowerCase();
 		const to = tx.to?.toLowerCase() ?? null;
 		const value = tx.value ? BigInt(tx.value) : 0n;
@@ -440,7 +474,7 @@ export class InMemoryProvider implements Provider {
 		const gasLimit = tx.gas ? BigInt(tx.gas) : 21000n;
 
 		const fromAccount = this.getOrCreateAccount(from);
-		const txHash = `0x${this.generateHash(`tx-${from}-${fromAccount.nonce}-${Date.now()}`)}`;
+		const txHash = tx.hash;
 
 		// Increment nonce
 		fromAccount.nonce += 1n;
@@ -474,7 +508,7 @@ export class InMemoryProvider implements Provider {
 				});
 
 				// Set block context
-				frame.blockNumber = this.currentBlockNumber;
+				frame.blockNumber = block.number;
 				frame.blockTimestamp = this.currentTimestamp;
 				frame.blockGasLimit = this.blockGasLimit;
 				frame.chainId = BigInt(this.chainId);
@@ -494,13 +528,19 @@ export class InMemoryProvider implements Provider {
 			gasUsed = 21000n + BigInt(data.length * 200); // CREATE gas
 		}
 
+		const position = {
+			blockHash: block.hash,
+			blockNumber: `0x${block.number.toString(16)}`,
+			transactionIndex: `0x${block.transactions.length.toString(16)}`,
+		};
+		block.transactions.push(txHash);
+		block.gasUsed += gasUsed;
+
 		// Store transaction
 		this.transactions.set(txHash, {
 			hash: txHash,
 			nonce: `0x${(fromAccount.nonce - 1n).toString(16)}`,
-			blockHash: null,
-			blockNumber: null,
-			transactionIndex: null,
+			...position,
 			from,
 			to,
 			value: `0x${value.toString(16)}`,
@@ -515,12 +555,10 @@ export class InMemoryProvider implements Provider {
 		// Create receipt
 		const receipt: TransactionReceipt = {
 			transactionHash: txHash,
-			transactionIndex: "0x0",
-			blockHash: "",
-			blockNumber: `0x${(this.currentBlockNumber + 1n).toString(16)}`,
+			...position,
 			from,
 			to,
-			cumulativeGasUsed: `0x${gasUsed.toString(16)}`,
+			cumulativeGasUsed: `0x${block.gasUsed.toString(16)}`,
 			gasUsed: `0x${gasUsed.toString(16)}`,
 			contractAddress,
 			logs,
@@ -529,7 +567,6 @@ export class InMemoryProvider implements Provider {
 		};
 
 		this.receipts.set(txHash, receipt);
-		return receipt;
 	}
 
 	/**
@@ -610,18 +647,15 @@ export class InMemoryProvider implements Provider {
 
 			// Transaction
 			case "eth_sendTransaction": {
-				const tx = p[0] as PendingTransactionRequest;
-				this.pendingTransactions.push(tx);
+				const tx = p[0] as Omit<PendingTransactionRequest, "hash">;
+				const hash = `0x${(++this.nextTransactionId).toString(16).padStart(64, "0")}`;
+				this.pendingTransactions.push({ ...tx, hash });
 
 				if (this.miningMode === "auto") {
 					this.mine();
 				}
 
-				// Return tx hash
-				const from = tx.from.toLowerCase();
-				const fromAccount = this.accounts.get(from);
-				const nonce = fromAccount?.nonce ?? 0n;
-				return `0x${this.generateHash(`tx-${from}-${nonce}-${Date.now()}`)}`;
+				return hash;
 			}
 
 			case "eth_sendRawTransaction": {
@@ -871,20 +905,16 @@ export class InMemoryProvider implements Provider {
 					),
 					blockNumber: this.currentBlockNumber,
 					timestamp: this.currentTimestamp,
+					nextBlockTimestamp: this.nextBlockTimestamp,
+					pendingTransactions: this.pendingTransactions.slice(),
+					coinbase: this.coinbase,
 				});
 				return id;
 			}
 
 			case "evm_revert": {
 				const snapshotId = p[0] as string;
-				const snapshot = this.snapshots.get(snapshotId);
-				if (!snapshot) return false;
-
-				this.accounts = snapshot.accounts;
-				this.currentBlockNumber = snapshot.blockNumber;
-				this.currentTimestamp = snapshot.timestamp;
-				this.snapshots.delete(snapshotId);
-				return true;
+				return this.revertSnapshot(snapshotId);
 			}
 
 			case "evm_increaseTime": {
