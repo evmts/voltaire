@@ -139,7 +139,7 @@ export type EIP7702 = {
 	maxPriorityFeePerGas: bigint;
 	maxFeePerGas: bigint;
 	gasLimit: bigint;
-	to: BrandedAddress | null;
+	to: BrandedAddress;
 	value: bigint;
 	data: Uint8Array;
 	accessList: AccessList;

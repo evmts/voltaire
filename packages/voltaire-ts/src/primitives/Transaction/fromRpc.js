@@ -1,3 +1,4 @@
+import { COMMITMENT_VERSION_KZG } from "../Blob/constants.js";
 import {
 	InvalidFormatError,
 	InvalidLengthError,
@@ -176,6 +177,33 @@ function hexToHash(hex) {
 }
 
 /**
+ * @param {string[] | undefined} hashes
+ * @returns {import('../Hash/HashType.js').HashType[]}
+ */
+function parseBlobHashes(hashes) {
+	if (!Array.isArray(hashes) || !hashes.length) {
+		throw invalidField(
+			"blobVersionedHashes",
+			hashes,
+			"nonempty array of 32-byte versioned hashes",
+		);
+	}
+	return hashes.map((h, index) => {
+		const hash = hexToHash(h);
+		if (hash[0] !== COMMITMENT_VERSION_KZG) {
+			throw invalidField(
+				`blobVersionedHashes[${index}]`,
+				h,
+				"KZG version byte 0x01",
+			);
+		}
+		return /** @type {import('../Hash/HashType.js').HashType} */ (
+			/** @type {unknown} */ (hash)
+		);
+	});
+}
+
+/**
  * @typedef {Object} RpcTransaction
  * @property {string} [type]
  * @property {string} [nonce]
@@ -200,12 +228,35 @@ function hexToHash(hex) {
  */
 
 /**
+ * @param {RpcTransaction["authorizationList"]} authorizations
+ * @returns {import('./types.js').AuthorizationList}
+ */
+function parseAuthorizations(authorizations) {
+	if (!Array.isArray(authorizations) || !authorizations.length) {
+		throw invalidField(
+			"authorizationList",
+			authorizations,
+			"nonempty array of authorization tuples",
+		);
+	}
+	return authorizations.map((auth) => ({
+		chainId: requireQuantity("authorization chainId", auth.chainId),
+		address: hexToAddressRequired(auth.address),
+		nonce: requireQuantity("authorization nonce", auth.nonce),
+		yParity: Number(requireQuantity("authorization yParity", auth.yParity)),
+		r: requireScalar("authorization r", auth.r),
+		s: requireScalar("authorization s", auth.s),
+	}));
+}
+
+/**
  * Parse transaction from JSON-RPC format
  *
  * Required fields are never defaulted: `nonce`, `gas`/`gasLimit`, `value`,
  * `input`/`data`, `r`, `s`, and the fee, chain and parity fields of the
  * transaction type must all be present. A missing `type` means legacy. A
- * missing or null `to` is a contract creation. A missing `accessList` is
+ * missing or null `to` indicates creation only for types 0–2. Types 3 and 4
+ * require a recipient and a nonempty type-specific list. A missing `accessList` is
  * empty.
  *
  * @param {RpcTransaction} rpc - JSON-RPC formatted transaction
@@ -307,13 +358,6 @@ export function fromRpc(rpc) {
 			if (base.to === null) {
 				throw invalidField("to", rpc.to, "20-byte address (EIP-4844)");
 			}
-			if (!Array.isArray(rpc.blobVersionedHashes)) {
-				throw invalidField(
-					"blobVersionedHashes",
-					rpc.blobVersionedHashes,
-					"array of 32-byte hashes",
-				);
-			}
 			return {
 				...base,
 				to: base.to,
@@ -329,26 +373,18 @@ export function fromRpc(rpc) {
 					"maxFeePerBlobGas",
 					rpc.maxFeePerBlobGas,
 				),
-				blobVersionedHashes: rpc.blobVersionedHashes.map(
-					(h) =>
-						/** @type {import('../Hash/HashType.js').HashType} */ (
-							/** @type {unknown} */ (hexToHash(h))
-						),
-				),
+				blobVersionedHashes: parseBlobHashes(rpc.blobVersionedHashes),
 				yParity: yParity(),
 			};
 		}
 
 		case Type.EIP7702: {
-			if (!Array.isArray(rpc.authorizationList)) {
-				throw invalidField(
-					"authorizationList",
-					rpc.authorizationList,
-					"array of authorization tuples",
-				);
+			if (base.to === null) {
+				throw invalidField("to", rpc.to, "20-byte address (EIP-7702)");
 			}
 			return {
 				...base,
+				to: base.to,
 				type: Type.EIP7702,
 				chainId: requireQuantity("chainId", rpc.chainId),
 				maxPriorityFeePerGas: requireQuantity(
@@ -357,16 +393,7 @@ export function fromRpc(rpc) {
 				),
 				maxFeePerGas: requireQuantity("maxFeePerGas", rpc.maxFeePerGas),
 				accessList: accessList(),
-				authorizationList: rpc.authorizationList.map((auth) => ({
-					chainId: requireQuantity("authorization chainId", auth.chainId),
-					address: hexToAddressRequired(auth.address),
-					nonce: requireQuantity("authorization nonce", auth.nonce),
-					yParity: Number(
-						requireQuantity("authorization yParity", auth.yParity),
-					),
-					r: requireScalar("authorization r", auth.r),
-					s: requireScalar("authorization s", auth.s),
-				})),
+				authorizationList: parseAuthorizations(rpc.authorizationList),
 				yParity: yParity(),
 			};
 		}
