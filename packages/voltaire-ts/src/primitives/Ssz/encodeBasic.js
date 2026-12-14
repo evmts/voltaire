@@ -11,7 +11,9 @@ const UINT32_MAX = 0xffffffff;
  */
 function unsignedValue(value, width) {
 	if (typeof value === "number" && !Number.isSafeInteger(value)) {
-		throw new RangeError("Use a bigint for integers outside the safe number range");
+		throw new RangeError(
+			"Use a bigint for integers outside the safe number range",
+		);
 	}
 	const n = BigInt(value);
 	if (n < 0n || n >= 1n << width) {

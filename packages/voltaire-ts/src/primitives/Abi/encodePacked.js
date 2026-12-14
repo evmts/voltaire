@@ -155,7 +155,7 @@ function encodePackedValue(type, value, isArrayElement = false) {
 		return /** @type {Uint8Array} */ (value);
 	}
 
-	// Fixed bytes (bytes1-bytes32) - no padding
+	// Fixed bytes are right-padded only inside arrays.
 	if (type.startsWith("bytes")) {
 		const size = Number.parseInt(type.slice(5), 10);
 		if (size >= 1 && size <= 32) {
@@ -170,6 +170,11 @@ function encodePackedValue(type, value, isArrayElement = false) {
 						context: { type, expectedSize: size, actualSize: bytes.length },
 					},
 				);
+			}
+			if (isArrayElement && size < 32) {
+				const word = new Uint8Array(32);
+				word.set(bytes);
+				return word;
 			}
 			return bytes;
 		}

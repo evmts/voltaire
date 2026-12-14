@@ -31,6 +31,7 @@ const DEFAULT_MAX_DELAY = 30000;
  * @param {bigint} toBlock
  * @param {RetryOptions} [retryOptions]
  * @param {AbortSignal} [signal]
+ * @param {number} [minChunkSize] Smallest range the caller will retry
  * @returns {Promise<{logs: any[], shouldReduceChunk: boolean}>}
  */
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: retry logic
@@ -40,6 +41,7 @@ export async function fetchLogsWithRetry(
 	toBlock,
 	retryOptions,
 	signal,
+	minChunkSize = 1,
 ) {
 	const { provider, addressHex, topicsHex } = context;
 	const maxRetries = retryOptions?.maxRetries ?? DEFAULT_MAX_RETRIES;
@@ -80,6 +82,7 @@ export async function fetchLogsWithRetry(
 
 			// Block range too large - signal to reduce chunk size
 			if (isBlockRangeTooLargeError(error)) {
+				if (toBlock - fromBlock + 1n <= BigInt(minChunkSize)) throw error;
 				return { logs: [], shouldReduceChunk: true };
 			}
 

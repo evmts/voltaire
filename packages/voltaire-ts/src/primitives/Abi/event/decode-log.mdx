@@ -40,9 +40,9 @@ const decoded = Abi.Event.decodeLog(
 // { from: '0x742d...', to: '0x5b38...', value: 1000n }
 ```
 
-## Dynamic Indexed Parameters
+## Hashed indexed parameters
 
-When an indexed parameter is dynamic (`string`, `bytes`, dynamic arrays), the topic contains **keccak256(value)**. The original value cannot be reconstructed from the topic alone.
+Solidity stores the Keccak-256 digest of each indexed string, dynamic byte string, array or tuple. This includes fixed arrays and tuples of static fields. A top-level string or byte string contributes its raw bytes. Array elements and tuple fields are padded to whole words and concatenated without lengths or offsets. Decoding returns the digest because the original value cannot be recovered from the topic alone.
 
 ## Error Handling
 

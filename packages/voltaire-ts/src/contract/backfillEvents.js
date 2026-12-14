@@ -35,31 +35,34 @@ const CHUNK_DECREASE_FACTOR = 0.5;
  * @template {import('../primitives/Abi/event/EventType.js').EventType} TEvent
  * @param {BackfillContext} context
  * @param {BackfillOptions} backfillOptions
+ * @param {bigint} [knownHead] Head already observed by a watcher
  * @returns {AsyncGenerator<import('./EventStreamType.js').EventStreamResult<TEvent>>}
  */
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: streaming logic
-export async function* backfillEvents(context, backfillOptions) {
+export async function* backfillEvents(context, backfillOptions, knownHead) {
 	const { provider, addressHex, topicsHex, decodeLog, getLogKey } = context;
 	const { fromBlock, toBlock, signal, retry } = backfillOptions;
 	let chunkSize = backfillOptions.chunkSize ?? DEFAULT_CHUNK_SIZE;
 	const minChunkSize = backfillOptions.minChunkSize ?? DEFAULT_MIN_CHUNK_SIZE;
-	const maxChunkSize = chunkSize * 2;
+	if (
+		![chunkSize, minChunkSize].every((n) => Number.isSafeInteger(n) && n > 0)
+	) {
+		throw new RangeError("Chunk sizes must be positive safe integers");
+	}
+	const maxChunkSize = Math.min(chunkSize * 2, Number.MAX_SAFE_INTEGER);
 
 	// Track seen logs for deduplication
 	const seen = new Set();
 	let successStreak = 0;
 	let currentFrom = fromBlock;
 
-	// Get current chain head for metadata
-	const chainHeadHex = /** @type {string} */ (
-		await provider.request(
-			/** @type {*} */ ({
-				method: "eth_blockNumber",
-				params: [],
-			}),
-		)
-	);
-	const chainHead = BigInt(chainHeadHex);
+	const chainHead =
+		knownHead ??
+		BigInt(
+			/** @type {string} */ (
+				await provider.request({ method: "eth_blockNumber" })
+			),
+		);
 
 	const fetchContext = { provider, addressHex, topicsHex };
 
@@ -80,12 +83,15 @@ export async function* backfillEvents(context, backfillOptions) {
 			currentTo,
 			retry,
 			signal,
+			minChunkSize,
 		);
 
 		if (shouldReduceChunk) {
 			// Reduce chunk size and retry same range
 			chunkSize = Math.max(
-				Math.floor(chunkSize * CHUNK_DECREASE_FACTOR),
+				Math.floor(
+					Number(currentTo - currentFrom + 1n) * CHUNK_DECREASE_FACTOR,
+				),
 				minChunkSize,
 			);
 			successStreak = 0;

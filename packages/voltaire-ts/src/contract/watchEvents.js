@@ -6,7 +6,7 @@
 
 import { sleep } from "../block/sleep.js";
 import { EventStreamAbortedError } from "../stream/errors.js";
-import { fetchLogsWithRetry } from "./fetchLogsWithRetry.js";
+import { backfillEvents } from "./backfillEvents.js";
 
 const DEFAULT_POLLING_INTERVAL = 1000;
 
@@ -34,13 +34,11 @@ const DEFAULT_POLLING_INTERVAL = 1000;
  * @param {WatchOptions} [watchOptions]
  * @returns {AsyncGenerator<import('./EventStreamType.js').EventStreamResult<TEvent>>}
  */
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: streaming logic
 export async function* watchEvents(context, watchOptions) {
-	const { provider, addressHex, topicsHex, decodeLog, getLogKey } = context;
+	const { provider } = context;
 	const signal = watchOptions?.signal;
 	const pollingInterval =
 		watchOptions?.pollingInterval ?? DEFAULT_POLLING_INTERVAL;
-	const retry = watchOptions?.retry;
 
 	// Check abort immediately
 	if (signal?.aborted) {
@@ -61,10 +59,6 @@ export async function* watchEvents(context, watchOptions) {
 		lastBlock = BigInt(currentBlockHex);
 	}
 
-	// Track seen logs for deduplication
-	const seen = new Set();
-	const fetchContext = { provider, addressHex, topicsHex };
-
 	while (true) {
 		// Check abort at start of each iteration
 		if (signal?.aborted) {
@@ -84,32 +78,11 @@ export async function* watchEvents(context, watchOptions) {
 
 		// Fetch logs if new blocks
 		if (currentBlock > lastBlock) {
-			const fromBlock = lastBlock + 1n;
-			const toBlock = currentBlock;
-
-			const { logs } = await fetchLogsWithRetry(
-				fetchContext,
-				fromBlock,
-				toBlock,
-				retry,
-				signal,
+			yield* backfillEvents(
+				context,
+				{ ...watchOptions, fromBlock: lastBlock + 1n, toBlock: currentBlock },
+				currentBlock,
 			);
-
-			for (const log of logs) {
-				const key = getLogKey(log);
-				if (seen.has(key)) continue;
-				seen.add(key);
-
-				yield {
-					log: decodeLog(log),
-					metadata: {
-						chainHead: currentBlock,
-						fromBlock,
-						toBlock,
-					},
-				};
-			}
-
 			lastBlock = currentBlock;
 		}
 

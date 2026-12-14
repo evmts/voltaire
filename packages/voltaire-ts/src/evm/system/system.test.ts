@@ -131,32 +131,35 @@ describe("CREATE (0xf0)", () => {
 });
 
 describe("CALL (0xf1)", () => {
-	test.each([0n, 5n])("dispatches operands in EVM order with value %s", (value) => {
-		const frame = Frame({ isStatic: value === 0n });
-		for (const word of [1n, 40n, 2n, 7n, value, 0x1234n, 10000n]) {
-			Frame.pushStack(frame, word);
-		}
-		frame.memory.set(7, 10);
-		frame.memory.set(8, 11);
-		const host = Host.createMemoryHost();
-		host.call = ({ gasLimit, target, value: sent, input }) => {
-			expect(gasLimit).toBe(value ? 12300n : 10000n);
-			expect(target).toEqual(new Uint8Array([...new Uint8Array(18), 18, 52]));
-			expect(sent).toBe(value);
-			expect(input).toEqual(new Uint8Array([10, 11]));
-			return {
-				success: true,
-				output: new Uint8Array([12, 13]),
-				gasUsed: 0n,
-				gasRefund: 0n,
-				logs: [],
+	test.each([0n, 5n])(
+		"dispatches operands in EVM order with value %s",
+		(value) => {
+			const frame = Frame({ isStatic: value === 0n });
+			for (const word of [1n, 40n, 2n, 7n, value, 0x1234n, 10000n]) {
+				Frame.pushStack(frame, word);
+			}
+			frame.memory.set(7, 10);
+			frame.memory.set(8, 11);
+			const host = Host.createMemoryHost();
+			host.call = ({ gasLimit, target, value: sent, input }) => {
+				expect(gasLimit).toBe(value ? 12300n : 10000n);
+				expect(target).toEqual(new Uint8Array([...new Uint8Array(18), 18, 52]));
+				expect(sent).toBe(value);
+				expect(input).toEqual(new Uint8Array([10, 11]));
+				return {
+					success: true,
+					output: new Uint8Array([12, 13]),
+					gasUsed: 0n,
+					gasRefund: 0n,
+					logs: [],
+				};
 			};
-		};
-		expect(call(frame, host)).toBeNull();
-		expect(frame.stack).toEqual([1n]);
-		expect(frame.memory.get(40)).toBe(12);
-		expect(frame.memory.has(41)).toBe(false);
-	});
+			expect(call(frame, host)).toBeNull();
+			expect(frame.stack).toEqual([1n]);
+			expect(frame.memory.get(40)).toBe(12);
+			expect(frame.memory.has(41)).toBe(false);
+		},
+	);
 
 	test("rejects value transfer in static context", () => {
 		const frame = createFrame({ isStatic: true });

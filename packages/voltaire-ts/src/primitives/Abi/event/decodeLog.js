@@ -1,7 +1,8 @@
 import { encodeHexDigits } from "../../Hex/encodeHexDigits.js";
-import { decodeParameters, decodeValue, isDynamicType } from "../Encoding.js";
+import { decodeParameters, decodeValue } from "../Encoding.js";
 import { AbiDecodingError, AbiInvalidSelectorError } from "../Errors.js";
 import { getSelector } from "./index.js";
+import { isHashedTopic } from "./indexed.js";
 
 /**
  * Decode event log data and topics into event arguments
@@ -96,7 +97,7 @@ export function decodeLog(event, data, topics) {
 				);
 			}
 
-			if (isDynamicType(param.type)) {
+			if (isHashedTopic(param.type)) {
 				if (param.name) {
 					result[param.name] = topic;
 				}

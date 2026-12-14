@@ -537,3 +537,12 @@ describe("encodePacked vs standard encoding", () => {
 		expect(packed.length).toBe(2 + standard.length * 2);
 	});
 });
+
+it("right-pads fixed bytes within packed arrays only", () => {
+	const values = ["0x01020304", "0x05060708"];
+	const expected = `0x01020304${"00".repeat(28)}05060708${"00".repeat(28)}`;
+	for (const type of ["bytes4[2]", "bytes4[]"]) {
+		expect(encodePacked([type], [values])).toBe(expected);
+	}
+	expect(encodePacked(["bytes4"], [values[0]])).toBe(values[0]);
+});
