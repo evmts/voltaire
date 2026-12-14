@@ -1,4 +1,4 @@
-import { MAX } from "./constants.js";
+import { MAX, ZERO } from "./constants.js";
 
 /**
  * Left shift
@@ -18,6 +18,7 @@ import { MAX } from "./constants.js";
  * ```
  */
 export function shiftLeft(uint, bits) {
+	if (bits >= 256n) return ZERO;
 	const shifted = uint << bits;
 	return shifted & MAX;
 }

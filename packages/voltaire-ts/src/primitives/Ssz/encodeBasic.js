@@ -6,6 +6,21 @@ const UINT16_MAX = 0xffff;
 const UINT32_MAX = 0xffffffff;
 
 /**
+ * @param {number | bigint | boolean} value
+ * @param {bigint} width
+ */
+function unsignedValue(value, width) {
+	if (typeof value === "number" && !Number.isSafeInteger(value)) {
+		throw new RangeError("Use a bigint for integers outside the safe number range");
+	}
+	const n = BigInt(value);
+	if (n < 0n || n >= 1n << width) {
+		throw new RangeError(`Value ${value} out of range for uint${width}`);
+	}
+	return n;
+}
+
+/**
  * @description Encodes basic types using SSZ serialization
  * @param {number | bigint | boolean} value - Value to encode
  * @param {string} type - Type: 'uint8', 'uint16', 'uint32', 'uint64', 'uint256', 'bool'
@@ -51,12 +66,12 @@ export function encodeBasic(value, type) {
 		case "uint64": {
 			const buf = new Uint8Array(8);
 			const view = new DataView(buf.buffer);
-			view.setBigUint64(0, BigInt(value), true); // little-endian
+			view.setBigUint64(0, unsignedValue(value, 64n), true); // little-endian
 			return buf;
 		}
 		case "uint256": {
 			const buf = new Uint8Array(32);
-			let val = BigInt(value);
+			let val = unsignedValue(value, 256n);
 			for (let i = 0; i < 32; i++) {
 				buf[i] = Number(val & 0xffn);
 				val >>= 8n;

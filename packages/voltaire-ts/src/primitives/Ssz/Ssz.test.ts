@@ -269,3 +269,18 @@ describe("SSZ Hash Tree Root", () => {
 		expect(root1).not.toEqual(root2);
 	});
 });
+
+describe("wide SSZ integer boundaries", () => {
+	for (const width of [64n, 256n]) {
+		it(`preserves exact uint${width} values and rejects overflow`, () => {
+			const type = `uint${width}`;
+			const limit = 1n << width;
+			for (const n of [0n, limit - 1n]) {
+				expect(Ssz.decodeBasic(Ssz.encodeBasic(n, type), type)).toBe(n);
+			}
+			for (const n of [-1n, limit, Number.MAX_SAFE_INTEGER + 1]) {
+				expect(() => Ssz.encodeBasic(n, type)).toThrow(RangeError);
+			}
+		});
+	}
+});

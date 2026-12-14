@@ -1,4 +1,4 @@
-import { MAX } from "./constants.js";
+import { MAX, ZERO } from "./constants.js";
 import type { Uint256Type } from "./Uint256Type.js";
 
 /**
@@ -17,6 +17,7 @@ import type { Uint256Type } from "./Uint256Type.js";
  * ```
  */
 export function shiftLeft(uint: Uint256Type, bits: Uint256Type): Uint256Type {
+	if (bits >= 256n) return ZERO;
 	const shifted = (uint as bigint) << (bits as bigint);
 	return (shifted & (MAX as bigint)) as Uint256Type;
 }
