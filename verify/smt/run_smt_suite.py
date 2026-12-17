@@ -1124,6 +1124,8 @@ m = 0, and execute `%` only with a nonzero divisor.""",
                 f"(=> (= m {bv(0, W16)}) (and (= (addmodW a b m) {bv(0, W16)}) (= (submodW a b m) {bv(0, W16)})))",
             ]
         ),
+        # The symbolic remainder query can exceed 120s on CI with Z3.
+        timeout=300,
         sources=src(SECP, "addmod", "submod"),
         notes="""Reduced-width model: the algorithm is width-generic; 256-bit `%` with a symbolic
 divisor is not solver-feasible. Found a real bug: submod had no `m == 0` return and
