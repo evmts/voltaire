@@ -64,9 +64,9 @@ describe("InMemoryProvider", () => {
 			expect(balance).toBe("0x56bc75e2d63100000");
 		});
 
-		it("creates genesis block", async () => {
+		it("creates genesis block at 0", async () => {
 			const blockNumber = await provider.request({ method: "eth_blockNumber" });
-			expect(Number(blockNumber as string)).toBeGreaterThanOrEqual(1);
+			expect(BigInt(blockNumber as string)).toBe(0n);
 		});
 	});
 

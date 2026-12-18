@@ -6,14 +6,16 @@
  * @module provider/types
  */
 
+import type { ProviderRpcError } from "./events/ProviderRpcError.js";
+
 /**
  * EIP-1193 request arguments
  */
 export interface RequestArguments {
 	/** JSON-RPC method name */
 	readonly method: string;
-	/** Method parameters (array or object) */
-	readonly params?: readonly unknown[] | object;
+	/** Method parameters (array, object, or schema-typed value) */
+	readonly params?: unknown;
 }
 
 /**
@@ -91,7 +93,7 @@ export interface ProviderEventMap {
 	/** Emitted when provider connects */
 	connect: [connectInfo: ProviderConnectInfo];
 	/** Emitted when provider disconnects */
-	disconnect: [error: RpcError];
+	disconnect: [error: ProviderRpcError];
 	/** Emitted for custom messages */
 	message: [message: { type: string; data: unknown }];
 }

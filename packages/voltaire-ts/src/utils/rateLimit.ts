@@ -40,7 +40,7 @@ export function throttle<TArgs extends unknown[], TReturn>(
 	fn: (...args: TArgs) => TReturn,
 	wait: number,
 ): (...args: TArgs) => TReturn | undefined {
-	let lastCallTime = 0;
+	let lastCallTime = Number.NEGATIVE_INFINITY;
 	let lastResult: TReturn | undefined;
 
 	return (...args: TArgs): TReturn | undefined => {
@@ -98,8 +98,8 @@ export function debounce<TArgs extends unknown[], TReturn>(
 		}
 
 		timeoutId = setTimeout(() => {
-			fn(...args);
 			timeoutId = undefined;
+			fn(...args);
 		}, wait);
 	};
 
@@ -150,9 +150,20 @@ export class RateLimiter {
 		resolve: (value: unknown) => void;
 		reject: (error: unknown) => void;
 	}> = [];
+	private queueHead = 0;
 	private processing = false;
 
 	constructor(options: RateLimiterOptions) {
+		if (!Number.isFinite(options.maxRequests) || options.maxRequests <= 0) {
+			throw new RangeError(
+				`maxRequests must be a positive finite number, got ${options.maxRequests}`,
+			);
+		}
+		if (!Number.isFinite(options.interval) || options.interval <= 0) {
+			throw new RangeError(
+				`interval must be a positive finite number, got ${options.interval}`,
+			);
+		}
 		this.maxRequests = options.maxRequests;
 		this.interval = options.interval;
 		this.strategy = options.strategy ?? "queue";
@@ -161,56 +172,79 @@ export class RateLimiter {
 	}
 
 	/**
-	 * Refill tokens based on elapsed time
+	 * Refill tokens based on elapsed time while preserving fractional remainder.
 	 */
 	private refill(): void {
 		const now = Date.now();
 		const elapsed = now - this.lastRefill;
-		const tokensToAdd = (elapsed / this.interval) * this.maxRequests;
+		if (elapsed <= 0) return;
 
+		const tokensToAdd = Math.floor(
+			(elapsed / this.interval) * this.maxRequests,
+		);
 		if (tokensToAdd >= 1) {
-			this.tokens = Math.min(
-				this.maxRequests,
-				this.tokens + Math.floor(tokensToAdd),
-			);
-			this.lastRefill = now;
+			const nextTokens = Math.min(this.maxRequests, this.tokens + tokensToAdd);
+			this.tokens = nextTokens;
+			if (nextTokens >= this.maxRequests) {
+				this.lastRefill = now;
+			} else {
+				this.lastRefill += (tokensToAdd * this.interval) / this.maxRequests;
+			}
 		}
 	}
 
+	private dequeue():
+		| {
+				fn: () => Promise<unknown>;
+				resolve: (value: unknown) => void;
+				reject: (error: unknown) => void;
+		  }
+		| undefined {
+		if (this.queueHead >= this.queue.length) return undefined;
+		const item = this.queue[this.queueHead++];
+		if (this.queueHead > 64 && this.queueHead * 2 >= this.queue.length) {
+			this.queue = this.queue.slice(this.queueHead);
+			this.queueHead = 0;
+		}
+		return item;
+	}
+
 	/**
-	 * Process queued requests
+	 * Process queued requests concurrently up to available token budget.
 	 */
 	private async processQueue(): Promise<void> {
-		if (this.processing || this.queue.length === 0) {
+		if (this.processing || this.getQueueLength() === 0) {
 			return;
 		}
 
 		this.processing = true;
 
-		while (this.queue.length > 0) {
-			this.refill();
+		try {
+			while (this.getQueueLength() > 0) {
+				this.refill();
 
-			if (this.tokens < 1) {
-				// Wait for next refill
-				const waitTime = this.interval / this.maxRequests;
-				await new Promise((resolve) => setTimeout(resolve, waitTime));
-				continue;
+				if (this.tokens < 1) {
+					const msPerToken = this.interval / this.maxRequests;
+					const elapsed = Date.now() - this.lastRefill;
+					const waitTime = Math.max(1, Math.ceil(msPerToken - elapsed));
+					await new Promise((resolve) => setTimeout(resolve, waitTime));
+					continue;
+				}
+
+				const item = this.dequeue();
+				if (!item) break;
+
+				this.tokens--;
+				Promise.resolve()
+					.then(() => item.fn())
+					.then(item.resolve, item.reject);
 			}
-
-			const item = this.queue.shift();
-			if (!item) break;
-
-			this.tokens--;
-
-			try {
-				const result = await item.fn();
-				item.resolve(result);
-			} catch (error) {
-				item.reject(error);
+		} finally {
+			this.processing = false;
+			if (this.getQueueLength() > 0) {
+				void this.processQueue();
 			}
 		}
-
-		this.processing = false;
 	}
 
 	/**
@@ -224,20 +258,13 @@ export class RateLimiter {
 	async execute<T>(fn: () => Promise<T>): Promise<T> {
 		this.refill();
 
-		// If tokens available, execute immediately
-		if (this.tokens >= 1) {
+		// Preserve FIFO fairness: only bypass queue when nothing is already waiting
+		if (this.tokens >= 1 && this.getQueueLength() === 0) {
 			this.tokens--;
-			const result = await fn();
-
-			// Process queue if exists
-			if (this.queue.length > 0) {
-				this.processQueue();
-			}
-
-			return result;
+			return await fn();
 		}
 
-		// No tokens available - apply strategy
+		// No tokens available (or requests already queued) - apply strategy
 		switch (this.strategy) {
 			case "queue":
 				return new Promise<T>((resolve, reject) => {
@@ -246,7 +273,7 @@ export class RateLimiter {
 						resolve: resolve as (value: unknown) => void,
 						reject,
 					});
-					this.processQueue();
+					void this.processQueue();
 				});
 
 			case "reject":
@@ -286,13 +313,19 @@ export class RateLimiter {
 	 * Get queued request count
 	 */
 	getQueueLength(): number {
-		return this.queue.length;
+		return this.queue.length - this.queueHead;
 	}
 
 	/**
-	 * Clear all queued requests
+	 * Clear all queued requests and reject waiting callers
 	 */
 	clearQueue(): void {
+		const pending = this.queue.slice(this.queueHead);
 		this.queue = [];
+		this.queueHead = 0;
+		const err = new Error("Rate limiter queue cleared");
+		for (const item of pending) {
+			item.reject(err);
+		}
 	}
 }

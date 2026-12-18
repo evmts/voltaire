@@ -7,17 +7,21 @@
  * @module provider/WebSocketProvider
  */
 
+import { ProviderRpcError } from "./events/ProviderRpcError.js";
 import type { Provider } from "./Provider.js";
-import type {
-	ProviderEvent,
-	ProviderEventListener,
-	ProviderEventMap,
-	ProviderEvents,
-	RequestArguments,
-	RequestOptions,
-	Response,
-	RpcError,
+import {
+	type ProviderEvent,
+	type ProviderEventListener,
+	type ProviderEventMap,
+	type ProviderEvents,
+	ProviderRpcErrorCode,
+	type RequestArguments,
+	type RequestOptions,
+	type Response,
+	type RpcError,
 } from "./types.js";
+
+const MAX_SUBSCRIPTION_QUEUE = 10_000;
 
 interface JsonRpcResponseMessage {
 	id?: number;
@@ -72,12 +76,16 @@ export class WebSocketProvider implements Provider {
 	private url: string;
 	private protocols?: string | string[];
 	private ws: WebSocket | null = null;
+	private connectPromise: Promise<void> | null = null;
 	private requestId = 0;
 	private pending = new Map<
 		number,
 		(response: JsonRpcResponseMessage) => void
 	>();
-	private subscriptions = new Map<string, Set<(data: unknown) => void>>();
+	private subscriptions = new Map<
+		string,
+		Set<{ push: (data: unknown) => void; close: () => void }>
+	>();
 	private reconnect: boolean;
 	private reconnectDelay: number;
 	private maxReconnectAttempts: number;
@@ -111,93 +119,205 @@ export class WebSocketProvider implements Provider {
 	}
 
 	/**
-	 * Connect to WebSocket server
+	 * Fail and clear all pending requests (e.g., on close or disconnect).
+	 */
+	private failPendingRequests(message: string): void {
+		const callbacks = Array.from(this.pending.values());
+		this.pending.clear();
+		const error: RpcError = {
+			code: ProviderRpcErrorCode.Disconnected,
+			message,
+		};
+		for (const cb of callbacks) {
+			cb({ error });
+		}
+	}
+
+	/**
+	 * Close all active subscription generators on disconnect so consumers do not hang.
+	 */
+	private closeActiveSubscriptions(): void {
+		const groups = Array.from(this.subscriptions.values());
+		this.subscriptions.clear();
+		for (const group of groups) {
+			for (const sub of group) {
+				try {
+					sub.close();
+				} catch {
+					// Isolate subscriber cleanup errors
+				}
+			}
+		}
+	}
+
+	/**
+	 * Parse and dispatch an incoming WebSocket message safely.
+	 */
+	private handleMessage(rawData: unknown): void {
+		let message: JsonRpcIncomingMessage;
+		try {
+			const parsed = JSON.parse(String(rawData));
+			if (typeof parsed !== "object" || parsed === null) return;
+			message = parsed as JsonRpcIncomingMessage;
+		} catch {
+			return;
+		}
+
+		if (message.method === "eth_subscription" && message.params) {
+			if (
+				message.params.subscription === "chain_changed" &&
+				typeof message.params.result === "string"
+			) {
+				this.emit("chainChanged", message.params.result);
+				return;
+			}
+			if (
+				message.params.subscription === "accounts_changed" &&
+				Array.isArray(message.params.result)
+			) {
+				this.emit("accountsChanged", message.params.result as string[]);
+				return;
+			}
+			this.emit("message", {
+				type: "eth_subscription",
+				data: message.params,
+			});
+			const callbacks = this.subscriptions.get(message.params.subscription);
+			if (callbacks) {
+				for (const sub of callbacks) {
+					try {
+						sub.push(message.params.result);
+					} catch {
+						// Isolate throwing listener
+					}
+				}
+			}
+			return;
+		}
+
+		if (
+			message.method === "chainChanged" &&
+			typeof message.params === "string"
+		) {
+			this.emit("chainChanged", message.params);
+			return;
+		}
+		if (message.method === "accountsChanged" && Array.isArray(message.params)) {
+			this.emit("accountsChanged", message.params as string[]);
+			return;
+		}
+
+		if (message.id !== undefined) {
+			const callback = this.pending.get(message.id);
+			if (callback) {
+				this.pending.delete(message.id);
+				callback(message);
+			}
+		}
+	}
+
+	/**
+	 * Handle WebSocket close for the active socket only.
+	 */
+	private handleClose(socket: WebSocket): void {
+		if (this.ws !== socket) return;
+		this.ws = null;
+		this.isConnected = false;
+		this.failPendingRequests("WebSocket connection closed");
+		this.closeActiveSubscriptions();
+
+		this.emit(
+			"disconnect",
+			new ProviderRpcError(
+				ProviderRpcErrorCode.Disconnected,
+				"WebSocket connection closed",
+			),
+		);
+
+		if (
+			this.reconnect &&
+			(this.maxReconnectAttempts === 0 ||
+				this.reconnectAttempts < this.maxReconnectAttempts)
+		) {
+			this.reconnectAttempts++;
+			this.reconnectTimeout = setTimeout(() => {
+				this.connect().catch(() => {
+					// Reconnection failed, next close will retry if attempts remain
+				});
+			}, this.reconnectDelay);
+		}
+	}
+
+	/**
+	 * Connect to WebSocket server (deduplicates concurrent connect calls).
 	 */
 	async connect(): Promise<void> {
-		return new Promise((resolve, reject) => {
-			try {
-				this.ws = new WebSocket(this.url, this.protocols);
+		if (this.isConnected && this.ws) return;
+		if (this.connectPromise) return this.connectPromise;
 
-				this.ws.onopen = () => {
+		this.connectPromise = new Promise<void>((resolve, reject) => {
+			let settled = false;
+			try {
+				const socket = new WebSocket(this.url, this.protocols);
+				this.ws = socket;
+
+				socket.onopen = () => {
+					if (this.ws !== socket) return;
 					this.isConnected = true;
 					this.reconnectAttempts = 0;
 					if (this.reconnectTimeout) {
 						clearTimeout(this.reconnectTimeout);
 						this.reconnectTimeout = undefined;
 					}
-					// Emit connect event - need to get chainId
 					this._request<string>("eth_chainId")
 						.then((response) => {
 							if (response.result) {
 								this.emit("connect", { chainId: response.result });
 							}
 						})
-						.catch(() => {
-							// Ignore error, just don't emit connect event
-						});
-					resolve();
-				};
-
-				this.ws.onmessage = (event) => {
-					const message = JSON.parse(
-						String(event.data),
-					) as JsonRpcIncomingMessage;
-
-					// Handle subscription notifications
-					if (message.method === "eth_subscription" && message.params) {
-						const subscriptionId = message.params.subscription;
-						const callbacks = this.subscriptions.get(subscriptionId);
-						if (callbacks) {
-							for (const callback of callbacks) {
-								callback(message.params.result);
-							}
-						}
-						return;
-					}
-
-					// Handle RPC responses
-					if (message.id !== undefined) {
-						const callback = this.pending.get(message.id);
-						if (callback) {
-							callback(message);
-							this.pending.delete(message.id);
-						}
+						.catch(() => {});
+					if (!settled) {
+						settled = true;
+						resolve();
 					}
 				};
 
-				this.ws.onerror = (error) => {
-					if (!this.isConnected) {
+				socket.onmessage = (event) => {
+					if (this.ws !== socket) return;
+					this.handleMessage(event.data);
+				};
+
+				socket.onerror = (error) => {
+					if (this.ws !== socket) return;
+					if (!this.isConnected && !settled) {
+						settled = true;
 						reject(error);
 					}
 				};
 
-				this.ws.onclose = () => {
-					this.isConnected = false;
-
-					// Emit disconnect event
-					this.emit("disconnect", {
-						code: 4900,
-						message: "WebSocket connection closed",
-					});
-
-					// Attempt reconnection
-					if (
-						this.reconnect &&
-						(this.maxReconnectAttempts === 0 ||
-							this.reconnectAttempts < this.maxReconnectAttempts)
-					) {
-						this.reconnectAttempts++;
-						this.reconnectTimeout = setTimeout(() => {
-							this.connect().catch(() => {
-								// Reconnection failed, will try again
-							});
-						}, this.reconnectDelay);
+				socket.onclose = () => {
+					if (!settled) {
+						settled = true;
+						reject(
+							new ProviderRpcError(
+								ProviderRpcErrorCode.Disconnected,
+								"WebSocket closed before opening",
+							),
+						);
 					}
+					this.handleClose(socket);
 				};
 			} catch (error) {
-				reject(error);
+				if (!settled) {
+					settled = true;
+					reject(error);
+				}
 			}
+		}).finally(() => {
+			this.connectPromise = null;
 		});
+
+		return this.connectPromise;
 	}
 
 	/**
@@ -207,22 +327,40 @@ export class WebSocketProvider implements Provider {
 		this.reconnect = false;
 		if (this.reconnectTimeout) {
 			clearTimeout(this.reconnectTimeout);
+			this.reconnectTimeout = undefined;
 		}
-		if (this.ws) {
-			this.ws.close();
-			this.ws = null;
-		}
+		const wasActive = this.isConnected || this.ws !== null;
 		this.isConnected = false;
+		const socket = this.ws;
+		this.ws = null;
+		this.failPendingRequests("WebSocket disconnected");
+		this.closeActiveSubscriptions();
+		if (socket) {
+			socket.close();
+		}
+		if (wasActive) {
+			this.emit(
+				"disconnect",
+				new ProviderRpcError(
+					ProviderRpcErrorCode.Disconnected,
+					"WebSocket disconnected",
+				),
+			);
+		}
 	}
 
 	/**
 	 * EIP-1193 request method (public interface)
-	 * Submits JSON-RPC request and returns result or throws RpcError
+	 * Submits JSON-RPC request and returns result or throws ProviderRpcError
 	 */
 	async request(args: RequestArguments): Promise<unknown> {
 		const response = await this._request(args.method, args.params);
 		if (response.error) {
-			throw response.error;
+			throw new ProviderRpcError(
+				response.error.code,
+				response.error.message,
+				response.error.data,
+			);
 		}
 		return response.result;
 	}
@@ -232,13 +370,13 @@ export class WebSocketProvider implements Provider {
 	 */
 	private async _request<T>(
 		method: string,
-		params: readonly unknown[] | object = [],
+		params: unknown = [],
 		options?: RequestOptions,
 	): Promise<Response<T>> {
 		if (!this.isConnected || !this.ws) {
 			return {
 				error: {
-					code: -32603,
+					code: ProviderRpcErrorCode.Disconnected,
 					message: "WebSocket not connected",
 				},
 			};
@@ -267,7 +405,6 @@ export class WebSocketProvider implements Provider {
 
 			this.pending.set(id, (response) => {
 				clearTimeout(timeoutId);
-
 				if (response.error) {
 					resolve({ error: response.error });
 				} else {
@@ -275,7 +412,21 @@ export class WebSocketProvider implements Provider {
 				}
 			});
 
-			this.ws?.send(request);
+			try {
+				this.ws?.send(request);
+			} catch (err) {
+				clearTimeout(timeoutId);
+				this.pending.delete(id);
+				resolve({
+					error: {
+						code: ProviderRpcErrorCode.Disconnected,
+						message:
+							err instanceof Error
+								? err.message
+								: "Failed to send WebSocket message",
+					},
+				});
+			}
 		});
 	}
 
@@ -842,147 +993,84 @@ export class WebSocketProvider implements Provider {
 	// Events (Native WebSocket subscriptions)
 	// ============================================================================
 
+	/**
+	 * Create a bounded O(1)-dequeue async generator backed by eth_subscribe.
+	 */
+	private async *createSubscriptionStream(
+		method: string,
+		params: readonly unknown[] = [],
+	): AsyncGenerator<unknown, void, unknown> {
+		const subscriptionId = await this.subscribe(method, params);
+		const queue: unknown[] = [];
+		let head = 0;
+		let closed = false;
+		let wake: (() => void) | null = null;
+
+		const entry = {
+			push: (data: unknown) => {
+				if (closed) return;
+				if (queue.length - head >= MAX_SUBSCRIPTION_QUEUE) {
+					head++;
+				}
+				queue.push(data);
+				if (wake) {
+					const fn = wake;
+					wake = null;
+					fn();
+				}
+			},
+			close: () => {
+				closed = true;
+				if (wake) {
+					const fn = wake;
+					wake = null;
+					fn();
+				}
+			},
+		};
+
+		let set = this.subscriptions.get(subscriptionId);
+		if (!set) {
+			set = new Set();
+			this.subscriptions.set(subscriptionId, set);
+		}
+		set.add(entry);
+
+		try {
+			while (true) {
+				if (head < queue.length) {
+					const item = queue[head++];
+					if (head > 64 && head * 2 >= queue.length) {
+						queue.splice(0, head);
+						head = 0;
+					}
+					yield item;
+				} else if (closed) {
+					return;
+				} else {
+					await new Promise<void>((r) => {
+						wake = r;
+					});
+				}
+			}
+		} finally {
+			closed = true;
+			set.delete(entry);
+			if (set.size === 0) {
+				this.subscriptions.delete(subscriptionId);
+				if (this.isConnected) {
+					await this.unsubscribe(subscriptionId).catch(() => {});
+				}
+			}
+		}
+	}
+
 	events: ProviderEvents = {
-		newHeads: async function* (this: WebSocketProvider) {
-			const subscriptionId = await this.subscribe("newHeads");
-			const queue: unknown[] = [];
-			let resolve: ((value: unknown) => void) | null = null;
-
-			const callback = (data: unknown) => {
-				if (resolve) {
-					resolve(data);
-					resolve = null;
-				} else {
-					queue.push(data);
-				}
-			};
-
-			if (!this.subscriptions.has(subscriptionId)) {
-				this.subscriptions.set(subscriptionId, new Set());
-			}
-			this.subscriptions.get(subscriptionId)?.add(callback);
-
-			try {
-				while (true) {
-					if (queue.length > 0) {
-						yield queue.shift();
-					} else {
-						yield await new Promise((r) => {
-							resolve = r;
-						});
-					}
-				}
-			} finally {
-				await this.unsubscribe(subscriptionId);
-			}
-		}.bind(this),
-
-		logs: async function* (
-			this: WebSocketProvider,
-			params?: Record<string, unknown>,
-		) {
-			const subscriptionId = await this.subscribe(
-				"logs",
-				params ? [params] : [],
-			);
-			const queue: unknown[] = [];
-			let resolve: ((value: unknown) => void) | null = null;
-
-			const callback = (data: unknown) => {
-				if (resolve) {
-					resolve(data);
-					resolve = null;
-				} else {
-					queue.push(data);
-				}
-			};
-
-			if (!this.subscriptions.has(subscriptionId)) {
-				this.subscriptions.set(subscriptionId, new Set());
-			}
-			this.subscriptions.get(subscriptionId)?.add(callback);
-
-			try {
-				while (true) {
-					if (queue.length > 0) {
-						yield queue.shift();
-					} else {
-						yield await new Promise((r) => {
-							resolve = r;
-						});
-					}
-				}
-			} finally {
-				await this.unsubscribe(subscriptionId);
-			}
-		}.bind(this),
-
-		newPendingTransactions: async function* (this: WebSocketProvider) {
-			const subscriptionId = await this.subscribe("newPendingTransactions");
-			const queue: unknown[] = [];
-			let resolve: ((value: unknown) => void) | null = null;
-
-			const callback = (data: unknown) => {
-				if (resolve) {
-					resolve(data);
-					resolve = null;
-				} else {
-					queue.push(data);
-				}
-			};
-
-			if (!this.subscriptions.has(subscriptionId)) {
-				this.subscriptions.set(subscriptionId, new Set());
-			}
-			this.subscriptions.get(subscriptionId)?.add(callback);
-
-			try {
-				while (true) {
-					if (queue.length > 0) {
-						yield queue.shift();
-					} else {
-						yield await new Promise((r) => {
-							resolve = r;
-						});
-					}
-				}
-			} finally {
-				await this.unsubscribe(subscriptionId);
-			}
-		}.bind(this),
-
-		syncing: async function* (this: WebSocketProvider) {
-			const subscriptionId = await this.subscribe("syncing");
-			const queue: unknown[] = [];
-			let resolve: ((value: unknown) => void) | null = null;
-
-			const callback = (data: unknown) => {
-				if (resolve) {
-					resolve(data);
-					resolve = null;
-				} else {
-					queue.push(data);
-				}
-			};
-
-			if (!this.subscriptions.has(subscriptionId)) {
-				this.subscriptions.set(subscriptionId, new Set());
-			}
-			this.subscriptions.get(subscriptionId)?.add(callback);
-
-			try {
-				while (true) {
-					if (queue.length > 0) {
-						yield queue.shift();
-					} else {
-						yield await new Promise((r) => {
-							resolve = r;
-						});
-					}
-				}
-			} finally {
-				await this.unsubscribe(subscriptionId);
-			}
-		}.bind(this),
+		newHeads: () => this.createSubscriptionStream("newHeads"),
+		logs: (params?: Record<string, unknown>) =>
+			this.createSubscriptionStream("logs", params ? [params] : []),
+		newPendingTransactions: () =>
+			this.createSubscriptionStream("newPendingTransactions"),
+		syncing: () => this.createSubscriptionStream("syncing"),
 	};
 }

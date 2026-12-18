@@ -1,8 +1,11 @@
+import { sleep as utilsSleep } from "../utils/timeout.js";
+
 /**
- * Sleep for specified milliseconds
+ * Sleep for specified milliseconds with optional AbortSignal cancellation
  * @param {number} ms
+ * @param {AbortSignal} [signal]
  * @returns {Promise<void>}
  */
-export function sleep(ms) {
-	return new Promise((resolve) => setTimeout(resolve, ms));
+export function sleep(ms, signal) {
+	return utilsSleep(ms, signal);
 }

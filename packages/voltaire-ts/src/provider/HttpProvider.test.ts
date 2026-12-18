@@ -3,28 +3,25 @@
  *
  * Tests HttpProvider implementation:
  * - request() method instead of individual methods
- * - Throws errors instead of returning Response<T> unions
+ * - Throws ProviderRpcError instead of returning Response<T> unions
  * - EventEmitter pattern
  * - EIP-1193 error codes
- *
- * NOTE: These tests are currently SKIPPED as they test the future EIP-1193
- * compliant interface. Current HttpProvider uses individual methods and
- * Response<T> unions. These tests will be enabled when the implementation
- * is migrated to EIP-1193.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ProviderRpcError } from "./events/ProviderRpcError.js";
 import { HttpProvider } from "./HttpProvider.js";
 
-describe.skip("HttpProvider - EIP-1193 (Future Implementation)", () => {
+describe("HttpProvider - EIP-1193", () => {
 	let provider: HttpProvider;
 	const mockUrl = "http://localhost:8545";
 
 	beforeEach(() => {
-		provider = new HttpProvider(mockUrl);
+		provider = new HttpProvider({ url: mockUrl, retry: 1, retryDelay: 0 });
 	});
 
 	afterEach(() => {
+		vi.unstubAllGlobals();
 		vi.restoreAllMocks();
 	});
 
@@ -307,7 +304,8 @@ describe.skip("HttpProvider - EIP-1193 (Future Implementation)", () => {
 		it("applies custom timeout", async () => {
 			const p = new HttpProvider({
 				url: mockUrl,
-				timeout: 100,
+				timeout: 30,
+				retry: 0,
 			});
 
 			const mockFetch = vi.fn(
@@ -317,15 +315,17 @@ describe.skip("HttpProvider - EIP-1193 (Future Implementation)", () => {
 							() =>
 								resolve({
 									ok: true,
-									json: async () => ({ result: "0x1" }),
+									json: async () => ({ jsonrpc: "2.0", id: 1, result: "0x1" }),
 								}),
-							200,
+							120,
 						),
 					),
 			);
-			global.fetch = mockFetch;
+			vi.stubGlobal("fetch", mockFetch);
 
-			await expect(p.request({ method: "eth_chainId" })).rejects.toThrow();
+			await expect(p.request({ method: "eth_chainId" })).rejects.toBeInstanceOf(
+				ProviderRpcError,
+			);
 		});
 
 		it("applies custom headers", async () => {
@@ -353,23 +353,39 @@ describe.skip("HttpProvider - EIP-1193 (Future Implementation)", () => {
 		});
 	});
 
-	describe("Batch Requests", () => {
-		it("supports batch request via request() with array", async () => {
-			const mockFetch = vi.fn().mockResolvedValue({
-				ok: true,
-				json: async () => [
-					{ jsonrpc: "2.0", id: 1, result: "0x1234" },
-					{ jsonrpc: "2.0", id: 2, result: "0x1" },
-				],
+	describe("Concurrent Requests & Response Validation", () => {
+		it("correlates concurrent request IDs independently", async () => {
+			const mockFetch = vi.fn(async (_url: string, init?: RequestInit) => {
+				const parsed = JSON.parse(String(init?.body));
+				const result = parsed.method === "eth_blockNumber" ? "0x1234" : "0x1";
+				return {
+					ok: true,
+					json: async () => ({ jsonrpc: "2.0", id: parsed.id, result }),
+				};
 			});
-			global.fetch = mockFetch;
+			vi.stubGlobal("fetch", mockFetch);
 
 			const results = await Promise.all([
 				provider.request({ method: "eth_blockNumber" }),
 				provider.request({ method: "eth_chainId" }),
 			]);
 
-			expect(results).toHaveLength(2);
+			expect(results).toEqual(["0x1234", "0x1"]);
+		});
+
+		it("rejects mismatched JSON-RPC response IDs", async () => {
+			const mockFetch = vi.fn().mockResolvedValue({
+				ok: true,
+				json: async () => ({ jsonrpc: "2.0", id: 999, result: "0x1" }),
+			});
+			vi.stubGlobal("fetch", mockFetch);
+
+			await expect(
+				provider.request({ method: "eth_chainId" }),
+			).rejects.toMatchObject({
+				code: -32603,
+				message: "Invalid JSON-RPC response format",
+			});
 		});
 	});
 
@@ -389,19 +405,22 @@ describe.skip("HttpProvider - EIP-1193 (Future Implementation)", () => {
 			];
 
 			for (const method of methods) {
-				const mockFetch = vi.fn().mockResolvedValue({
-					ok: true,
-					json: async () => ({
-						jsonrpc: "2.0",
-						id: 1,
-						result: "0x0",
-					}),
+				const mockFetch = vi.fn(async (_url: string, init?: RequestInit) => {
+					const parsed = JSON.parse(String(init?.body));
+					return {
+						ok: true,
+						json: async () => ({
+							jsonrpc: "2.0",
+							id: parsed.id,
+							result: "0x0",
+						}),
+					};
 				});
-				global.fetch = mockFetch;
+				vi.stubGlobal("fetch", mockFetch);
 
 				await provider.request({ method });
 
-				const body = JSON.parse(mockFetch.mock.calls[0][1].body);
+				const body = JSON.parse(String(mockFetch.mock.calls[0]?.[1]?.body));
 				expect(body.method).toBe(method);
 			}
 		});

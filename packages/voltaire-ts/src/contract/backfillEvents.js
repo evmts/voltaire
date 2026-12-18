@@ -12,6 +12,23 @@ const DEFAULT_MIN_CHUNK_SIZE = 10;
 const SUCCESS_STREAK_THRESHOLD = 5;
 const CHUNK_INCREASE_FACTOR = 1.25;
 const CHUNK_DECREASE_FACTOR = 0.5;
+const MAX_SEEN_LOGS = 50_000;
+
+/**
+ * Record key in bounded FIFO dedup set so long historical backfills stay O(1) memory.
+ * @param {Set<string>} seen
+ * @param {string} key
+ * @returns {boolean} true if already seen
+ */
+function markSeen(seen, key) {
+	if (seen.has(key)) return true;
+	seen.add(key);
+	if (seen.size > MAX_SEEN_LOGS) {
+		const oldest = seen.values().next().value;
+		if (oldest !== undefined) seen.delete(oldest);
+	}
+	return false;
+}
 
 /**
  * @typedef {import('./EventStreamType.js').BackfillOptions} BackfillOptions
@@ -28,9 +45,7 @@ const CHUNK_DECREASE_FACTOR = 0.5;
  */
 
 /**
- * Backfill historical events within a block range.
- *
- * Uses dynamic chunking to handle large ranges efficiently.
+ * Backfill historical events within a block range using dynamic chunking.
  *
  * @template {import('../primitives/Abi/event/EventType.js').EventType} TEvent
  * @param {BackfillContext} context
@@ -38,10 +53,11 @@ const CHUNK_DECREASE_FACTOR = 0.5;
  * @param {bigint} [knownHead] Head already observed by a watcher
  * @returns {AsyncGenerator<import('./EventStreamType.js').EventStreamResult<TEvent>>}
  */
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: streaming logic
 export async function* backfillEvents(context, backfillOptions, knownHead) {
 	const { provider, addressHex, topicsHex, decodeLog, getLogKey } = context;
 	const { fromBlock, toBlock, signal, retry } = backfillOptions;
+	if (signal?.aborted) throw new EventStreamAbortedError();
+
 	let chunkSize = backfillOptions.chunkSize ?? DEFAULT_CHUNK_SIZE;
 	const minChunkSize = backfillOptions.minChunkSize ?? DEFAULT_MIN_CHUNK_SIZE;
 	if (
@@ -50,8 +66,7 @@ export async function* backfillEvents(context, backfillOptions, knownHead) {
 		throw new RangeError("Chunk sizes must be positive safe integers");
 	}
 	const maxChunkSize = Math.min(chunkSize * 2, Number.MAX_SAFE_INTEGER);
-
-	// Track seen logs for deduplication
+	/** @type {Set<string>} */
 	const seen = new Set();
 	let successStreak = 0;
 	let currentFrom = fromBlock;
@@ -63,19 +78,12 @@ export async function* backfillEvents(context, backfillOptions, knownHead) {
 				await provider.request({ method: "eth_blockNumber" })
 			),
 		);
-
 	const fetchContext = { provider, addressHex, topicsHex };
 
 	while (currentFrom <= toBlock) {
-		// Check abort at start of each iteration
-		if (signal?.aborted) {
-			throw new EventStreamAbortedError();
-		}
-
-		const currentTo =
-			currentFrom + BigInt(chunkSize) - 1n > toBlock
-				? toBlock
-				: currentFrom + BigInt(chunkSize) - 1n;
+		if (signal?.aborted) throw new EventStreamAbortedError();
+		const chunkEnd = currentFrom + BigInt(chunkSize) - 1n;
+		const currentTo = chunkEnd > toBlock ? toBlock : chunkEnd;
 
 		const { logs, shouldReduceChunk } = await fetchLogsWithRetry(
 			fetchContext,
@@ -87,7 +95,6 @@ export async function* backfillEvents(context, backfillOptions, knownHead) {
 		);
 
 		if (shouldReduceChunk) {
-			// Reduce chunk size and retry same range
 			chunkSize = Math.max(
 				Math.floor(
 					Number(currentTo - currentFrom + 1n) * CHUNK_DECREASE_FACTOR,
@@ -98,7 +105,6 @@ export async function* backfillEvents(context, backfillOptions, knownHead) {
 			continue;
 		}
 
-		// Success - maybe increase chunk size
 		successStreak++;
 		if (successStreak >= SUCCESS_STREAK_THRESHOLD) {
 			chunkSize = Math.min(
@@ -108,23 +114,14 @@ export async function* backfillEvents(context, backfillOptions, knownHead) {
 			successStreak = 0;
 		}
 
-		// Yield logs with deduplication
 		for (const log of logs) {
-			const key = getLogKey(log);
-			if (seen.has(key)) continue;
-			seen.add(key);
-
+			if (markSeen(seen, getLogKey(log))) continue;
 			yield {
 				log: decodeLog(log),
-				metadata: {
-					chainHead,
-					fromBlock: currentFrom,
-					toBlock: currentTo,
-				},
+				metadata: { chainHead, fromBlock: currentFrom, toBlock: currentTo },
 			};
 		}
 
-		// Move to next chunk
 		currentFrom = currentTo + 1n;
 	}
 }

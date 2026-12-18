@@ -29,8 +29,8 @@ export function from(codeOrError, message, data) {
 	if (typeof codeOrError === "object" && codeOrError !== null) {
 		/** @type {*} */
 		const error = codeOrError;
-		if (typeof error.code !== "number") {
-			throw new TypeError("Error code must be a number");
+		if (typeof error.code !== "number" || !Number.isInteger(error.code)) {
+			throw new TypeError("Error code must be an integer");
 		}
 		if (typeof error.message !== "string") {
 			throw new TypeError("Error message must be a string");
@@ -43,8 +43,8 @@ export function from(codeOrError, message, data) {
 	}
 
 	// Otherwise construct from code and message
-	if (typeof codeOrError !== "number") {
-		throw new TypeError("Error code must be a number");
+	if (typeof codeOrError !== "number" || !Number.isInteger(codeOrError)) {
+		throw new TypeError("Error code must be an integer");
 	}
 	if (typeof message !== "string") {
 		throw new TypeError("Error message must be a string");

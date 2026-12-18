@@ -232,6 +232,10 @@ type ForkRequest = {
 export class StateManager {
 	private handle: bigint;
 	private forkBackendHandle: bigint | null = null;
+	private destroyed = false;
+	private forkProcessingPromise: Promise<void> | null = null;
+	private readonly textEncoder = new TextEncoder();
+	private readonly textDecoder = new TextDecoder();
 	private ffi: StateManagerFFIExports;
 	private rpcClient: RpcClient | null = null;
 	private rpcProvider: Provider | null = null;
@@ -282,12 +286,21 @@ export class StateManager {
 	}
 
 	/**
-	 * Cleanup resources
+	 * Cleanup resources (idempotent; prevents double-free)
 	 */
 	destroy(): void {
+		if (this.destroyed) return;
+		this.destroyed = true;
 		this.ffi.state_manager_destroy(this.handle);
 		if (this.forkBackendHandle) {
 			this.ffi.fork_backend_destroy(this.forkBackendHandle);
+			this.forkBackendHandle = null;
+		}
+	}
+
+	private assertActive(): void {
+		if (this.destroyed) {
+			throw new Error("StateManager has been destroyed");
 		}
 	}
 
@@ -296,39 +309,59 @@ export class StateManager {
 	 * Workaround for Bun FFI cstring bug in 1.2.20
 	 */
 	private encodeCString(str: string): Uint8Array {
-		return new TextEncoder().encode(`${str}\0`);
+		this.assertActive();
+		return this.textEncoder.encode(`${str}\0`);
+	}
+
+	private decodeCString(buffer: Uint8Array): string {
+		const nullIndex = buffer.indexOf(0);
+		return this.textDecoder.decode(
+			nullIndex === -1 ? buffer : buffer.subarray(0, nullIndex),
+		);
 	}
 
 	private async processForkRequests(): Promise<void> {
-		if (!this.forkBackendHandle) return;
-
-		const decoder = new TextDecoder();
-		const encoder = new TextEncoder();
-		const buffers = this.createForkRequestBuffers();
-
-		for (let i = 0; i < 1000; i++) {
-			const request = this.readForkRequest(decoder, buffers);
-			if (!request) return;
-
-			const response = await this.executeForkRequest(
-				request.method,
-				request.params,
-			);
-			const responseBytes = encoder.encode(JSON.stringify(response));
-
-			const continueResult = this.ffi.fork_backend_continue(
-				this.forkBackendHandle,
-				request.requestId,
-				responseBytes,
-				responseBytes.length,
-			);
-
-			if (continueResult !== STATE_MANAGER_SUCCESS) {
-				throw new Error(`fork_backend_continue failed: ${continueResult}`);
-			}
+		if (!this.forkBackendHandle || this.destroyed) return;
+		if (this.forkProcessingPromise) {
+			return this.forkProcessingPromise;
 		}
 
-		throw new Error("Exceeded fork request processing limit");
+		const run = (async () => {
+			const buffers = this.createForkRequestBuffers();
+			for (let i = 0; i < 1000; i++) {
+				this.assertActive();
+				const request = this.readForkRequest(this.textDecoder, buffers);
+				if (!request) return;
+
+				const response = await this.executeForkRequest(
+					request.method,
+					request.params,
+				);
+				const responseBytes = this.textEncoder.encode(JSON.stringify(response));
+
+				const continueResult = this.ffi.fork_backend_continue(
+					this.forkBackendHandle!,
+					request.requestId,
+					responseBytes,
+					responseBytes.length,
+				);
+
+				if (continueResult !== STATE_MANAGER_SUCCESS) {
+					throw new Error(`fork_backend_continue failed: ${continueResult}`);
+				}
+			}
+
+			throw new Error("Exceeded fork request processing limit");
+		})();
+
+		this.forkProcessingPromise = run;
+		try {
+			await run;
+		} finally {
+			if (this.forkProcessingPromise === run) {
+				this.forkProcessingPromise = null;
+			}
+		}
 	}
 
 	private createForkRequestBuffers(): ForkRequestBuffers {
@@ -459,11 +492,7 @@ export class StateManager {
 			);
 
 			if (result === STATE_MANAGER_SUCCESS) {
-				const nullIndex = buffer.indexOf(0);
-				const hexString = new TextDecoder().decode(
-					buffer.subarray(0, nullIndex),
-				);
-				return BigInt(hexString);
+				return BigInt(this.decodeCString(buffer));
 			}
 
 			if (result === STATE_MANAGER_ERROR_RPC_PENDING) {
@@ -560,8 +589,7 @@ export class StateManager {
 			);
 
 			if (result === STATE_MANAGER_SUCCESS) {
-				const nullIndex = buffer.indexOf(0);
-				return new TextDecoder().decode(buffer.subarray(0, nullIndex)) as Hex;
+				return this.decodeCString(buffer) as Hex;
 			}
 
 			if (result === STATE_MANAGER_ERROR_RPC_PENDING) {

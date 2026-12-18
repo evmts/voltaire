@@ -14,11 +14,13 @@ import type { BrandedHost } from "../evm/Host/HostType.js";
 import type { AddressType } from "../primitives/Address/AddressType.js";
 import { Address } from "../primitives/Address/index.js";
 import * as Hex from "../primitives/Hex/index.js";
+import { ProviderRpcError } from "./events/ProviderRpcError.js";
 import type { Provider } from "./Provider.js";
-import type {
-	ProviderEvent,
-	ProviderEventMap,
-	RequestArguments,
+import {
+	type ProviderEvent,
+	type ProviderEventMap,
+	ProviderRpcErrorCode,
+	type RequestArguments,
 } from "./types.js";
 
 interface RpcCallParams {
@@ -82,10 +84,30 @@ class EvmBackedProvider implements Provider {
 		return this;
 	}
 
-	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: RPC switch inherently needs many branches
+	private handleCall(tx: RpcCallParams): string {
+		const to = tx.to?.toLowerCase();
+		const data = tx.data ?? "0x";
+		const gas = tx.gas ? BigInt(tx.gas) : 30_000_000n;
+		if (!to) return "0x";
+		const toAddr = Address(to) as AddressType;
+		const code = this.host.getCode(toAddr);
+		if (!code || code.length === 0) return "0x";
+		const frame = Frame({
+			bytecode: code,
+			gas,
+			caller: Address(
+				tx.from ?? "0x0000000000000000000000000000000000000000",
+			) as AddressType,
+			address: toAddr,
+			value: tx.value ? BigInt(tx.value) : 0n,
+			calldata: Hex.toBytes(data as `0x${string}`),
+			isStatic: true,
+		});
+		return Hex.fromBytes(frame.output);
+	}
+
 	async request(args: RequestArguments): Promise<unknown> {
 		if (Array.isArray(args)) {
-			// Batch support (best-effort): execute sequentially
 			const batch = args as unknown as RequestArguments[];
 			return Promise.all(batch.map((a) => this.request(a)));
 		}
@@ -93,7 +115,6 @@ class EvmBackedProvider implements Provider {
 		const { method, params = [] } = args;
 		const paramList = Array.isArray(params) ? params : [];
 		switch (method) {
-			// Chain/meta
 			case "eth_chainId":
 				return `0x${this.chainId.toString(16)}`;
 			case "net_version":
@@ -104,68 +125,28 @@ class EvmBackedProvider implements Provider {
 				return `0x${this.blockNumber.toString(16)}`;
 			case "eth_coinbase":
 				return this.coinbase;
-
-			// Basic reads via Host
 			case "eth_getBalance": {
-				const [addrHex] = paramList as [string, string?];
-				const addr = Address(addrHex) as AddressType;
-				const bal = this.host.getBalance(addr);
-				return `0x${bal.toString(16)}`;
+				const addr = Address(paramList[0] as string) as AddressType;
+				return `0x${this.host.getBalance(addr).toString(16)}`;
 			}
 			case "eth_getCode": {
-				const [addrHex] = paramList as [string, string?];
-				const addr = Address(addrHex) as AddressType;
-				const code = this.host.getCode(addr);
-				return Hex.fromBytes(code);
+				const addr = Address(paramList[0] as string) as AddressType;
+				return Hex.fromBytes(this.host.getCode(addr));
 			}
 			case "eth_getTransactionCount": {
-				const [addrHex] = paramList as [string, string?];
-				const addr = Address(addrHex) as AddressType;
-				const nonce = this.host.getNonce(addr);
-				return `0x${BigInt(nonce).toString(16)}`;
+				const addr = Address(paramList[0] as string) as AddressType;
+				return `0x${BigInt(this.host.getNonce(addr)).toString(16)}`;
 			}
-
-			// Calls (simplified: prepare frame and return default output)
-			case "eth_call": {
-				const [tx] = paramList as [RpcCallParams, string?];
-				const to = tx.to?.toLowerCase();
-				const data = tx.data ?? "0x";
-				const gas = tx.gas ? BigInt(tx.gas) : 30_000_000n;
-				if (!to) return "0x"; // create not supported here
-				const toAddr = Address(to) as AddressType;
-				const code = this.host.getCode(toAddr);
-				if (!code || code.length === 0) return "0x";
-				const frame = Frame({
-					bytecode: code,
-					gas,
-					caller: Address(
-						tx.from ?? "0x0000000000000000000000000000000000000000",
-					) as AddressType,
-					address: toAddr,
-					value: tx.value ? BigInt(tx.value) : 0n,
-					calldata: Hex.toBytes(data as `0x${string}`),
-					isStatic: true,
-				});
-				// Full opcode execution engine integration is pending; return empty output
-				return Hex.fromBytes(frame.output);
-			}
-
-			// Gas
+			case "eth_call":
+				return this.handleCall(paramList[0] as RpcCallParams);
 			case "eth_estimateGas": {
-				const [tx] = paramList as [RpcCallParams?];
-				const data = tx?.data ?? "0x";
-				const base = 21_000n;
-				const dataGas = BigInt(((data.length - 2) / 2) * 16);
-				return `0x${(base + dataGas).toString(16)}`;
+				const data = (paramList[0] as RpcCallParams | undefined)?.data ?? "0x";
+				const dataGas = BigInt(Math.max(0, (data.length - 2) / 2) * 16);
+				return `0x${(21_000n + dataGas).toString(16)}`;
 			}
-
-			// Mining hooks (no-op, monotonic block increment)
-			case "evm_mine": {
+			case "evm_mine":
 				this.blockNumber += 1n;
 				return "0x0";
-			}
-
-			// Hardhat/Anvil compatible reset (no-op; wiring to fork can be added)
 			case "hardhat_reset": {
 				const [config] = paramList as [
 					{ forking?: { jsonRpcUrl?: string; blockNumber?: number } }?,
@@ -176,9 +157,11 @@ class EvmBackedProvider implements Provider {
 				}
 				return true;
 			}
-
 			default:
-				throw new Error(`Provider.fromEvm: Unsupported method ${method}`);
+				throw new ProviderRpcError(
+					ProviderRpcErrorCode.UnsupportedMethod,
+					`Provider.fromEvm: Unsupported method ${method}`,
+				);
 		}
 	}
 }

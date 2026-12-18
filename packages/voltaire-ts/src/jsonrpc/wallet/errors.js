@@ -4,9 +4,9 @@
 export const WalletErrorCode = {
 	/** User rejected the request */
 	USER_REJECTED: 4001,
-	/** Requested method not supported */
-	UNAUTHORIZED: 4100,
 	/** Provider not authorized for requested method */
+	UNAUTHORIZED: 4100,
+	/** Requested method not supported */
 	UNSUPPORTED_METHOD: 4200,
 	/** Provider disconnected from all chains */
 	DISCONNECTED: 4900,

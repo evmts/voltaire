@@ -4,10 +4,12 @@
  * @module transaction/errors
  */
 
+import { StreamAbortedError } from "../stream/errors.js";
+
 /**
  * Error thrown when transaction stream is aborted
  */
-export class TransactionStreamAbortedError extends Error {
+export class TransactionStreamAbortedError extends StreamAbortedError {
 	override readonly name = "TransactionStreamAbortedError";
 
 	constructor(message = "Transaction stream aborted") {

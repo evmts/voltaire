@@ -92,7 +92,11 @@ export async function fetchLogsWithRetry(
 				throw error;
 			}
 
-			await sleep(delay);
+			try {
+				await sleep(delay, signal);
+			} catch {
+				throw new EventStreamAbortedError();
+			}
 			delay = Math.min(delay * 2, maxDelay);
 		}
 	}

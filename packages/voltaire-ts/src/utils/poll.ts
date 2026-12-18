@@ -8,13 +8,14 @@
  * @module utils/poll
  */
 
+import { sleep, TimeoutError, withTimeout } from "./timeout.js";
 import type { PollOptions } from "./types.js";
 
 /**
  * Default polling configuration
  */
 const DEFAULT_POLL_OPTIONS: Required<
-	Omit<PollOptions<unknown>, "validate" | "onPoll">
+	Omit<PollOptions<unknown>, "validate" | "onPoll" | "signal">
 > = {
 	interval: 1000,
 	timeout: 60000,
@@ -22,16 +23,6 @@ const DEFAULT_POLL_OPTIONS: Required<
 	backoffFactor: 1.5,
 	maxInterval: 10000,
 };
-
-/**
- * Sleep for specified duration
- *
- * @param ms - Milliseconds to sleep
- * @returns Promise that resolves after delay
- */
-function sleep(ms: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 /**
  * Poll an async operation until it succeeds or times out
@@ -93,32 +84,54 @@ export async function poll<T>(
 	const startTime = Date.now();
 	let attempt = 0;
 	let currentInterval = config.interval;
+	let lastError: unknown;
 
 	while (true) {
+		if (config.signal?.aborted) {
+			throw new Error("Operation aborted");
+		}
+
 		// Check timeout
-		const elapsed = Date.now() - startTime;
-		if (elapsed >= config.timeout) {
-			throw new Error(`Polling timeout after ${config.timeout}ms`);
+		const remainingBeforeAttempt = config.timeout - (Date.now() - startTime);
+		if (remainingBeforeAttempt <= 0) {
+			throw new Error(
+				`Polling timeout after ${config.timeout}ms`,
+				lastError !== undefined ? { cause: lastError } : undefined,
+			);
 		}
 
 		try {
-			// Execute polling function
-			const result = await fn();
+			// Bound each poll invocation by the remaining timeout and AbortSignal
+			const result = await withTimeout(fn(), {
+				ms: remainingBeforeAttempt,
+				message: `Polling timeout after ${config.timeout}ms`,
+				signal: config.signal,
+			});
 
 			// Notify about poll
 			if (config.onPoll) {
 				config.onPoll(result, attempt);
 			}
 
-			// Check if result is valid
-			const isValid = config.validate ? config.validate(result) : !!result;
+			// Check if result is valid (allow 0, 0n, "" unless caller supplies validate)
+			const isValid = config.validate
+				? config.validate(result)
+				: result !== null && result !== undefined && result !== false;
 
 			if (isValid) {
 				return result;
 			}
-		} catch (_error) {
-			// Continue polling on errors (operation may not be ready yet)
-			// Errors will be thrown if timeout is reached
+		} catch (error) {
+			if (config.signal?.aborted) {
+				throw error;
+			}
+			if (error instanceof TimeoutError) {
+				throw new Error(
+					`Polling timeout after ${config.timeout}ms`,
+					lastError !== undefined ? { cause: lastError } : undefined,
+				);
+			}
+			lastError = error;
 		}
 
 		// Wait before next poll
@@ -126,7 +139,7 @@ export async function poll<T>(
 		const waitTime = Math.min(currentInterval, remainingTime);
 
 		if (waitTime > 0) {
-			await sleep(waitTime);
+			await sleep(waitTime, config.signal);
 		}
 
 		// Apply backoff for next iteration

@@ -9,6 +9,45 @@ import { EventStreamAbortedError } from "../stream/errors.js";
 import { backfillEvents } from "./backfillEvents.js";
 
 const DEFAULT_POLLING_INTERVAL = 1000;
+const DEFAULT_MAX_RETRIES = 3;
+const DEFAULT_INITIAL_DELAY = 1000;
+const DEFAULT_MAX_DELAY = 30000;
+
+/**
+ * Fetch current block number with retry and abort-aware exponential backoff.
+ * @param {TypedProvider} provider
+ * @param {import('./EventStreamType.js').RetryOptions | undefined} retry
+ * @param {AbortSignal | undefined} signal
+ * @returns {Promise<bigint>}
+ */
+async function fetchBlockNumberWithRetry(provider, retry, signal) {
+	const maxAttempts = Math.max(1, retry?.maxRetries ?? DEFAULT_MAX_RETRIES);
+	let delay = retry?.initialDelay ?? DEFAULT_INITIAL_DELAY;
+	const maxDelay = retry?.maxDelay ?? DEFAULT_MAX_DELAY;
+	let attempt = 0;
+
+	while (true) {
+		if (signal?.aborted) throw new EventStreamAbortedError();
+		try {
+			const hex = /** @type {string} */ (
+				await provider.request(
+					/** @type {*} */ ({ method: "eth_blockNumber", params: [] }),
+				)
+			);
+			return BigInt(hex);
+		} catch (error) {
+			if (signal?.aborted) throw new EventStreamAbortedError();
+			attempt++;
+			if (attempt >= maxAttempts) throw error;
+			try {
+				await sleep(delay, signal);
+			} catch {
+				throw new EventStreamAbortedError();
+			}
+			delay = Math.min(delay * 2, maxDelay);
+		}
+	}
+}
 
 /**
  * @typedef {import('./EventStreamType.js').WatchOptions} WatchOptions
@@ -48,15 +87,11 @@ export async function* watchEvents(context, watchOptions) {
 	// Get starting block
 	let lastBlock = watchOptions?.fromBlock;
 	if (lastBlock === undefined) {
-		const currentBlockHex = /** @type {string} */ (
-			await provider.request(
-				/** @type {*} */ ({
-					method: "eth_blockNumber",
-					params: [],
-				}),
-			)
+		lastBlock = await fetchBlockNumberWithRetry(
+			provider,
+			watchOptions?.retry,
+			signal,
 		);
-		lastBlock = BigInt(currentBlockHex);
 	}
 
 	while (true) {
@@ -65,18 +100,13 @@ export async function* watchEvents(context, watchOptions) {
 			throw new EventStreamAbortedError();
 		}
 
-		// Get current block
-		const currentBlockHex = /** @type {string} */ (
-			await provider.request(
-				/** @type {*} */ ({
-					method: "eth_blockNumber",
-					params: [],
-				}),
-			)
+		const currentBlock = await fetchBlockNumberWithRetry(
+			provider,
+			watchOptions?.retry,
+			signal,
 		);
-		const currentBlock = BigInt(currentBlockHex);
 
-		// Fetch logs if new blocks
+		// Fetch logs if new blocks (propagate backfill errors directly)
 		if (currentBlock > lastBlock) {
 			yield* backfillEvents(
 				context,
@@ -91,6 +121,10 @@ export async function* watchEvents(context, watchOptions) {
 			throw new EventStreamAbortedError();
 		}
 
-		await sleep(pollingInterval);
+		try {
+			await sleep(pollingInterval, signal);
+		} catch {
+			throw new EventStreamAbortedError();
+		}
 	}
 }

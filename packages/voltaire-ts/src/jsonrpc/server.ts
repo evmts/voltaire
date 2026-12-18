@@ -4,7 +4,7 @@
  * Provides HTTP interface for state-manager and blockchain operations
  */
 
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import type {
 	JsonRpcError,
@@ -18,6 +18,85 @@ export interface JsonRpcServerConfig {
 	port?: number;
 	host?: string;
 	maxRequestSize?: number; // bytes
+	onError?: (error: Error) => void;
+}
+
+class PayloadTooLargeError extends Error {
+	constructor(maxSize: number) {
+		super(`Request too large (max ${maxSize} bytes)`);
+		this.name = "PayloadTooLargeError";
+	}
+}
+
+function writeJson(
+	res: ServerResponse,
+	status: number,
+	payload: unknown,
+): void {
+	res.writeHead(status, { "Content-Type": "application/json" });
+	res.end(JSON.stringify(payload));
+}
+
+async function handleHttpRequest(
+	req: IncomingMessage,
+	res: ServerResponse,
+	handler: RpcHandler,
+	maxRequestSize: number,
+): Promise<void> {
+	res.setHeader("Access-Control-Allow-Origin", "*");
+	res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+	res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+
+	if (req.method === "OPTIONS") {
+		res.writeHead(204).end();
+		return;
+	}
+
+	if (req.method !== "POST") {
+		writeJson(
+			res,
+			405,
+			createErrorResponse(null, {
+				code: JsonRpcErrorCode.INVALID_REQUEST,
+				message: "Method not allowed. Use POST.",
+			}),
+		);
+		return;
+	}
+
+	try {
+		const body = await readBody(req, maxRequestSize);
+		const response = await handleRequest(body, handler);
+		if (response === null) {
+			res.writeHead(204).end();
+			return;
+		}
+		writeJson(res, 200, response);
+	} catch (error) {
+		if (error instanceof PayloadTooLargeError) {
+			res.writeHead(413, {
+				"Content-Type": "application/json",
+				Connection: "close",
+			});
+			res.end(
+				JSON.stringify(
+					createErrorResponse(null, {
+						code: JsonRpcErrorCode.INVALID_REQUEST,
+						message: error.message,
+					}),
+				),
+			);
+			return;
+		}
+		writeJson(
+			res,
+			200,
+			createErrorResponse(null, {
+				code: JsonRpcErrorCode.PARSE_ERROR,
+				message: error instanceof Error ? error.message : "Parse error",
+			}),
+		);
+	}
 }
 
 /**
@@ -35,58 +114,36 @@ export function createJsonRpcServer(
 		port = 8545,
 		host = "127.0.0.1",
 		maxRequestSize = 1024 * 1024, // 1MB
+		onError,
 	} = config;
 
-	const server = createServer(async (req, res) => {
-		// CORS headers
-		res.setHeader("Access-Control-Allow-Origin", "*");
-		res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-		res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-
-		// Handle OPTIONS (preflight)
-		if (req.method === "OPTIONS") {
-			res.writeHead(204).end();
-			return;
-		}
-
-		// Only accept POST
-		if (req.method !== "POST") {
-			res.writeHead(405, { "Content-Type": "application/json" });
-			res.end(
-				JSON.stringify(
-					createErrorResponse(null, {
-						code: JsonRpcErrorCode.INVALID_REQUEST,
-						message: "Method not allowed. Use POST.",
-					}),
-				),
-			);
-			return;
-		}
-
-		try {
-			const body = await readBody(req, maxRequestSize);
-			const response = await handleRequest(body, handler);
-
-			res.writeHead(200, { "Content-Type": "application/json" });
-			res.end(JSON.stringify(response));
-		} catch (error) {
-			const errorResponse = createErrorResponse(null, {
-				code: JsonRpcErrorCode.PARSE_ERROR,
-				message: error instanceof Error ? error.message : "Parse error",
-			});
-
-			res.writeHead(200, { "Content-Type": "application/json" });
-			res.end(JSON.stringify(errorResponse));
-		}
+	const server = createServer((req, res) => {
+		void handleHttpRequest(req, res, handler, maxRequestSize);
 	});
+
+	if (onError) {
+		server.on("error", onError);
+	}
 
 	server.listen(port, host);
 
+	const getBoundPort = (): number => {
+		const address = server.address();
+		if (address && typeof address === "object") {
+			return address.port;
+		}
+		return port;
+	};
+
 	return {
 		server,
-		port,
+		get port() {
+			return getBoundPort();
+		},
 		host,
-		url: `http://${host}:${port}`,
+		get url() {
+			return `http://${host}:${getBoundPort()}`;
+		},
 		close: () =>
 			new Promise<void>((resolve) => {
 				server.close(() => resolve());
@@ -95,96 +152,169 @@ export function createJsonRpcServer(
 }
 
 /**
- * Read request body
+ * Read request body safely preserving multi-byte UTF-8 sequences
  */
 async function readBody(
 	req: IncomingMessage,
 	maxSize: number,
 ): Promise<string> {
 	return new Promise((resolve, reject) => {
-		let body = "";
+		const chunks: Buffer[] = [];
 		let size = 0;
+		let rejected = false;
 
-		req.on("data", (chunk: Buffer) => {
-			size += chunk.length;
+		req.on("data", (chunk: Buffer | string) => {
+			if (rejected) return;
+			const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+			size += buf.length;
 			if (size > maxSize) {
-				reject(new Error(`Request too large (max ${maxSize} bytes)`));
-				req.destroy();
+				rejected = true;
+				req.pause();
+				reject(new PayloadTooLargeError(maxSize));
 				return;
 			}
-			body += chunk.toString();
+			chunks.push(buf);
 		});
 
-		req.on("end", () => resolve(body));
-		req.on("error", reject);
+		req.on("end", () => {
+			if (!rejected) {
+				resolve(Buffer.concat(chunks, size).toString("utf8"));
+			}
+		});
+		req.on("error", (err) => {
+			if (!rejected) {
+				rejected = true;
+				reject(err);
+			}
+		});
 	});
 }
 
+function extractSafeId(request: unknown): number | string | null {
+	if (typeof request !== "object" || request === null || !("id" in request)) {
+		return null;
+	}
+	const id = (request as { id?: unknown }).id;
+	if (id === null || typeof id === "string") return id;
+	if (typeof id === "number" && Number.isFinite(id)) return id;
+	return null;
+}
+
+function toJsonRpcError(error: unknown): JsonRpcError {
+	if (
+		typeof error === "object" &&
+		error !== null &&
+		"code" in error &&
+		typeof (error as { code?: unknown }).code === "number" &&
+		Number.isInteger((error as { code: number }).code) &&
+		"message" in error &&
+		typeof (error as { message?: unknown }).message === "string"
+	) {
+		const rpcErr = error as { code: number; message: string; data?: unknown };
+		return {
+			code: rpcErr.code,
+			message: rpcErr.message,
+			...(rpcErr.data !== undefined && { data: rpcErr.data }),
+		};
+	}
+
+	return {
+		code: JsonRpcErrorCode.INTERNAL_ERROR,
+		message: error instanceof Error ? error.message : "Internal error",
+	};
+}
+
+async function handleSingleRequest(
+	request: unknown,
+	handler: RpcHandler,
+): Promise<JsonRpcResponse | null> {
+	if (!isValidRequest(request)) {
+		return createErrorResponse(extractSafeId(request), {
+			code: JsonRpcErrorCode.INVALID_REQUEST,
+			message: "Invalid request format",
+		});
+	}
+
+	const isNotification = !("id" in request) || request.id === undefined;
+
+	try {
+		const result = await handler.handle(request.method, request.params ?? []);
+		if (isNotification) return null;
+		return createSuccessResponse(request.id ?? null, result);
+	} catch (error) {
+		if (isNotification) return null;
+		return createErrorResponse(request.id ?? null, toJsonRpcError(error));
+	}
+}
+
 /**
- * Handle JSON-RPC request
+ * Handle JSON-RPC single or batch request
  */
 async function handleRequest(
 	body: string,
 	handler: RpcHandler,
-): Promise<JsonRpcResponse> {
-	let request: JsonRpcRequest;
+): Promise<JsonRpcResponse | JsonRpcResponse[] | null> {
+	let parsed: unknown;
 
-	// Parse request
 	try {
-		request = JSON.parse(body);
-	} catch (_error) {
+		parsed = JSON.parse(body);
+	} catch {
 		return createErrorResponse(null, {
 			code: JsonRpcErrorCode.PARSE_ERROR,
 			message: "Invalid JSON",
 		});
 	}
 
-	// Validate request
-	if (!isValidRequest(request)) {
-		return createErrorResponse(request.id ?? null, {
-			code: JsonRpcErrorCode.INVALID_REQUEST,
-			message: "Invalid request format",
-		});
+	if (Array.isArray(parsed)) {
+		if (parsed.length === 0) {
+			return createErrorResponse(null, {
+				code: JsonRpcErrorCode.INVALID_REQUEST,
+				message: "Invalid request format",
+			});
+		}
+		const responses = (
+			await Promise.all(
+				parsed.map((item) => handleSingleRequest(item, handler)),
+			)
+		).filter((r): r is JsonRpcResponse => r !== null);
+		return responses.length === 0 ? null : responses;
 	}
 
-	// Handle method
-	try {
-		const result = await handler.handle(request.method, request.params ?? []);
-		return createSuccessResponse(request.id, result);
-	} catch (error) {
-		return createErrorResponse(request.id, {
-			code: JsonRpcErrorCode.INTERNAL_ERROR,
-			message: error instanceof Error ? error.message : "Internal error",
-			data: error instanceof Error ? { stack: error.stack } : undefined,
-		});
-	}
+	return handleSingleRequest(parsed, handler);
 }
 
 /**
- * Validate JSON-RPC request format
+ * Validate JSON-RPC 2.0 request format
  */
 function isValidRequest(request: unknown): request is JsonRpcRequest {
-	if (typeof request !== "object" || request === null) return false;
-
-	const req = request as JsonRpcRequest;
-
-	// Check jsonrpc version
-	if (req.jsonrpc !== "2.0") return false;
-
-	// Check method
-	if (typeof req.method !== "string") return false;
-
-	// Check params (optional, must be array if present)
-	if (req.params !== undefined && !Array.isArray(req.params)) return false;
-
-	// Check id (optional, must be string/number/null if present)
 	if (
-		req.id !== undefined &&
-		typeof req.id !== "string" &&
-		typeof req.id !== "number" &&
-		req.id !== null
+		typeof request !== "object" ||
+		request === null ||
+		Array.isArray(request)
 	) {
 		return false;
+	}
+
+	const req = request as Partial<JsonRpcRequest>;
+
+	if (req.jsonrpc !== "2.0") return false;
+	if (typeof req.method !== "string" || req.method.length === 0) return false;
+
+	if (
+		req.params !== undefined &&
+		(typeof req.params !== "object" || req.params === null)
+	) {
+		return false;
+	}
+
+	if (req.id !== undefined) {
+		if (
+			typeof req.id !== "string" &&
+			req.id !== null &&
+			!(typeof req.id === "number" && Number.isFinite(req.id))
+		) {
+			return false;
+		}
 	}
 
 	return true;

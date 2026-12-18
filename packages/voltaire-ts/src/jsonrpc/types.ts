@@ -7,8 +7,8 @@
 export interface JsonRpcRequest {
 	jsonrpc: "2.0";
 	method: string;
-	params?: unknown[];
-	id: number | string | null;
+	params?: unknown[] | Record<string, unknown>;
+	id?: number | string | null;
 }
 
 export interface JsonRpcResponse {
@@ -48,7 +48,10 @@ export const JsonRpcErrorCode = {
  * Handler interface for RPC method dispatch
  */
 export interface RpcHandler {
-	handle(method: string, params: unknown[]): Promise<unknown>;
+	handle(
+		method: string,
+		params: unknown[] | Record<string, unknown>,
+	): Promise<unknown>;
 }
 
 /**

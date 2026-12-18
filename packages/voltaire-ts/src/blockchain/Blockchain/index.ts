@@ -199,6 +199,15 @@ export interface BlockchainOptions {
 export class Blockchain {
 	private handle: bigint;
 	private forkCacheHandle: bigint | null = null;
+	private destroyed = false;
+	private forkProcessingPromise: Promise<void> | null = null;
+	private readonly textEncoder = new TextEncoder();
+	private readonly textDecoder = new TextDecoder();
+	private methodBuf = new Uint8Array(64);
+	private paramsBuf = new Uint8Array(8192);
+	private readonly methodLenBuf = new BigUint64Array(1);
+	private readonly paramsLenBuf = new BigUint64Array(1);
+	private readonly requestIdBuf = new BigUint64Array(1);
 	private ffi: BlockchainFFIExports;
 	private rpcClient: RpcClient | null = null;
 	private rpcProvider: Provider | null = null;
@@ -246,44 +255,69 @@ export class Blockchain {
 	}
 
 	/**
-	 * Cleanup resources
+	 * Cleanup resources (idempotent; prevents double-free)
 	 */
 	destroy(): void {
+		if (this.destroyed) return;
+		this.destroyed = true;
 		this.ffi.blockchain_destroy(this.handle);
 		if (this.forkCacheHandle) {
 			this.ffi.fork_block_cache_destroy(this.forkCacheHandle);
+			this.forkCacheHandle = null;
+		}
+	}
+
+	private assertActive(): void {
+		if (this.destroyed) {
+			throw new Error("Blockchain has been destroyed");
 		}
 	}
 
 	private async processForkRequests(): Promise<void> {
-		if (!this.forkCacheHandle) return;
-
-		const decoder = new TextDecoder();
-		for (let i = 0; i < 1000; i++) {
-			const request = this.readForkRequest(decoder);
-			if (!request) {
-				return;
-			}
-
-			const response = await this.executeForkRequest(
-				request.method,
-				request.params,
-			);
-			const responseBytes = new TextEncoder().encode(JSON.stringify(response));
-
-			const continueResult = this.ffi.fork_block_cache_continue(
-				this.forkCacheHandle,
-				request.requestId,
-				responseBytes,
-				responseBytes.length,
-			);
-
-			if (continueResult !== BLOCKCHAIN_SUCCESS) {
-				throw new Error(`fork_block_cache_continue failed: ${continueResult}`);
-			}
+		if (!this.forkCacheHandle || this.destroyed) return;
+		if (this.forkProcessingPromise) {
+			return this.forkProcessingPromise;
 		}
 
-		throw new Error("Exceeded fork block request processing limit");
+		const run = (async () => {
+			for (let i = 0; i < 1000; i++) {
+				this.assertActive();
+				const request = this.readForkRequest(this.textDecoder);
+				if (!request) {
+					return;
+				}
+
+				const response = await this.executeForkRequest(
+					request.method,
+					request.params,
+				);
+				const responseBytes = this.textEncoder.encode(JSON.stringify(response));
+
+				const continueResult = this.ffi.fork_block_cache_continue(
+					this.forkCacheHandle!,
+					request.requestId,
+					responseBytes,
+					responseBytes.length,
+				);
+
+				if (continueResult !== BLOCKCHAIN_SUCCESS) {
+					throw new Error(
+						`fork_block_cache_continue failed: ${continueResult}`,
+					);
+				}
+			}
+
+			throw new Error("Exceeded fork block request processing limit");
+		})();
+
+		this.forkProcessingPromise = run;
+		try {
+			await run;
+		} finally {
+			if (this.forkProcessingPromise === run) {
+				this.forkProcessingPromise = null;
+			}
+		}
 	}
 
 	private readForkRequest(
@@ -291,20 +325,18 @@ export class Blockchain {
 	): { requestId: bigint; method: string; params: unknown[] } | null {
 		if (!this.forkCacheHandle) return null;
 
-		let methodBuf = new Uint8Array(64);
-		let paramsBuf = new Uint8Array(8192);
-		const methodLen = new BigUint64Array(1);
-		const paramsLen = new BigUint64Array(1);
-		const requestId = new BigUint64Array(1);
+		const methodLen = this.methodLenBuf;
+		const paramsLen = this.paramsLenBuf;
+		const requestId = this.requestIdBuf;
 
 		let result = this.ffi.fork_block_cache_next_request(
 			this.forkCacheHandle,
 			requestId,
-			methodBuf,
-			methodBuf.length,
+			this.methodBuf,
+			this.methodBuf.length,
 			methodLen,
-			paramsBuf,
-			paramsBuf.length,
+			this.paramsBuf,
+			this.paramsBuf.length,
 			paramsLen,
 		);
 
@@ -315,20 +347,20 @@ export class Blockchain {
 		if (result === BLOCKCHAIN_ERROR_OUTPUT_TOO_SMALL) {
 			const neededMethod = Number(methodLen[0]);
 			const neededParams = Number(paramsLen[0]);
-			if (neededMethod > methodBuf.length) {
-				methodBuf = new Uint8Array(neededMethod);
+			if (neededMethod > this.methodBuf.length) {
+				this.methodBuf = new Uint8Array(neededMethod);
 			}
-			if (neededParams > paramsBuf.length) {
-				paramsBuf = new Uint8Array(neededParams);
+			if (neededParams > this.paramsBuf.length) {
+				this.paramsBuf = new Uint8Array(neededParams);
 			}
 			result = this.ffi.fork_block_cache_next_request(
 				this.forkCacheHandle,
 				requestId,
-				methodBuf,
-				methodBuf.length,
+				this.methodBuf,
+				this.methodBuf.length,
 				methodLen,
-				paramsBuf,
-				paramsBuf.length,
+				this.paramsBuf,
+				this.paramsBuf.length,
 				paramsLen,
 			);
 		}
@@ -337,9 +369,11 @@ export class Blockchain {
 			throw new Error(`fork_block_cache_next_request failed: ${result}`);
 		}
 
-		const method = decoder.decode(methodBuf.subarray(0, Number(methodLen[0])));
+		const method = decoder.decode(
+			this.methodBuf.subarray(0, Number(methodLen[0])),
+		);
 		const params = JSON.parse(
-			decoder.decode(paramsBuf.subarray(0, Number(paramsLen[0]))),
+			decoder.decode(this.paramsBuf.subarray(0, Number(paramsLen[0]))),
 		) as unknown[];
 
 		return {

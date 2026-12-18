@@ -7,18 +7,32 @@
  * @module provider/InMemoryProvider
  */
 
+import { hash as keccak256 } from "../crypto/Keccak256/hash.js";
 import { Frame } from "../evm/Frame/index.js";
+import { JsonRpcErrorCode } from "../jsonrpc/types.js";
 import type { AddressType } from "../primitives/Address/AddressType.js";
 import { Address } from "../primitives/Address/index.js";
 import * as Hex from "../primitives/Hex/index.js";
+import { encode as rlpEncode } from "../primitives/Rlp/encode.js";
+import { ProviderRpcError } from "./events/ProviderRpcError.js";
 import type { Provider } from "./Provider.js";
-import type {
-	ProviderEvent,
-	ProviderEventListener,
-	ProviderEventMap,
-	ProviderEvents,
-	RequestArguments,
+import {
+	type ProviderEvent,
+	type ProviderEventListener,
+	type ProviderEventMap,
+	type ProviderEvents,
+	ProviderRpcErrorCode,
+	type RequestArguments,
 } from "./types.js";
+
+const textEncoder = new TextEncoder();
+
+function bigintToMinimalBytes(n: bigint): Uint8Array {
+	if (n === 0n) return new Uint8Array(0);
+	let hex = n.toString(16);
+	if (hex.length % 2 !== 0) hex = `0${hex}`;
+	return Hex.toBytes(`0x${hex}`);
+}
 
 /**
  * In-Memory Provider configuration options
@@ -215,12 +229,14 @@ export class InMemoryProvider implements Provider {
 	private pendingTransactions: PendingTransactionRequest[] = [];
 	// Keep mock transaction identifiers unique even across snapshot reverts.
 	private nextTransactionId = 0n;
+	private genesisBlockNumber: bigint;
 	private currentBlockNumber: bigint;
 	private currentTimestamp: bigint;
 	private nextBlockTimestamp: bigint | null = null;
 	private filters: Map<string, ProviderFilter> = new Map();
 	private filterIdCounter = 0;
 	private coinbase = "0x0000000000000000000000000000000000000000";
+	private destroyed = false;
 
 	// Snapshots for revert functionality
 	private snapshots: Map<
@@ -245,7 +261,8 @@ export class InMemoryProvider implements Provider {
 		this.miningInterval = options.miningInterval ?? 1000;
 		this.blockGasLimit = options.blockGasLimit ?? 30000000n;
 		this.baseFeePerGas = options.baseFeePerGas ?? 1000000000n; // 1 gwei
-		this.currentBlockNumber = options.blockNumber ?? 0n;
+		this.genesisBlockNumber = options.blockNumber ?? 0n;
+		this.currentBlockNumber = this.genesisBlockNumber;
 		this.currentTimestamp = BigInt(Math.floor(Date.now() / 1000));
 
 		// Initialize accounts
@@ -328,13 +345,18 @@ export class InMemoryProvider implements Provider {
 	 * Create a new block
 	 */
 	private createBlock(): BlockHeader {
-		const parentBlock = this.blocks.get(this.currentBlockNumber);
+		const isGenesis = this.blocks.size === 0;
+		const parentBlock = isGenesis
+			? undefined
+			: this.blocks.get(this.currentBlockNumber);
 		const parentHash = parentBlock?.hash ?? `0x${"0".repeat(64)}`;
 
-		const blockNumber = this.currentBlockNumber + 1n;
-		const blockHash = `0x${this.generateHash(
-			`block-${blockNumber}-${Date.now()}-${Math.random()}`,
-		)}`;
+		const blockNumber = isGenesis
+			? this.genesisBlockNumber
+			: this.currentBlockNumber + 1n;
+		const blockHash = this.keccakString(
+			`block-${blockNumber}-${this.currentTimestamp}-${parentHash}-${this.pendingTransactions.length}`,
+		);
 
 		const block: BlockHeader = {
 			number: blockNumber,
@@ -372,17 +394,10 @@ export class InMemoryProvider implements Provider {
 	}
 
 	/**
-	 * Generate a simple hash (not cryptographically secure - for testing only)
+	 * Compute Keccak-256 hash of a UTF-8 string as 0x-prefixed 32-byte hex.
 	 */
-	private generateHash(input: string): string {
-		let hash = 0;
-		for (let i = 0; i < input.length; i++) {
-			const char = input.charCodeAt(i);
-			hash = (hash << 5) - hash + char;
-			hash = hash & hash;
-		}
-		const hex = Math.abs(hash).toString(16).padStart(64, "0").slice(0, 64);
-		return hex;
+	private keccakString(input: string): string {
+		return Hex.fromBytes(keccak256(textEncoder.encode(input)));
 	}
 
 	/**
@@ -461,9 +476,8 @@ export class InMemoryProvider implements Provider {
 	}
 
 	/**
-	 * Execute a transaction
+	 * Execute a transaction and record its transaction + receipt in the block.
 	 */
-	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: tx execution inherently complex
 	private executeTx(tx: PendingTransactionRequest, block: BlockHeader): void {
 		const from = tx.from.toLowerCase();
 		const to = tx.to?.toLowerCase() ?? null;
@@ -472,32 +486,52 @@ export class InMemoryProvider implements Provider {
 			? Hex.toBytes(tx.data as `0x${string}`)
 			: new Uint8Array(0);
 		const gasLimit = tx.gas ? BigInt(tx.gas) : 21000n;
-
 		const fromAccount = this.getOrCreateAccount(from);
-		const txHash = tx.hash;
-
-		// Increment nonce
+		const senderNonce = fromAccount.nonce;
 		fromAccount.nonce += 1n;
 
-		// Deduct value
-		if (value > 0n && fromAccount.balance >= value) {
-			fromAccount.balance -= value;
-			if (to) {
-				const toAccount = this.getOrCreateAccount(to);
-				toAccount.balance += value;
-			}
+		const outcome = this.applyTxTransferAndCode(
+			fromAccount,
+			from,
+			to,
+			value,
+			data,
+			gasLimit,
+			senderNonce,
+			block,
+		);
+		this.recordTxOutcome(
+			tx,
+			block,
+			from,
+			to,
+			value,
+			gasLimit,
+			senderNonce,
+			outcome,
+		);
+	}
+
+	private applyTxTransferAndCode(
+		fromAccount: AccountState,
+		from: string,
+		to: string | null,
+		value: bigint,
+		data: Uint8Array,
+		gasLimit: bigint,
+		senderNonce: bigint,
+		block: BlockHeader,
+	): { status: string; gasUsed: bigint; contractAddress: string | null } {
+		if (value > 0n && fromAccount.balance < value) {
+			return { status: "0x0", gasUsed: 21000n, contractAddress: null };
 		}
-
-		// Execute code if contract call
-		const status = "0x1"; // success
-		let gasUsed = 21000n;
-		const logs: TransactionReceipt["logs"] = [];
-		let contractAddress: string | null = null;
-
+		if (value > 0n) {
+			fromAccount.balance -= value;
+			if (to) this.getOrCreateAccount(to).balance += value;
+		}
 		if (to && data.length > 0) {
 			const toAccount = this.accounts.get(to);
 			if (toAccount && toAccount.code.length > 0) {
-				// Execute contract code
 				const frame = Frame({
 					bytecode: toAccount.code,
 					gas: gasLimit,
@@ -506,40 +540,56 @@ export class InMemoryProvider implements Provider {
 					value,
 					calldata: data,
 				});
-
-				// Set block context
 				frame.blockNumber = block.number;
 				frame.blockTimestamp = this.currentTimestamp;
 				frame.blockGasLimit = this.blockGasLimit;
 				frame.chainId = BigInt(this.chainId);
 				frame.blockBaseFee = this.baseFeePerGas;
-
-				// Simple execution - just charge base gas
-				// Full execution would step through opcodes
-				gasUsed = 21000n + BigInt(data.length * 16);
+				return {
+					status: "0x1",
+					gasUsed: 21000n + BigInt(data.length * 16),
+					contractAddress: null,
+				};
 			}
 		} else if (!to && data.length > 0) {
-			// Contract creation
-			const newAddr = this.computeContractAddress(from, fromAccount.nonce - 1n);
-			contractAddress = newAddr;
+			const newAddr = this.computeContractAddress(from, senderNonce);
 			const newAccount = this.getOrCreateAccount(newAddr);
-			newAccount.code = data;
-			newAccount.balance = value;
-			gasUsed = 21000n + BigInt(data.length * 200); // CREATE gas
+			newAccount.code = data.slice();
+			newAccount.balance += value;
+			return {
+				status: "0x1",
+				gasUsed: 21000n + BigInt(data.length * 200),
+				contractAddress: newAddr,
+			};
 		}
+		return { status: "0x1", gasUsed: 21000n, contractAddress: null };
+	}
 
+	private recordTxOutcome(
+		tx: PendingTransactionRequest,
+		block: BlockHeader,
+		from: string,
+		to: string | null,
+		value: bigint,
+		gasLimit: bigint,
+		senderNonce: bigint,
+		outcome: {
+			status: string;
+			gasUsed: bigint;
+			contractAddress: string | null;
+		},
+	): void {
 		const position = {
 			blockHash: block.hash,
 			blockNumber: `0x${block.number.toString(16)}`,
 			transactionIndex: `0x${block.transactions.length.toString(16)}`,
 		};
-		block.transactions.push(txHash);
-		block.gasUsed += gasUsed;
+		block.transactions.push(tx.hash);
+		block.gasUsed += outcome.gasUsed;
 
-		// Store transaction
-		this.transactions.set(txHash, {
-			hash: txHash,
-			nonce: `0x${(fromAccount.nonce - 1n).toString(16)}`,
+		this.transactions.set(tx.hash, {
+			hash: tx.hash,
+			nonce: `0x${senderNonce.toString(16)}`,
 			...position,
 			from,
 			to,
@@ -552,294 +602,233 @@ export class InMemoryProvider implements Provider {
 			s: "0x0",
 		});
 
-		// Create receipt
-		const receipt: TransactionReceipt = {
-			transactionHash: txHash,
+		this.receipts.set(tx.hash, {
+			transactionHash: tx.hash,
 			...position,
 			from,
 			to,
 			cumulativeGasUsed: `0x${block.gasUsed.toString(16)}`,
-			gasUsed: `0x${gasUsed.toString(16)}`,
-			contractAddress,
-			logs,
-			status,
+			gasUsed: `0x${outcome.gasUsed.toString(16)}`,
+			contractAddress: outcome.contractAddress,
+			logs: [],
+			status: outcome.status,
 			logsBloom: `0x${"0".repeat(512)}`,
-		};
-
-		this.receipts.set(txHash, receipt);
+		});
 	}
 
 	/**
-	 * Compute contract address for CREATE
+	 * Compute canonical Ethereum CREATE address: keccak256(rlp([sender, nonce]))[12..32].
 	 */
 	private computeContractAddress(from: string, nonce: bigint): string {
-		// Simplified - real impl uses RLP + Keccak
-		const hash = this.generateHash(`${from}-${nonce}`);
-		return `0x${hash.slice(0, 40)}`;
+		const encoded = rlpEncode([
+			Hex.toBytes(from as `0x${string}`),
+			bigintToMinimalBytes(nonce),
+		]);
+		const digest = keccak256(encoded);
+		return Hex.fromBytes(digest.slice(12));
 	}
 
-	/**
-	 * EIP-1193 request method
-	 */
-	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: EIP-1193 requires handling many RPC methods in single dispatch
-	async request(args: RequestArguments): Promise<unknown> {
-		const { method, params = [] } = args;
-		const p = Array.isArray(params) ? params : [params];
-
+	private handleBlockOrAccountRpc(method: string, p: unknown[]): unknown {
 		switch (method) {
-			// Network
 			case "net_version":
 				return String(this.chainId);
-
 			case "eth_chainId":
 				return `0x${this.chainId.toString(16)}`;
-
 			case "eth_syncing":
 				return false;
-
-			// Block
 			case "eth_blockNumber":
 				return `0x${this.currentBlockNumber.toString(16)}`;
-
 			case "eth_getBlockByNumber": {
-				const blockTag = p[0] as string;
-				const fullTx = p[1] as boolean;
-				const block = this.resolveBlock(blockTag);
-				return block ? this.formatBlock(block, fullTx) : null;
+				const block = this.resolveBlock(p[0] as string);
+				return block ? this.formatBlock(block, p[1] as boolean) : null;
 			}
-
 			case "eth_getBlockByHash": {
-				const hash = p[0] as string;
-				const fullTx = p[1] as boolean;
-				const block = this.blocksByHash.get(hash);
-				return block ? this.formatBlock(block, fullTx) : null;
+				const block = this.blocksByHash.get(p[0] as string);
+				return block ? this.formatBlock(block, p[1] as boolean) : null;
 			}
-
-			// Account
 			case "eth_accounts":
 				return Array.from(this.accounts.keys());
-
-			case "eth_getBalance": {
-				const addr = (p[0] as string).toLowerCase();
-				const balance = this.accounts.get(addr)?.balance ?? 0n;
-				return `0x${balance.toString(16)}`;
-			}
-
-			case "eth_getTransactionCount": {
-				const addr = (p[0] as string).toLowerCase();
-				const nonce = this.accounts.get(addr)?.nonce ?? 0n;
-				return `0x${nonce.toString(16)}`;
-			}
-
-			case "eth_getCode": {
-				const addr = (p[0] as string).toLowerCase();
-				const code = this.accounts.get(addr)?.code ?? new Uint8Array(0);
-				return Hex.fromBytes(code);
-			}
-
+			case "eth_getBalance":
+				return `0x${(this.accounts.get((p[0] as string).toLowerCase())?.balance ?? 0n).toString(16)}`;
+			case "eth_getTransactionCount":
+				return `0x${(this.accounts.get((p[0] as string).toLowerCase())?.nonce ?? 0n).toString(16)}`;
+			case "eth_getCode":
+				return Hex.fromBytes(
+					this.accounts.get((p[0] as string).toLowerCase())?.code ??
+						new Uint8Array(0),
+				);
 			case "eth_getStorageAt": {
-				const addr = (p[0] as string).toLowerCase();
 				const slot = BigInt(p[1] as string);
-				const account = this.accounts.get(addr);
-				const value = account?.storage.get(slot.toString(16)) ?? 0n;
-				return `0x${value.toString(16).padStart(64, "0")}`;
+				const val =
+					this.accounts
+						.get((p[0] as string).toLowerCase())
+						?.storage.get(slot.toString(16)) ?? 0n;
+				return `0x${val.toString(16).padStart(64, "0")}`;
 			}
+			case "eth_getBlockTransactionCountByHash": {
+				const b = this.blocksByHash.get(p[0] as string);
+				return b ? `0x${b.transactions.length.toString(16)}` : null;
+			}
+			case "eth_getBlockTransactionCountByNumber": {
+				const b = this.resolveBlock(p[0] as string);
+				return b ? `0x${b.transactions.length.toString(16)}` : null;
+			}
+			case "eth_getTransactionByBlockHashAndIndex": {
+				const b = this.blocksByHash.get(p[0] as string);
+				const txHash = b?.transactions[Number(p[1])];
+				return txHash ? (this.transactions.get(txHash) ?? null) : null;
+			}
+			case "eth_getTransactionByBlockNumberAndIndex": {
+				const b = this.resolveBlock(p[0] as string);
+				const txHash = b?.transactions[Number(p[1])];
+				return txHash ? (this.transactions.get(txHash) ?? null) : null;
+			}
+			default: {
+				const block = this.resolveBlock(p[0] as string);
+				if (!block) return null;
+				return block.transactions
+					.map((hash) => this.receipts.get(hash))
+					.filter(Boolean);
+			}
+		}
+	}
 
-			// Transaction
+	private handleTxOrGasRpc(method: string, p: unknown[]): unknown {
+		switch (method) {
 			case "eth_sendTransaction": {
 				const tx = p[0] as Omit<PendingTransactionRequest, "hash">;
 				const hash = `0x${(++this.nextTransactionId).toString(16).padStart(64, "0")}`;
 				this.pendingTransactions.push({ ...tx, hash });
-
-				if (this.miningMode === "auto") {
-					this.mine();
-				}
-
+				if (this.miningMode === "auto") this.mine();
 				return hash;
 			}
-
 			case "eth_sendRawTransaction": {
-				// For raw tx, we'd need to decode RLP
-				// Simplified: just store and return hash
-				const rawTx = p[0] as string;
-				const txHash = `0x${this.generateHash(`raw-${rawTx}-${Date.now()}`)}`;
-				return txHash;
+				const rawBytes = Hex.toBytes(p[0] as `0x${string}`);
+				return Hex.fromBytes(keccak256(rawBytes));
 			}
-
-			case "eth_getTransactionByHash": {
-				const hash = p[0] as string;
-				return this.transactions.get(hash) ?? null;
-			}
-
-			case "eth_getTransactionReceipt": {
-				const hash = p[0] as string;
-				return this.receipts.get(hash) ?? null;
-			}
-
-			// Call
-			case "eth_call": {
-				const tx = p[0] as RpcCallRequest;
-				const to = tx.to?.toLowerCase();
-				const data = tx.data
-					? Hex.toBytes(tx.data as `0x${string}`)
-					: new Uint8Array(0);
-				const value = tx.value ? BigInt(tx.value) : 0n;
-				const gas = tx.gas ? BigInt(tx.gas) : 10000000n;
-				const from = tx.from?.toLowerCase() ?? `0x${"0".repeat(40)}`;
-
-				if (!to) {
-					// Contract creation - return init code hash
-					return `0x${this.generateHash(Hex.fromBytes(data).slice(2))}`;
-				}
-
-				const toAccount = this.accounts.get(to);
-				if (!toAccount || toAccount.code.length === 0) {
-					// No code, return empty
-					return "0x";
-				}
-
-				// Execute in EVM frame
-				const frame = Frame({
-					bytecode: toAccount.code,
-					gas,
-					caller: Address(from) as AddressType,
-					address: Address(to) as AddressType,
-					value,
-					calldata: data,
-					isStatic: true,
-				});
-
-				frame.blockNumber = this.currentBlockNumber;
-				frame.blockTimestamp = this.currentTimestamp;
-				frame.blockGasLimit = this.blockGasLimit;
-				frame.chainId = BigInt(this.chainId);
-				frame.blockBaseFee = this.baseFeePerGas;
-
-				// Return output (simplified - full impl executes bytecode)
-				return Hex.fromBytes(frame.output);
-			}
-
+			case "eth_getTransactionByHash":
+				return this.transactions.get(p[0] as string) ?? null;
+			case "eth_getTransactionReceipt":
+				return this.receipts.get(p[0] as string) ?? null;
+			case "eth_call":
+				return this.handleEthCall(p[0] as RpcCallRequest);
 			case "eth_estimateGas": {
-				const tx = p[0] as RpcCallRequest;
-				const data = tx.data ?? "0x";
-				// Simplified estimation
-				const baseGas = 21000n;
-				const dataGas = BigInt(((data.length - 2) / 2) * 16);
-				return `0x${(baseGas + dataGas).toString(16)}`;
+				const data = (p[0] as RpcCallRequest)?.data ?? "0x";
+				const dataGas = BigInt(Math.max(0, (data.length - 2) / 2) * 16);
+				return `0x${(21000n + dataGas).toString(16)}`;
 			}
-
-			// Gas
 			case "eth_gasPrice":
 				return `0x${this.baseFeePerGas.toString(16)}`;
-
 			case "eth_maxPriorityFeePerGas":
-				return `0x${(1000000000n).toString(16)}`; // 1 gwei
-
-			case "eth_feeHistory": {
-				const blockCount = Number(p[0]);
-				const _blocks: string[] = [];
-				const baseFees: string[] = [];
-				const gasUsedRatios: number[] = [];
-
-				for (let i = 0; i < blockCount; i++) {
-					const bn = this.currentBlockNumber - BigInt(i);
-					if (bn >= 0n) {
-						baseFees.push(`0x${this.baseFeePerGas.toString(16)}`);
-						gasUsedRatios.push(0.5);
-					}
-				}
-
-				return {
-					oldestBlock: `0x${(this.currentBlockNumber - BigInt(blockCount - 1)).toString(16)}`,
-					baseFeePerGas: baseFees,
-					gasUsedRatio: gasUsedRatios,
-					reward: [],
-				};
-			}
-
+				return `0x${(1000000000n).toString(16)}`;
 			case "eth_blobBaseFee":
-				return "0x1"; // 1 wei
+				return "0x1";
+			default:
+				return this.handleFeeHistory(Number(p[0]));
+		}
+	}
 
-			// Filters
+	private handleEthCall(tx: RpcCallRequest): string {
+		const to = tx.to?.toLowerCase();
+		const data = tx.data
+			? Hex.toBytes(tx.data as `0x${string}`)
+			: new Uint8Array(0);
+		if (!to) return Hex.fromBytes(keccak256(data));
+		const toAccount = this.accounts.get(to);
+		if (!toAccount || toAccount.code.length === 0) return "0x";
+
+		const frame = Frame({
+			bytecode: toAccount.code,
+			gas: tx.gas ? BigInt(tx.gas) : 10000000n,
+			caller: Address(
+				tx.from?.toLowerCase() ?? `0x${"0".repeat(40)}`,
+			) as AddressType,
+			address: Address(to) as AddressType,
+			value: tx.value ? BigInt(tx.value) : 0n,
+			calldata: data,
+			isStatic: true,
+		});
+		frame.blockNumber = this.currentBlockNumber;
+		frame.blockTimestamp = this.currentTimestamp;
+		frame.blockGasLimit = this.blockGasLimit;
+		frame.chainId = BigInt(this.chainId);
+		frame.blockBaseFee = this.baseFeePerGas;
+		return Hex.fromBytes(frame.output);
+	}
+
+	private handleFeeHistory(blockCount: number): Record<string, unknown> {
+		const count = Math.max(0, blockCount);
+		const baseFees: string[] = [];
+		const gasUsedRatios: number[] = [];
+		for (let i = 0; i < count; i++) {
+			const bn = this.currentBlockNumber - BigInt(i);
+			if (bn >= 0n) {
+				baseFees.push(`0x${this.baseFeePerGas.toString(16)}`);
+				gasUsedRatios.push(0.5);
+			}
+		}
+		const span = count > 0 ? BigInt(count - 1) : 0n;
+		const oldestBlock =
+			this.currentBlockNumber > span ? this.currentBlockNumber - span : 0n;
+		return {
+			oldestBlock: `0x${oldestBlock.toString(16)}`,
+			baseFeePerGas: baseFees,
+			gasUsedRatio: gasUsedRatios,
+			reward: [],
+		};
+	}
+
+	private handleFilterRpc(method: string, p: unknown[]): unknown {
+		switch (method) {
 			case "eth_newBlockFilter": {
-				const filterId = `0x${(++this.filterIdCounter).toString(16)}`;
-				this.filters.set(filterId, {
+				const id = `0x${(++this.filterIdCounter).toString(16)}`;
+				this.filters.set(id, {
 					type: "block",
 					lastBlock: this.currentBlockNumber,
 				});
-				return filterId;
+				return id;
 			}
-
 			case "eth_newPendingTransactionFilter": {
-				const filterId = `0x${(++this.filterIdCounter).toString(16)}`;
-				this.filters.set(filterId, { type: "pendingTx", txs: [] });
-				return filterId;
+				const id = `0x${(++this.filterIdCounter).toString(16)}`;
+				this.filters.set(id, { type: "pendingTx", txs: [] });
+				return id;
 			}
-
 			case "eth_newFilter": {
-				const filterParams = p[0] as Record<string, unknown> | undefined;
-				const filterId = `0x${(++this.filterIdCounter).toString(16)}`;
-				this.filters.set(filterId, {
+				const id = `0x${(++this.filterIdCounter).toString(16)}`;
+				this.filters.set(id, {
 					type: "logs",
-					params: filterParams,
+					params: p[0] as Record<string, unknown> | undefined,
 					lastBlock: this.currentBlockNumber,
 				});
-				return filterId;
+				return id;
 			}
-
 			case "eth_getFilterChanges": {
-				const filterId = p[0] as string;
-				const filter = this.filters.get(filterId);
-				if (!filter) return [];
-
-				if (filter.type === "block") {
-					const changes: string[] = [];
-					while (filter.lastBlock < this.currentBlockNumber) {
-						filter.lastBlock++;
-						const block = this.blocks.get(filter.lastBlock);
-						if (block) changes.push(block.hash);
-					}
-					return changes;
+				const filter = this.filters.get(p[0] as string);
+				if (!filter || filter.type !== "block") return [];
+				const changes: string[] = [];
+				while (filter.lastBlock < this.currentBlockNumber) {
+					filter.lastBlock++;
+					const block = this.blocks.get(filter.lastBlock);
+					if (block) changes.push(block.hash);
 				}
-
+				return changes;
+			}
+			case "eth_uninstallFilter":
+				return this.filters.delete(p[0] as string);
+			default:
 				return [];
-			}
+		}
+	}
 
-			case "eth_getFilterLogs": {
-				const filterId = p[0] as string;
-				const filter = this.filters.get(filterId);
-				if (!filter || filter.type !== "logs") return [];
-				return [];
-			}
-
-			case "eth_getLogs": {
-				// Simplified - return empty
-				return [];
-			}
-
-			case "eth_uninstallFilter": {
-				const filterId = p[0] as string;
-				return this.filters.delete(filterId);
-			}
-
-			// Mining control (anvil/hardhat compatible)
-			case "evm_mine": {
+	private handleAnvilRpc(method: string, p: unknown[]): unknown {
+		switch (method) {
+			case "evm_mine":
 				this.mine();
 				return "0x0";
-			}
-
-			case "evm_setAutomine": {
-				const enabled = p[0] as boolean;
-				if (enabled) {
-					this.miningMode = "auto";
-					this.stopIntervalMining();
-				} else {
-					this.miningMode = "manual";
-					this.stopIntervalMining();
-				}
+			case "evm_setAutomine":
+				this.miningMode = (p[0] as boolean) ? "auto" : "manual";
+				this.stopIntervalMining();
 				return true;
-			}
-
 			case "evm_setIntervalMining": {
 				const interval = p[0] as number;
 				this.stopIntervalMining();
@@ -852,55 +841,36 @@ export class InMemoryProvider implements Provider {
 				}
 				return true;
 			}
-
-			// State manipulation (anvil/hardhat compatible)
 			case "anvil_setBalance":
-			case "hardhat_setBalance": {
-				const addr = (p[0] as string).toLowerCase();
-				const balance = BigInt(p[1] as string);
-				const account = this.getOrCreateAccount(addr);
-				account.balance = balance;
+			case "hardhat_setBalance":
+				this.getOrCreateAccount((p[0] as string).toLowerCase()).balance =
+					BigInt(p[1] as string);
 				return true;
-			}
-
 			case "anvil_setCode":
-			case "hardhat_setCode": {
-				const addr = (p[0] as string).toLowerCase();
-				const code = Hex.toBytes(p[1] as `0x${string}`);
-				const account = this.getOrCreateAccount(addr);
-				account.code = code;
+			case "hardhat_setCode":
+				this.getOrCreateAccount((p[0] as string).toLowerCase()).code =
+					Hex.toBytes(p[1] as `0x${string}`);
 				return true;
-			}
-
 			case "anvil_setNonce":
-			case "hardhat_setNonce": {
-				const addr = (p[0] as string).toLowerCase();
-				const nonce = BigInt(p[1] as string);
-				const account = this.getOrCreateAccount(addr);
-				account.nonce = nonce;
+			case "hardhat_setNonce":
+				this.getOrCreateAccount((p[0] as string).toLowerCase()).nonce = BigInt(
+					p[1] as string,
+				);
 				return true;
-			}
-
 			case "anvil_setStorageAt":
-			case "hardhat_setStorageAt": {
-				const addr = (p[0] as string).toLowerCase();
-				const slot = BigInt(p[1] as string);
-				const value = BigInt(p[2] as string);
-				const account = this.getOrCreateAccount(addr);
-				account.storage.set(slot.toString(16), value);
+			case "hardhat_setStorageAt":
+				this.getOrCreateAccount((p[0] as string).toLowerCase()).storage.set(
+					BigInt(p[1] as string).toString(16),
+					BigInt(p[2] as string),
+				);
 				return true;
-			}
-
 			case "evm_snapshot": {
 				const id = `0x${(++this.snapshotIdCounter).toString(16)}`;
 				this.snapshots.set(id, {
 					accounts: new Map(
 						Array.from(this.accounts.entries()).map(([k, v]) => [
 							k,
-							{
-								...v,
-								storage: new Map(v.storage),
-							},
+							{ ...v, code: v.code.slice(), storage: new Map(v.storage) },
 						]),
 					),
 					blockNumber: this.currentBlockNumber,
@@ -911,127 +881,139 @@ export class InMemoryProvider implements Provider {
 				});
 				return id;
 			}
-
-			case "evm_revert": {
-				const snapshotId = p[0] as string;
-				return this.revertSnapshot(snapshotId);
-			}
-
+			case "evm_revert":
+				return this.revertSnapshot(p[0] as string);
 			case "evm_increaseTime": {
-				const seconds = BigInt(p[0] as number);
-				this.nextBlockTimestamp = this.currentTimestamp + seconds;
+				const base = this.nextBlockTimestamp ?? this.currentTimestamp;
+				this.nextBlockTimestamp = base + BigInt(p[0] as number);
 				return `0x${this.nextBlockTimestamp.toString(16)}`;
 			}
-
 			case "evm_setNextBlockTimestamp": {
-				const timestamp = BigInt(p[0] as number);
-				this.nextBlockTimestamp = timestamp;
-				return `0x${timestamp.toString(16)}`;
+				const ts = BigInt(p[0] as number);
+				this.nextBlockTimestamp = ts;
+				return `0x${ts.toString(16)}`;
 			}
-
-			// Coinbase
-			case "eth_coinbase":
-				return this.coinbase;
-
-			case "anvil_setCoinbase":
-			case "hardhat_setCoinbase": {
+			default:
 				this.coinbase = (p[0] as string).toLowerCase();
 				return true;
-			}
+		}
+	}
 
-			// Misc
+	/**
+	 * EIP-1193 request method
+	 */
+	async request(args: RequestArguments): Promise<unknown> {
+		const { method, params = [] } = args;
+		const p = Array.isArray(params) ? params : [params];
+
+		switch (method) {
+			case "net_version":
+			case "eth_chainId":
+			case "eth_syncing":
+			case "eth_blockNumber":
+			case "eth_getBlockByNumber":
+			case "eth_getBlockByHash":
+			case "eth_accounts":
+			case "eth_getBalance":
+			case "eth_getTransactionCount":
+			case "eth_getCode":
+			case "eth_getStorageAt":
+			case "eth_getBlockTransactionCountByHash":
+			case "eth_getBlockTransactionCountByNumber":
+			case "eth_getTransactionByBlockHashAndIndex":
+			case "eth_getTransactionByBlockNumberAndIndex":
+			case "eth_getBlockReceipts":
+				return this.handleBlockOrAccountRpc(method, p);
+
+			case "eth_sendTransaction":
+			case "eth_sendRawTransaction":
+			case "eth_getTransactionByHash":
+			case "eth_getTransactionReceipt":
+			case "eth_call":
+			case "eth_estimateGas":
+			case "eth_gasPrice":
+			case "eth_maxPriorityFeePerGas":
+			case "eth_feeHistory":
+			case "eth_blobBaseFee":
+				return this.handleTxOrGasRpc(method, p);
+
+			case "eth_newBlockFilter":
+			case "eth_newPendingTransactionFilter":
+			case "eth_newFilter":
+			case "eth_getFilterChanges":
+			case "eth_getFilterLogs":
+			case "eth_getLogs":
+			case "eth_uninstallFilter":
+				return this.handleFilterRpc(method, p);
+
+			case "evm_mine":
+			case "evm_setAutomine":
+			case "evm_setIntervalMining":
+			case "anvil_setBalance":
+			case "hardhat_setBalance":
+			case "anvil_setCode":
+			case "hardhat_setCode":
+			case "anvil_setNonce":
+			case "hardhat_setNonce":
+			case "anvil_setStorageAt":
+			case "hardhat_setStorageAt":
+			case "evm_snapshot":
+			case "evm_revert":
+			case "evm_increaseTime":
+			case "evm_setNextBlockTimestamp":
+			case "anvil_setCoinbase":
+			case "hardhat_setCoinbase":
+				return this.handleAnvilRpc(method, p);
+
+			case "eth_coinbase":
+				return this.coinbase;
 			case "web3_clientVersion":
 				return "Voltaire/InMemoryProvider/1.0.0";
-
 			case "web3_sha3": {
-				// Would use Keccak - simplified
-				const data = p[0] as string;
-				return `0x${this.generateHash(data)}`;
+				const input = p[0] as string;
+				const bytes =
+					typeof input === "string" && input.startsWith("0x")
+						? Hex.toBytes(input as `0x${string}`)
+						: textEncoder.encode(String(input ?? ""));
+				return Hex.fromBytes(keccak256(bytes));
 			}
-
-			case "eth_getBlockTransactionCountByHash": {
-				const hash = p[0] as string;
-				const block = this.blocksByHash.get(hash);
-				return block ? `0x${block.transactions.length.toString(16)}` : null;
-			}
-
-			case "eth_getBlockTransactionCountByNumber": {
-				const block = this.resolveBlock(p[0] as string);
-				return block ? `0x${block.transactions.length.toString(16)}` : null;
-			}
-
-			case "eth_getTransactionByBlockHashAndIndex": {
-				const hash = p[0] as string;
-				const index = Number(p[1]);
-				const block = this.blocksByHash.get(hash);
-				if (!block || index >= block.transactions.length) return null;
-				const txHash = block.transactions[index];
-				return txHash ? (this.transactions.get(txHash) ?? null) : null;
-			}
-
-			case "eth_getTransactionByBlockNumberAndIndex": {
-				const block = this.resolveBlock(p[0] as string);
-				const index = Number(p[1]);
-				if (!block || index >= block.transactions.length) return null;
-				const txHash = block.transactions[index];
-				return txHash ? (this.transactions.get(txHash) ?? null) : null;
-			}
-
 			case "eth_getUncleCountByBlockHash":
 			case "eth_getUncleCountByBlockNumber":
-				return "0x0"; // No uncles in PoS
+				return "0x0";
+			case "eth_createAccessList":
+				return { accessList: [], gasUsed: "0x5208" };
 
 			case "eth_sign":
 			case "eth_signTransaction":
 			case "eth_signTypedData":
 			case "eth_signTypedData_v4":
-				throw {
-					code: 4200,
-					message: "Signing not supported in InMemoryProvider",
-				};
-
-			case "eth_createAccessList":
-				return { accessList: [], gasUsed: "0x5208" };
-
+				throw new ProviderRpcError(
+					ProviderRpcErrorCode.UnsupportedMethod,
+					"Signing not supported in InMemoryProvider",
+				);
 			case "eth_getProof":
-				throw { code: 4200, message: "eth_getProof not implemented" };
-
-			case "eth_getBlockReceipts": {
-				const block = this.resolveBlock(p[0] as string);
-				if (!block) return null;
-				return block.transactions
-					.map((hash) => this.receipts.get(hash))
-					.filter(Boolean);
-			}
-
 			case "eth_simulateV1":
-				throw { code: 4200, message: "eth_simulateV1 not implemented" };
-
-			case "debug_traceTransaction":
-			case "debug_traceBlockByNumber":
-			case "debug_traceBlockByHash":
-			case "debug_traceCall":
-			case "debug_getRawBlock":
-				throw { code: 4200, message: "Debug methods not implemented" };
-
-			case "engine_newPayloadV1":
-			case "engine_newPayloadV2":
-			case "engine_newPayloadV3":
-			case "engine_forkchoiceUpdatedV1":
-			case "engine_forkchoiceUpdatedV2":
-			case "engine_forkchoiceUpdatedV3":
-			case "engine_getPayloadV1":
-			case "engine_getPayloadV2":
-			case "engine_getPayloadV3":
-			case "engine_getBlobsV1":
-			case "engine_exchangeCapabilities":
-			case "engine_exchangeTransitionConfigurationV1":
-			case "engine_getPayloadBodiesByHashV1":
-			case "engine_getPayloadBodiesByRangeV1":
-				throw { code: 4200, message: "Engine API not supported" };
-
+				throw new ProviderRpcError(
+					ProviderRpcErrorCode.UnsupportedMethod,
+					`${method} not implemented`,
+				);
 			default:
-				throw { code: -32601, message: `Method not found: ${method}` };
+				if (method.startsWith("debug_")) {
+					throw new ProviderRpcError(
+						ProviderRpcErrorCode.UnsupportedMethod,
+						"Debug methods not implemented",
+					);
+				}
+				if (method.startsWith("engine_")) {
+					throw new ProviderRpcError(
+						ProviderRpcErrorCode.UnsupportedMethod,
+						"Engine API not supported",
+					);
+				}
+				throw new ProviderRpcError(
+					JsonRpcErrorCode.METHOD_NOT_FOUND,
+					`Method not found: ${method}`,
+				);
 		}
 	}
 
@@ -1048,7 +1030,7 @@ export class InMemoryProvider implements Provider {
 			return this.blocks.get(this.currentBlockNumber);
 		}
 		if (tag === "earliest") {
-			return this.blocks.get(1n);
+			return this.blocks.get(this.genesisBlockNumber);
 		}
 		const num = BigInt(tag);
 		return this.blocks.get(num);
@@ -1098,6 +1080,7 @@ export class InMemoryProvider implements Provider {
 	 * Cleanup resources
 	 */
 	destroy(): void {
+		this.destroyed = true;
 		this.stopIntervalMining();
 		this.eventListeners.clear();
 		this.filters.clear();
@@ -1108,8 +1091,9 @@ export class InMemoryProvider implements Provider {
 	events: ProviderEvents = {
 		newHeads: async function* (this: InMemoryProvider) {
 			let lastBlock = this.currentBlockNumber;
-			while (true) {
+			while (!this.destroyed) {
 				await new Promise((resolve) => setTimeout(resolve, 100));
+				if (this.destroyed) return;
 				if (this.currentBlockNumber > lastBlock) {
 					lastBlock = this.currentBlockNumber;
 					const block = this.blocks.get(lastBlock);
@@ -1122,17 +1106,21 @@ export class InMemoryProvider implements Provider {
 			this: InMemoryProvider,
 			_params?: Record<string, unknown>,
 		) {
-			// Simplified - yields nothing for now
-			while (true) {
+			while (!this.destroyed) {
 				await new Promise((resolve) => setTimeout(resolve, 100));
 			}
 		}.bind(this),
 
 		newPendingTransactions: async function* (this: InMemoryProvider) {
-			while (true) {
+			const seen = new Set<string>();
+			while (!this.destroyed) {
 				await new Promise((resolve) => setTimeout(resolve, 100));
+				if (this.destroyed) return;
 				for (const tx of this.pendingTransactions) {
-					yield tx.hash;
+					if (!seen.has(tx.hash)) {
+						seen.add(tx.hash);
+						yield tx.hash;
+					}
 				}
 			}
 		}.bind(this),

@@ -260,9 +260,41 @@ describe("RpcClientAdapter", () => {
 			const { provider } = createSpyProvider(async () => {
 				throw new Error("RPC timeout");
 			});
-			const adapter = new RpcClientAdapter({ provider });
+			const adapter = new RpcClientAdapter({ provider, retries: 0 });
 
 			await expect(adapter.getBlockNumber()).rejects.toThrow("RPC timeout");
+		});
+
+		it("retries transient provider failures up to retries count", async () => {
+			let attempts = 0;
+			const { provider, request } = createSpyProvider(async () => {
+				attempts++;
+				if (attempts < 3) {
+					throw new Error("Transient failure");
+				}
+				return "0x2a";
+			});
+			const adapter = new RpcClientAdapter({
+				provider,
+				retries: 2,
+				retryDelay: 1,
+			});
+
+			await expect(adapter.getBlockNumber()).resolves.toBe("0x2a");
+			expect(request).toHaveBeenCalledTimes(3);
+		});
+
+		it("enforces configured timeout", async () => {
+			const { provider } = createSpyProvider(() => new Promise(() => {}));
+			const adapter = new RpcClientAdapter({
+				provider,
+				timeout: 20,
+				retries: 0,
+			});
+
+			await expect(adapter.getBlockNumber()).rejects.toThrow(
+				/timed out after 20ms/,
+			);
 		});
 	});
 });

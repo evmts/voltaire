@@ -10,4 +10,4 @@ export * from "./engine/methods.js";
 export * from "./eth/methods.js";
 
 // Export primitive types separately
-export * as types from "./index.js";
+export * as types from "./types/index.js";

@@ -11,6 +11,7 @@ import type { AddressType } from "../../primitives/Address/AddressType.js";
 import * as Address from "../../primitives/Address/index.js";
 import type { Hex } from "../../primitives/Hex/HexType.js";
 import type { Provider } from "../../provider/Provider.js";
+import { sleep, withTimeout } from "../../utils/timeout.js";
 import type { EthProof, RpcClient } from "./index.js";
 
 /**
@@ -31,6 +32,11 @@ export interface RpcClientAdapterOptions {
 	 * Optional retry attempts
 	 */
 	retries?: number;
+
+	/**
+	 * Optional base retry delay (ms)
+	 */
+	retryDelay?: number;
 }
 
 /**
@@ -62,11 +68,34 @@ export class RpcClientAdapter implements RpcClient {
 	private provider: Provider;
 	private timeout: number;
 	private retries: number;
+	private retryDelay: number;
 
 	constructor(options: RpcClientAdapterOptions) {
 		this.provider = options.provider;
 		this.timeout = options.timeout ?? 30000;
-		this.retries = options.retries ?? 3;
+		this.retries = Math.max(0, options.retries ?? 3);
+		this.retryDelay = Math.max(0, options.retryDelay ?? 10);
+	}
+
+	private async requestWithRetry(
+		method: string,
+		params: readonly unknown[],
+	): Promise<unknown> {
+		let lastError: unknown;
+		for (let attempt = 0; attempt <= this.retries; attempt++) {
+			try {
+				return await withTimeout(this.provider.request({ method, params }), {
+					ms: this.timeout,
+					message: `RPC request ${method} timed out after ${this.timeout}ms`,
+				});
+			} catch (error) {
+				lastError = error;
+				if (attempt < this.retries && this.retryDelay > 0) {
+					await sleep(this.retryDelay * 2 ** attempt);
+				}
+			}
+		}
+		throw lastError;
 	}
 
 	/**
@@ -84,10 +113,11 @@ export class RpcClientAdapter implements RpcClient {
 	): Promise<EthProof> {
 		const addressHex = Address.toHex(address);
 
-		const result = await this.provider.request({
-			method: "eth_getProof",
-			params: [addressHex, slots, blockTag],
-		});
+		const result = await this.requestWithRetry("eth_getProof", [
+			addressHex,
+			slots,
+			blockTag,
+		]);
 
 		// Validate response structure
 		if (!result || typeof result !== "object") {
@@ -130,10 +160,10 @@ export class RpcClientAdapter implements RpcClient {
 	async getCode(address: AddressType, blockTag: string): Promise<Hex> {
 		const addressHex = Address.toHex(address);
 
-		const result = await this.provider.request({
-			method: "eth_getCode",
-			params: [addressHex, blockTag],
-		});
+		const result = await this.requestWithRetry("eth_getCode", [
+			addressHex,
+			blockTag,
+		]);
 
 		if (typeof result !== "string") {
 			throw new Error("Invalid eth_getCode response");
@@ -155,10 +185,10 @@ export class RpcClientAdapter implements RpcClient {
 	): Promise<unknown> {
 		const tag =
 			typeof blockTag === "bigint" ? `0x${blockTag.toString(16)}` : blockTag;
-		return await this.provider.request({
-			method: "eth_getBlockByNumber",
-			params: [tag, fullTransactions],
-		});
+		return await this.requestWithRetry("eth_getBlockByNumber", [
+			tag,
+			fullTransactions,
+		]);
 	}
 
 	/**
@@ -172,10 +202,10 @@ export class RpcClientAdapter implements RpcClient {
 		blockHash: Hex,
 		fullTransactions = false,
 	): Promise<unknown> {
-		return await this.provider.request({
-			method: "eth_getBlockByHash",
-			params: [blockHash, fullTransactions],
-		});
+		return await this.requestWithRetry("eth_getBlockByHash", [
+			blockHash,
+			fullTransactions,
+		]);
 	}
 
 	/**
@@ -184,10 +214,7 @@ export class RpcClientAdapter implements RpcClient {
 	 * @returns Latest block number as hex string
 	 */
 	async getBlockNumber(): Promise<Hex> {
-		const result = await this.provider.request({
-			method: "eth_blockNumber",
-			params: [],
-		});
+		const result = await this.requestWithRetry("eth_blockNumber", []);
 
 		if (typeof result !== "string") {
 			throw new Error("Invalid eth_blockNumber response");

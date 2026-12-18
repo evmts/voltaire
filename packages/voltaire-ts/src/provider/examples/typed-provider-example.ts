@@ -141,7 +141,8 @@ export function exampleEventHandling() {
 
 	provider.on("disconnect", (error) => {
 		// error is typed as ProviderRpcError
-		console.error("Disconnected:", error.message, error.code);
+		void error.message;
+		void error.code;
 	});
 
 	// Method chaining
@@ -180,14 +181,14 @@ export async function exampleErrorHandling() {
 					break;
 
 				default:
-					console.error("Unknown error:", error.message);
+					void error.message;
 			}
 
 			// Access error data if available
 			if (error.data) {
 			}
 		} else {
-			console.error("Unexpected error:", error);
+			void error;
 		}
 	}
 }

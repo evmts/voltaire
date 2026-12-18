@@ -59,12 +59,36 @@ export class BatchQueue<T, R> {
 	}> = [];
 	private timer: ReturnType<typeof setTimeout> | null = null;
 	private processing = false;
+	private drainWaiters: Array<() => void> = [];
 
 	constructor(options: BatchQueueOptions<T, R>) {
+		if (!Number.isInteger(options.maxBatchSize) || options.maxBatchSize < 1) {
+			throw new RangeError(
+				`maxBatchSize must be an integer >= 1, got ${options.maxBatchSize}`,
+			);
+		}
+		if (!Number.isFinite(options.maxWaitTime) || options.maxWaitTime < 0) {
+			throw new RangeError(
+				`maxWaitTime must be a non-negative finite number, got ${options.maxWaitTime}`,
+			);
+		}
 		this.maxBatchSize = options.maxBatchSize;
 		this.maxWaitTime = options.maxWaitTime;
 		this.processBatch = options.processBatch;
 		this.onError = options.onError;
+	}
+
+	private notifyDrainWaiters(): void {
+		if (
+			this.queue.length === 0 &&
+			!this.processing &&
+			this.drainWaiters.length > 0
+		) {
+			const waiters = this.drainWaiters.splice(0);
+			for (const resolve of waiters) {
+				resolve();
+			}
+		}
 	}
 
 	/**
@@ -127,17 +151,25 @@ export class BatchQueue<T, R> {
 			// Process batch
 			const results = await this.processBatch(items);
 
+			if (results.length !== batch.length) {
+				throw new Error(
+					`processBatch returned ${results.length} results for ${batch.length} items`,
+				);
+			}
+
 			// Resolve individual promises
-			// Safety: Loop bounds guarantee batch[i] exists (i < batch.length)
-			// Contract: processBatch must return results.length === items.length
 			for (let i = 0; i < batch.length; i++) {
-				// biome-ignore lint/style/noNonNullAssertion: loop bounds guarantee indices exist
+				// biome-ignore lint/style/noNonNullAssertion: results.length === batch.length verified above
 				batch[i]?.resolve(results[i]!);
 			}
 		} catch (error) {
-			// Notify error handler
+			// Notify error handler safely so throwing onError never hangs batch callers
 			if (this.onError) {
-				this.onError(error, items);
+				try {
+					this.onError(error, items);
+				} catch {
+					// Isolate onError failures from batch rejection
+				}
 			}
 
 			// Reject all promises in batch
@@ -153,8 +185,10 @@ export class BatchQueue<T, R> {
 
 				// Flush immediately if batch is full
 				if (this.queue.length >= this.maxBatchSize) {
-					this.flush();
+					void this.flush();
 				}
+			} else {
+				this.notifyDrainWaiters();
 			}
 		}
 	}
@@ -181,6 +215,7 @@ export class BatchQueue<T, R> {
 		}
 
 		this.queue = [];
+		this.notifyDrainWaiters();
 	}
 
 	/**
@@ -188,8 +223,13 @@ export class BatchQueue<T, R> {
 	 */
 	async drain(): Promise<void> {
 		while (this.queue.length > 0 || this.processing) {
-			await this.flush();
-			await new Promise((resolve) => setTimeout(resolve, 10));
+			if (!this.processing && this.queue.length > 0) {
+				await this.flush();
+			} else {
+				await new Promise<void>((resolve) => {
+					this.drainWaiters.push(resolve);
+				});
+			}
 		}
 	}
 }
@@ -282,14 +322,44 @@ export class AsyncQueue<T, R> {
 		resolve: (value: R) => void;
 		reject: (error: unknown) => void;
 	}> = [];
+	private queueHead = 0;
 	private active = 0;
+	private drainWaiters: Array<() => void> = [];
 
 	constructor(
 		processFn: (item: T) => Promise<R>,
 		options: { concurrency: number },
 	) {
+		if (!Number.isInteger(options.concurrency) || options.concurrency < 1) {
+			throw new RangeError(
+				`concurrency must be an integer >= 1, got ${options.concurrency}`,
+			);
+		}
 		this.processFn = processFn;
 		this.concurrency = options.concurrency;
+	}
+
+	private dequeue() {
+		if (this.queueHead >= this.queue.length) return undefined;
+		const entry = this.queue[this.queueHead++];
+		if (this.queueHead > 64 && this.queueHead * 2 >= this.queue.length) {
+			this.queue = this.queue.slice(this.queueHead);
+			this.queueHead = 0;
+		}
+		return entry;
+	}
+
+	private notifyDrainWaiters(): void {
+		if (
+			this.size() === 0 &&
+			this.active === 0 &&
+			this.drainWaiters.length > 0
+		) {
+			const waiters = this.drainWaiters.splice(0);
+			for (const resolve of waiters) {
+				resolve();
+			}
+		}
 	}
 
 	/**
@@ -301,7 +371,7 @@ export class AsyncQueue<T, R> {
 	async add(item: T): Promise<R> {
 		return new Promise<R>((resolve, reject) => {
 			this.queue.push({ item, resolve, reject });
-			this.process();
+			void this.process();
 		});
 	}
 
@@ -309,15 +379,16 @@ export class AsyncQueue<T, R> {
 	 * Process items from queue
 	 */
 	private async process(): Promise<void> {
-		if (this.active >= this.concurrency || this.queue.length === 0) {
+		if (this.active >= this.concurrency || this.size() === 0) {
 			return;
 		}
 
 		this.active++;
 
-		const entry = this.queue.shift();
+		const entry = this.dequeue();
 		if (!entry) {
 			this.active--;
+			this.notifyDrainWaiters();
 			return;
 		}
 
@@ -328,7 +399,11 @@ export class AsyncQueue<T, R> {
 			entry.reject(error);
 		} finally {
 			this.active--;
-			this.process();
+			if (this.size() > 0) {
+				void this.process();
+			} else {
+				this.notifyDrainWaiters();
+			}
 		}
 	}
 
@@ -336,7 +411,7 @@ export class AsyncQueue<T, R> {
 	 * Get current queue size
 	 */
 	size(): number {
-		return this.queue.length;
+		return this.queue.length - this.queueHead;
 	}
 
 	/**
@@ -350,8 +425,9 @@ export class AsyncQueue<T, R> {
 	 * Wait for all operations to complete
 	 */
 	async drain(): Promise<void> {
-		while (this.queue.length > 0 || this.active > 0) {
-			await new Promise((resolve) => setTimeout(resolve, 10));
-		}
+		if (this.size() === 0 && this.active === 0) return;
+		await new Promise<void>((resolve) => {
+			this.drainWaiters.push(resolve);
+		});
 	}
 }

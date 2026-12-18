@@ -35,11 +35,11 @@ export function from(response) {
 	// Validate id
 	if (
 		typeof id !== "string" &&
-		typeof id !== "number" &&
 		id !== null &&
-		id !== undefined
+		id !== undefined &&
+		!(typeof id === "number" && Number.isFinite(id))
 	) {
-		throw new TypeError("Response id must be string, number, or null");
+		throw new TypeError("Response id must be string, finite number, or null");
 	}
 
 	// Must have either result or error, but not both
@@ -72,8 +72,8 @@ export function from(response) {
 		throw new TypeError("Response error must be an object");
 	}
 
-	if (typeof error.code !== "number") {
-		throw new TypeError("Error code must be a number");
+	if (typeof error.code !== "number" || !Number.isInteger(error.code)) {
+		throw new TypeError("Error code must be an integer");
 	}
 
 	if (typeof error.message !== "string") {

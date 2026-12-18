@@ -32,12 +32,12 @@ import { watchEvents } from "./watchEvents.js";
  */
 
 /**
- * Create unique key for log deduplication
- * @param {{ blockNumber: string, logIndex: string }} log
+ * Create unique key for log deduplication (includes blockHash for reorg safety)
+ * @param {{ blockNumber: string, blockHash?: string, logIndex: string }} log
  * @returns {string}
  */
 function getLogKey(log) {
-	return `${log.blockNumber}:${log.logIndex}`;
+	return `${log.blockNumber}:${log.blockHash ?? ""}:${log.logIndex}`;
 }
 
 /**

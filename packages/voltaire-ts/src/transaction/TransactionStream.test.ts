@@ -190,3 +190,68 @@ for (const mode of ["watchPending", "watchConfirmed"] as const) {
 		expect(sizes).toEqual([4, 5]);
 	});
 }
+
+it("track yields pending -> confirmed, handles offline RPC on timeout, and checks receipt blockHash", async () => {
+	const { StreamAbortedError } = await import("../stream/errors.js");
+	const { TransactionStreamAbortedError } = await import("./errors.js");
+	expect(new TransactionStreamAbortedError()).toBeInstanceOf(
+		StreamAbortedError,
+	);
+
+	// 1. Offline RPC on timeout still yields dropped/timeout without throwing
+	const offlineProvider = {
+		request: async () => {
+			throw new Error("ECONNREFUSED");
+		},
+		on: () => offlineProvider,
+		removeListener: () => offlineProvider,
+	};
+	const offlineStream = TransactionStream({
+		provider: offlineProvider as never,
+	});
+	const timeoutRes = await offlineStream
+		.track(tx(0).hash, { timeout: 10, pollingInterval: 5 })
+		.next();
+	expect(timeoutRes.value?.type).toBe("dropped");
+	if (timeoutRes.value?.type === "dropped") {
+		expect(timeoutRes.value.reason).toBe("timeout");
+		expect(timeoutRes.value.metadata.chainHead).toBe(0n);
+	}
+
+	// 2. Pending -> mined with mismatched receipt blockHash (mid-flight reorg) -> matching receipt -> confirmed
+	let pollStep = 0;
+	const wrongBlockHash = `0x${"99".repeat(32)}`;
+	const reorgProvider = {
+		request: async ({ method }: { method: string }) => {
+			if (method === "eth_blockNumber") return "0x5";
+			if (method === "eth_getTransactionByHash") {
+				pollStep++;
+				if (pollStep === 1) {
+					return { ...tx(0), blockNumber: null, blockHash: null };
+				}
+				return { ...tx(0), blockNumber: "0x5", blockHash };
+			}
+			if (method === "eth_getTransactionReceipt") {
+				if (pollStep === 2) {
+					return { ...receipt(tx(0).hash), blockHash: wrongBlockHash };
+				}
+				return receipt(tx(0).hash);
+			}
+			return null;
+		},
+		on: () => reorgProvider,
+		removeListener: () => reorgProvider,
+	};
+	const events = [];
+	for await (const ev of TransactionStream({
+		provider: reorgProvider as never,
+	}).track(tx(0).hash, {
+		pollingInterval: 5,
+		timeout: 500,
+		confirmations: 1,
+	})) {
+		events.push(ev);
+	}
+	expect(events.map((e) => e.type)).toEqual(["pending", "confirmed"]);
+	expect(pollStep).toBe(3);
+});

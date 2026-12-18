@@ -68,31 +68,55 @@ export async function withTimeout<T>(
 ): Promise<T> {
 	const { ms, message = "Operation timed out", signal } = options;
 
-	// Check if already aborted
+	// Check if already aborted (also attach no-op rejection handler to avoid unhandled rejection)
 	if (signal?.aborted) {
+		promise.catch(() => {});
 		throw new Error("Operation aborted");
 	}
 
-	return Promise.race([
-		promise,
-		new Promise<never>((_, reject) => {
-			// Timeout timer
-			const timeoutId = setTimeout(() => {
-				reject(new TimeoutError(message));
-			}, ms);
+	return new Promise<T>((resolve, reject) => {
+		let settled = false;
 
-			// Clean up timeout when promise settles
-			promise.finally(() => clearTimeout(timeoutId));
-
-			// Handle abort signal
+		const cleanup = () => {
+			clearTimeout(timeoutId);
 			if (signal) {
-				signal.addEventListener("abort", () => {
-					clearTimeout(timeoutId);
-					reject(new Error("Operation aborted"));
-				});
+				signal.removeEventListener("abort", onAbort);
 			}
-		}),
-	]);
+		};
+
+		const onAbort = () => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			reject(new Error("Operation aborted"));
+		};
+
+		const timeoutId = setTimeout(() => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			reject(new TimeoutError(message));
+		}, ms);
+
+		if (signal) {
+			signal.addEventListener("abort", onAbort, { once: true });
+		}
+
+		promise.then(
+			(value) => {
+				if (settled) return;
+				settled = true;
+				cleanup();
+				resolve(value);
+			},
+			(error) => {
+				if (settled) return;
+				settled = true;
+				cleanup();
+				reject(error);
+			},
+		);
+	});
 }
 
 /**
@@ -173,20 +197,25 @@ export function wrapWithTimeout<TArgs extends unknown[], TReturn>(
  */
 export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 	return new Promise((resolve, reject) => {
-		// Check if already aborted
 		if (signal?.aborted) {
 			reject(new Error("Operation aborted"));
 			return;
 		}
 
-		const timeoutId = setTimeout(resolve, ms);
+		const onAbort = () => {
+			clearTimeout(timeoutId);
+			reject(new Error("Operation aborted"));
+		};
 
-		// Handle abort signal
+		const timeoutId = setTimeout(() => {
+			if (signal) {
+				signal.removeEventListener("abort", onAbort);
+			}
+			resolve();
+		}, ms);
+
 		if (signal) {
-			signal.addEventListener("abort", () => {
-				clearTimeout(timeoutId);
-				reject(new Error("Operation aborted"));
-			});
+			signal.addEventListener("abort", onAbort, { once: true });
 		}
 	});
 }
@@ -276,22 +305,30 @@ export async function executeWithTimeout<T>(
 	fn: () => Promise<T>,
 	timeoutMs: number,
 	maxRetries = 0,
+	signal?: AbortSignal,
 ): Promise<T> {
+	if (maxRetries < 0) {
+		throw new RangeError(`maxRetries must be >= 0, got ${maxRetries}`);
+	}
 	let lastError: unknown;
 
 	for (let attempt = 0; attempt <= maxRetries; attempt++) {
 		try {
-			return await withTimeout(fn(), { ms: timeoutMs });
+			return await withTimeout(fn(), { ms: timeoutMs, signal });
 		} catch (error) {
 			lastError = error;
 
-			// Don't retry if not a timeout error
-			if (!(error instanceof TimeoutError) || attempt >= maxRetries) {
+			// Don't retry if not a timeout error or aborted
+			if (
+				!(error instanceof TimeoutError) ||
+				attempt >= maxRetries ||
+				signal?.aborted
+			) {
 				throw error;
 			}
 
 			// Wait briefly before retry
-			await sleep(100);
+			await sleep(100, signal);
 		}
 	}
 

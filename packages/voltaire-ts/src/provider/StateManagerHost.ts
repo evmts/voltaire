@@ -49,12 +49,23 @@ type StateManagerFFIHandle = {
  * });
  * ```
  */
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+/**
+ * WeakMap associating each StateManagerHost with its EIP-1153 transient storage map.
+ */
+const hostTransientStorage = new WeakMap<
+	BrandedHost,
+	Map<string, Map<string, bigint>>
+>();
+
 export function StateManagerHost(stateManager: StateManager): BrandedHost {
 	// Internal transient storage (EIP-1153)
-	// Transaction-scoped, cleared at end of tx
+	// Transaction-scoped, cleared at end of tx via clearTransientStorage(host)
 	const transientStorage = new Map<string, Map<string, bigint>>();
 
-	return Host({
+	const host = Host({
 		getBalance: (address: AddressType): bigint => {
 			// StateManager methods are async, but Host interface requires sync
 			// For MVP, we throw if async needed. Production version needs different approach.
@@ -114,14 +125,15 @@ export function StateManagerHost(stateManager: StateManager): BrandedHost {
 			addrStorage.set(slot.toString(16), value);
 		},
 	});
+	hostTransientStorage.set(host, transientStorage);
+	return host;
 }
 
 /**
- * Clear transient storage (call at end of transaction)
+ * Clear EIP-1153 transient storage for this host (call at end of transaction).
  */
-export function clearTransientStorage(_host: BrandedHost): void {
-	// Access internal transient storage if possible
-	// For now, this is a no-op - caller must manage transaction boundaries
+export function clearTransientStorage(host: BrandedHost): void {
+	hostTransientStorage.get(host)?.clear();
 }
 
 // ========================================================================
@@ -134,7 +146,14 @@ export function clearTransientStorage(_host: BrandedHost): void {
  * Workaround for Bun FFI cstring bug in 1.2.20
  */
 function encodeCString(str: string): Uint8Array {
-	return new TextEncoder().encode(`${str}\0`);
+	return textEncoder.encode(`${str}\0`);
+}
+
+function decodeCString(buffer: Uint8Array): string {
+	const nullIndex = buffer.indexOf(0);
+	return textDecoder.decode(
+		nullIndex === -1 ? buffer : buffer.subarray(0, nullIndex),
+	);
 }
 
 function asFFIHandle(stateManager: StateManager): StateManagerFFIHandle {
@@ -165,8 +184,7 @@ function getBalanceSync(
 		throw new Error(`Failed to get balance: error ${result}`);
 	}
 
-	const nullIndex = buffer.indexOf(0);
-	const hexString = new TextDecoder().decode(buffer.subarray(0, nullIndex));
+	const hexString = decodeCString(buffer);
 	return BigInt(hexString);
 }
 
@@ -268,8 +286,7 @@ function getStorageSync(
 		throw new Error(`Failed to get storage: error ${result}`);
 	}
 
-	const nullIndex = buffer.indexOf(0);
-	const hexString = new TextDecoder().decode(buffer.subarray(0, nullIndex));
+	const hexString = decodeCString(buffer);
 	return BigInt(hexString);
 }
 

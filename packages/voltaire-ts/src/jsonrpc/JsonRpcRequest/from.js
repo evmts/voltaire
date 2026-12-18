@@ -33,11 +33,11 @@ export function from(request) {
 
 	if (
 		typeof id !== "string" &&
-		typeof id !== "number" &&
 		id !== null &&
-		id !== undefined
+		id !== undefined &&
+		!(typeof id === "number" && Number.isFinite(id))
 	) {
-		throw new TypeError("Request id must be string, number, or null");
+		throw new TypeError("Request id must be string, finite number, or null");
 	}
 
 	// Validate method

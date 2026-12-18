@@ -59,6 +59,15 @@ describe("BatchResponse", () => {
 			).toThrow(TypeError);
 		});
 
+		it("throws if response has both result and error", () => {
+			expect(() =>
+				from([
+					// @ts-expect-error - Testing invalid input
+					{ id: 1, result: "0x1", error: { code: -32600, message: "bad" } },
+				]),
+			).toThrow(TypeError);
+		});
+
 		it("validates all responses in batch", () => {
 			expect(() =>
 				from([

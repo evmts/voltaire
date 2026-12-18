@@ -16,11 +16,11 @@
 export function from(value) {
 	if (
 		typeof value !== "string" &&
-		typeof value !== "number" &&
-		value !== null
+		value !== null &&
+		!(typeof value === "number" && Number.isFinite(value))
 	) {
 		throw new TypeError(
-			`JSON-RPC ID must be string, number, or null. Got ${typeof value}`,
+			`JSON-RPC ID must be string, finite number, or null. Got ${typeof value}`,
 		);
 	}
 	return value;

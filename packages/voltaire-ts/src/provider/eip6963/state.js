@@ -25,11 +25,23 @@ export const listeners = new Set();
 export let listening = false;
 
 /**
- * Set listening state
- * @param {boolean} value
+ * Active announce listener reference so reset() can detach it cleanly.
+ * @type {((event: Event) => void) | null}
  */
-export function setListening(value) {
+export let activeAnnounceListener = null;
+
+/**
+ * Set listening state and optional active handler
+ * @param {boolean} value
+ * @param {((event: Event) => void) | null} [handler]
+ */
+export function setListening(value, handler) {
 	listening = value;
+	if (handler !== undefined) {
+		activeAnnounceListener = handler;
+	} else if (!value) {
+		activeAnnounceListener = null;
+	}
 }
 
 /**
@@ -47,10 +59,21 @@ export function notify() {
 }
 
 /**
- * Clear all state (for testing)
+ * Clear all state (for testing) and detach active window listener if attached
  */
 export function reset() {
+	if (
+		listening &&
+		activeAnnounceListener &&
+		typeof globalThis.removeEventListener === "function"
+	) {
+		globalThis.removeEventListener(
+			"eip6963:announceProvider",
+			activeAnnounceListener,
+		);
+	}
 	providers.clear();
 	listeners.clear();
 	listening = false;
+	activeAnnounceListener = null;
 }

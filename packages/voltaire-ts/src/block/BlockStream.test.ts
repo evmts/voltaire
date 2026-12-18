@@ -256,7 +256,7 @@ describe("BlockStream.watch", () => {
 			if (!(e instanceof BlockStreamAbortedError)) throw e;
 		}
 
-		expect(results.length).toBeGreaterThanOrEqual(1);
+		expect(results.length).toBeGreaterThanOrEqual(3);
 		const firstEvent = results[0] as { type: string };
 		expect(firstEvent.type).toBe("blocks");
 	});
@@ -295,45 +295,54 @@ describe("BlockStream.watch", () => {
 
 	it("detects reorg via block number regression", async () => {
 		let callCount = 0;
-		// Simulate: block 100, 101, then reorg to 100' (different hash)
+		const h100 = `0x${"1".repeat(64)}`;
+		const h101 = `0x${"2".repeat(64)}`;
+		const h102 = `0x${"3".repeat(64)}`;
+		const h101Reorg = `0x${"4".repeat(64)}`;
+		// Chain: 100 -> 101 -> 102, then regresses to 101' (parent = 100)
 		const blocks: Record<string, ReturnType<typeof createMockBlock>> = {
-			"100": createMockBlock(100, undefined, `0x${"1".repeat(64)}`),
-			"101": createMockBlock(101, `0x${"1".repeat(64)}`, `0x${"2".repeat(64)}`),
-			"100_reorg": createMockBlock(100, undefined, `0x${"3".repeat(64)}`), // Different hash
+			"100": createMockBlock(100, undefined, h100),
+			"101": createMockBlock(101, h100, h101),
+			"102": createMockBlock(102, h101, h102),
+			"101_reorg": createMockBlock(101, h100, h101Reorg),
 		};
 
 		const provider = createMockProvider({
 			eth_blockNumber: () => {
 				callCount++;
-				if (callCount <= 2) return "0x64"; // 100
-				if (callCount === 3) return "0x65"; // 101
-				return "0x64"; // Back to 100 (reorg)
+				if (callCount === 1) return "0x64"; // 100 (initial)
+				if (callCount === 2) return "0x65"; // 101
+				if (callCount === 3) return "0x66"; // 102
+				return "0x65"; // Regress to 101'
 			},
 			eth_getBlockByNumber: (params) => {
-				const _num = Number.parseInt((params as [string])[0], 16);
-				if (callCount <= 2) return blocks["100"];
-				if (callCount === 3) return blocks["101"];
-				return blocks["100_reorg"];
-			},
-			eth_getBlockByHash: (_params) => {
-				// For walking back during reorg detection
-				return blocks["100_reorg"];
+				const num = Number.parseInt((params as [string])[0], 16);
+				if (num === 100) return blocks["100"];
+				if (num === 101)
+					return callCount <= 3 ? blocks["101"] : blocks["101_reorg"];
+				if (num === 102) return blocks["102"];
+				return null;
 			},
 		});
 
 		const stream = BlockStream({ provider });
 		const controller = new AbortController();
-		const results: Array<{ type: string }> = [];
+		const results: Array<{
+			type: string;
+			removed?: Array<{ number: bigint; hash: string }>;
+			added?: Array<{ hash: string }>;
+			commonAncestor?: { number: bigint; hash: string };
+		}> = [];
 
-		setTimeout(() => controller.abort(), 200);
+		setTimeout(() => controller.abort(), 300);
 
 		try {
 			for await (const result of stream.watch({
 				signal: controller.signal,
-				pollingInterval: 10,
+				pollingInterval: 5,
 			})) {
-				results.push(result as { type: string });
-				if (results.some((r) => r.type === "reorg")) {
+				results.push(result as (typeof results)[0]);
+				if (result.type === "reorg") {
 					controller.abort();
 				}
 			}
@@ -341,8 +350,11 @@ describe("BlockStream.watch", () => {
 			if (!(e instanceof BlockStreamAbortedError)) throw e;
 		}
 
-		// Should have at least one blocks event
-		expect(results.length).toBeGreaterThanOrEqual(1);
+		const reorg = results.find((r) => r.type === "reorg");
+		expect(reorg).toBeDefined();
+		expect(reorg?.commonAncestor?.number).toBe(100n);
+		expect(reorg?.removed?.map((b) => b.hash)).toEqual([h102, h101]);
+		expect(reorg?.added?.map((b) => b.hash)).toEqual([h101Reorg]);
 	});
 
 	it("detects reorg via parent hash mismatch", async () => {
@@ -574,37 +586,81 @@ describe("Reorg events", () => {
 			if (!(e instanceof BlockStreamAbortedError)) throw e;
 		}
 
-		// Check we got at least the initial blocks event
-		expect(results.length).toBeGreaterThanOrEqual(1);
+		const reorg = results.find((r) => r.type === "reorg");
+		expect(reorg).toBeDefined();
+		expect(reorg?.removed).toHaveLength(1);
+		expect(reorg?.added).toHaveLength(1);
 	});
 
-	it("reorg event has commonAncestor", async () => {
-		// Similar test but specifically checking commonAncestor
-		// This is a simplified version - full reorg detection is complex
+	it("handles depth-2 reorg and reports exact commonAncestor", async () => {
+		let step = 0;
+		const h100 = `0x${"a".repeat(64)}`;
+		const h101 = `0x${"b".repeat(64)}`;
+		const h102 = `0x${"c".repeat(64)}`;
+		const h101b = `0x${"d".repeat(64)}`;
+		const h102b = `0x${"e".repeat(64)}`;
+		const h103b = `0x${"f".repeat(64)}`;
+		const b100 = createMockBlock(100, undefined, h100);
+		const b101 = createMockBlock(101, h100, h101);
+		const b102 = createMockBlock(102, h101, h102);
+		const b101b = createMockBlock(101, h100, h101b);
+		const b102b = createMockBlock(102, h101b, h102b);
+		const b103b = createMockBlock(103, h102b, h103b);
+
+		const byHash: Record<string, ReturnType<typeof createMockBlock>> = {
+			[h100]: b100,
+			[h101b]: b101b,
+			[h102b]: b102b,
+		};
+
 		const provider = createMockProvider({
-			eth_blockNumber: () => "0x64",
-			eth_getBlockByNumber: () => createMockBlock(100),
+			eth_blockNumber: () => {
+				step++;
+				if (step === 1) return "0x64"; // 100
+				if (step === 2) return "0x65"; // 101
+				if (step === 3) return "0x66"; // 102
+				return "0x67"; // 103' on forked branch
+			},
+			eth_getBlockByNumber: (params) => {
+				const num = Number.parseInt((params as [string])[0], 16);
+				if (num === 100) return b100;
+				if (num === 101) return b101;
+				if (num === 102) return b102;
+				if (num === 103) return b103b;
+				return null;
+			},
+			eth_getBlockByHash: (params) => byHash[(params as [string])[0]] ?? null,
 		});
 
 		const stream = BlockStream({ provider });
 		const controller = new AbortController();
+		const events: Array<{
+			type: string;
+			commonAncestor?: { number: bigint; hash: string };
+			removed?: Array<{ hash: string }>;
+			added?: Array<{ hash: string }>;
+		}> = [];
 
-		setTimeout(() => controller.abort(), 50);
+		setTimeout(() => controller.abort(), 300);
 
 		try {
-			for await (const _result of stream.watch({
+			for await (const ev of stream.watch({
 				signal: controller.signal,
-				pollingInterval: 10,
+				pollingInterval: 5,
 			})) {
-				// Just verify we can iterate
-				controller.abort();
+				events.push(ev as (typeof events)[0]);
+				if (ev.type === "reorg") controller.abort();
 			}
 		} catch (e) {
 			if (!(e instanceof BlockStreamAbortedError)) throw e;
 		}
 
-		// Test passes if no errors
-		expect(true).toBe(true);
+		const reorg = events.find((e) => e.type === "reorg");
+		expect(reorg).toBeDefined();
+		expect(reorg?.commonAncestor?.number).toBe(100n);
+		expect(reorg?.commonAncestor?.hash).toBe(h100);
+		expect(reorg?.removed?.map((b) => b.hash)).toEqual([h102, h101]);
+		expect(reorg?.added?.map((b) => b.hash)).toEqual([h101b, h102b, h103b]);
 	});
 });
 
