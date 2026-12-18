@@ -153,6 +153,7 @@ pub const Proof = struct {
     /// if we hash(current, sibling) or hash(sibling, current) at each level).
     pub fn verify(self: *const Self, expected_root: *const Hash.Hash, leaf_position: u256) bool {
         if (self.proof.len == 0) {
+            if (leaf_position != 0) return false;
             // Empty proof - value hash should equal root
             if (self.value.len != Hash.SIZE) {
                 return false;
@@ -190,6 +191,8 @@ pub const Proof = struct {
             pos >>= 1;
         }
 
+        // Reject out-of-range leaf_position (pos >= 2^depth would alias lower bits).
+        if (pos != 0) return false;
         return std.mem.eql(u8, &current, expected_root);
     }
 

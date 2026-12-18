@@ -836,6 +836,7 @@ pub fn build(b: *std.Build) void {
     });
     wasm_primitives_mod.addImport("crypto", wasm_crypto_mod);
     wasm_primitives_mod.addImport("z_ens_normalize", wasm_z_ens_normalize_mod);
+    wasm_primitives_mod.addImport("primitives", wasm_primitives_mod);
 
     // Circular dep: crypto needs primitives
     wasm_crypto_mod.addImport("primitives", wasm_primitives_mod);
@@ -1383,6 +1384,7 @@ fn addCrossPlatformNativeBuilds(
         });
         target_primitives_mod.addImport("crypto", target_crypto_mod);
         target_primitives_mod.addImport("z_ens_normalize", target_z_ens_normalize_mod);
+        target_primitives_mod.addImport("primitives", target_primitives_mod);
 
         // Circular dep: crypto needs primitives
         target_crypto_mod.addImport("primitives", target_primitives_mod);

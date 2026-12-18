@@ -7,7 +7,7 @@ const HashUtils = crypto.HashUtils;
 fn benchKeccak256Small(allocator: std.mem.Allocator) void {
     const data = "test";
     const hash = HashUtils.keccak256(data);
-    _ = hash;
+    std.mem.doNotOptimizeAway(hash);
     _ = allocator;
 }
 
@@ -15,7 +15,7 @@ fn benchKeccak256Small(allocator: std.mem.Allocator) void {
 fn benchKeccak256Medium(allocator: std.mem.Allocator) void {
     const data = @as([32]u8, @splat(0xab));
     const hash = HashUtils.keccak256(&data);
-    _ = hash;
+    std.mem.doNotOptimizeAway(hash);
     _ = allocator;
 }
 
@@ -23,7 +23,7 @@ fn benchKeccak256Medium(allocator: std.mem.Allocator) void {
 fn benchKeccak256Large(allocator: std.mem.Allocator) void {
     const data = @as([1024]u8, @splat(0xab));
     const hash = HashUtils.keccak256(&data);
-    _ = hash;
+    std.mem.doNotOptimizeAway(hash);
     _ = allocator;
 }
 
@@ -31,7 +31,7 @@ fn benchKeccak256Large(allocator: std.mem.Allocator) void {
 fn benchKeccak256VeryLarge(allocator: std.mem.Allocator) void {
     const data = @as([65536]u8, @splat(0xab));
     const hash = HashUtils.keccak256(&data);
-    _ = hash;
+    std.mem.doNotOptimizeAway(hash);
     _ = allocator;
 }
 
@@ -39,7 +39,7 @@ fn benchKeccak256VeryLarge(allocator: std.mem.Allocator) void {
 fn benchComputeFunctionSelector(allocator: std.mem.Allocator) void {
     const signature = "transfer(address,uint256)";
     const selector = HashUtils.selectorFromSignature(signature);
-    _ = selector;
+    std.mem.doNotOptimizeAway(selector);
     _ = allocator;
 }
 
@@ -47,19 +47,19 @@ fn benchComputeFunctionSelector(allocator: std.mem.Allocator) void {
 fn benchHashMessage(allocator: std.mem.Allocator) void {
     const message = "Hello, Ethereum!";
     const hash = HashUtils.eip191HashMessage(message, allocator) catch unreachable;
-    _ = hash;
+    std.mem.doNotOptimizeAway(hash);
 }
 
 // Benchmark: eip191HashMessage with bytes
 fn benchHashMessageBytes(allocator: std.mem.Allocator) void {
     const message = [_]u8{ 0xde, 0xad, 0xbe, 0xef };
     const hash = HashUtils.eip191HashMessage(&message, allocator) catch unreachable;
-    _ = hash;
+    std.mem.doNotOptimizeAway(hash);
 }
 
 pub fn main(init: std.process.Init) !void {
     const stdout = std.Io.File.stdout();
-    var bench = zbench.Benchmark.init(std.heap.page_allocator, .{});
+    var bench = zbench.Benchmark.init(init.gpa, .{});
     defer bench.deinit();
 
     try bench.add("Keccak256 (4 bytes)", benchKeccak256Small, .{});

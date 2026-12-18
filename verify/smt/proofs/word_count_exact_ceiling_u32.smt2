@@ -13,7 +13,7 @@
 ;; Method  : assert hypotheses and NOT(claim). Expected `unsat`: no
 ;;           counterexample exists over the whole input space.
 ;; Modelled production source (pinned in verify/smt/model_pins.json):
-;; --- [zig] packages/voltaire-zig/src/primitives/GasConstants/gas_constants.zig:529 (wordCount)
+;; --- [zig] packages/voltaire-zig/src/primitives/GasConstants/gas_constants.zig:528 (wordCount)
 ;;   | pub inline fn wordCount(bytes: usize) usize {
 ;;   |     // Exact ceil(bytes / 32) for every usize: no `bytes + 31` that could wrap.
 ;;   |     // (verify/smt word_count_exact_ceiling)

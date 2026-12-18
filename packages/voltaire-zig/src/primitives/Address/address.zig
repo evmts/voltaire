@@ -153,11 +153,11 @@ pub fn toShortHex(address: Address) [14]u8 {
 }
 
 pub fn compare(a: Address, b: Address) i8 {
-    for (a.bytes, b.bytes) |a_byte, b_byte| {
-        if (a_byte < b_byte) return -1;
-        if (a_byte > b_byte) return 1;
-    }
-    return 0;
+    return switch (std.mem.order(u8, &a.bytes, &b.bytes)) {
+        .lt => -1,
+        .eq => 0,
+        .gt => 1,
+    };
 }
 
 pub fn lessThan(a: Address, b: Address) bool {
@@ -367,7 +367,7 @@ pub const PublicKey = struct {
 
     fn toAddress(self: PublicKey) Address {
         var hash: [32]u8 = undefined;
-        var pubkey_bytes: [64]u8 = undefined;
+        var pubkey_bytes: [64]u8 = @splat(0);
 
         @memcpy(pubkey_bytes[0..32], &self.x);
 

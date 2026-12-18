@@ -24,6 +24,39 @@ pub const FusionPattern = struct {
     length: u8,
 };
 
+/// Packed bitset of valid JUMPDEST positions (1 bit per bytecode offset).
+/// Replaces a hash map with a single allocation and O(1) bit-shift lookup.
+pub const JumpDestBitset = struct {
+    words: []u64 = &.{},
+    code_len: usize = 0,
+
+    pub const empty: JumpDestBitset = .{};
+
+    pub fn init(allocator: std.mem.Allocator, code_len: usize) !JumpDestBitset {
+        if (code_len == 0) return .{ .words = &.{}, .code_len = 0 };
+        const word_count = (code_len + 63) / 64;
+        const words = try allocator.alloc(u64, word_count);
+        @memset(words, 0);
+        return .{ .words = words, .code_len = code_len };
+    }
+
+    pub fn deinit(self: *JumpDestBitset, allocator: std.mem.Allocator) void {
+        if (self.words.len > 0) allocator.free(self.words);
+        self.* = .empty;
+    }
+
+    pub inline fn set(self: *JumpDestBitset, pc: u32) void {
+        const idx: usize = @intCast(pc);
+        self.words[idx >> 6] |= @as(u64, 1) << @as(u6, @truncate(idx));
+    }
+
+    pub inline fn contains(self: *const JumpDestBitset, pc: u32) bool {
+        const idx: usize = @intCast(pc);
+        if (idx >= self.code_len) return false;
+        return ((self.words[idx >> 6] >> @as(u6, @truncate(idx))) & 1) != 0;
+    }
+};
+
 /// Represents analyzed bytecode with pre-validated jump destinations
 pub const Bytecode = struct {
     /// Allocator owning valid_jumpdests
@@ -32,15 +65,15 @@ pub const Bytecode = struct {
     /// Raw bytecode bytes
     code: []const u8,
 
-    /// Pre-analyzed valid JUMPDEST positions
-    valid_jumpdests: std.AutoArrayHashMapUnmanaged(u32, void),
+    /// Pre-analyzed valid JUMPDEST positions (packed bitset)
+    valid_jumpdests: JumpDestBitset,
 
     /// Initialize bytecode with jump destination analysis
     pub fn init(allocator: std.mem.Allocator, code: []const u8) !Bytecode {
-        var valid_jumpdests: std.AutoArrayHashMapUnmanaged(u32, void) = .empty;
+        var valid_jumpdests = try JumpDestBitset.init(allocator, code.len);
         errdefer valid_jumpdests.deinit(allocator);
 
-        try analyzeJumpDests(allocator, code, &valid_jumpdests);
+        analyzeJumpDests(code, &valid_jumpdests);
 
         return Bytecode{
             .allocator = allocator,
@@ -77,28 +110,30 @@ pub const Bytecode = struct {
         return self.code[pc];
     }
 
-    /// Get typed Opcode enum at position
+    /// Get typed Opcode enum at position (returns null on OOB or undefined opcode byte)
     pub fn getOpcodeEnum(self: *const Bytecode, pc: u32) ?Opcode {
         const byte = self.getOpcode(pc) orelse return null;
-        return @fromBackingInt(@intCast(byte));
+        if (!Opcode.isValid(byte)) return null;
+        return @fromBackingInt(byte);
     }
 
     /// Read immediate data for PUSH operations
     /// Returns the N bytes following the current PC (for PUSHN instructions)
     pub fn readImmediate(self: *const Bytecode, pc: u32, size: u8) ?u256 {
+        if (size > 32) return null;
         const pc_usize: usize = @intCast(pc);
         const size_usize: usize = size;
 
-        // Check if we have enough bytes: current position + 1 (opcode) + size
-        if (pc_usize + 1 + size_usize > self.code.len) {
+        // Check if we have enough bytes without overflow: pc + 1 + size <= code.len
+        const start = std.math.add(usize, pc_usize, 1) catch return null;
+        const end = std.math.add(usize, start, size_usize) catch return null;
+        if (end > self.code.len) {
             return null;
         }
 
         var result: u256 = 0;
-        var i: u8 = 0;
-        while (i < size) : (i += 1) {
-            const idx: usize = pc_usize + 1 + i;
-            result = (result << 8) | self.code[idx];
+        for (self.code[start..end]) |b| {
+            result = (result << 8) | b;
         }
         return result;
     }
@@ -369,26 +404,19 @@ pub const Scanner = struct {
 /// Analyze bytecode to identify valid JUMPDEST locations
 /// This must skip over PUSH instruction immediate data to avoid
 /// treating data bytes as instructions
-fn analyzeJumpDests(allocator: std.mem.Allocator, code: []const u8, valid_jumpdests: *std.AutoArrayHashMapUnmanaged(u32, void)) !void {
-    var pc: u32 = 0;
+fn analyzeJumpDests(code: []const u8, valid_jumpdests: *JumpDestBitset) void {
+    var pc: usize = 0;
 
     while (pc < code.len) {
         const opcode = code[pc];
 
         // Check if this is a JUMPDEST (0x5b)
         if (opcode == 0x5b) {
-            try valid_jumpdests.put(allocator, pc, {});
+            valid_jumpdests.set(@intCast(pc));
             pc += 1;
         } else if (opcode >= 0x60 and opcode <= 0x7f) {
-            // PUSH1 (0x60) through PUSH32 (0x7f)
-            // Calculate number of bytes to push: opcode - 0x5f
-            // e.g., PUSH1 (0x60) = 0x60 - 0x5f = 1 byte
-            //       PUSH32 (0x7f) = 0x7f - 0x5f = 32 bytes
-            const push_size = opcode - 0x5f;
-
-            // Skip the PUSH opcode itself and all its immediate data bytes
-            // This prevents treating immediate data as opcodes
-            pc += 1 + push_size;
+            // PUSH1 (0x60) through PUSH32 (0x7f): skip opcode + immediate bytes
+            pc += 1 + @as(usize, opcode - 0x5f);
         } else {
             // All other opcodes are single byte
             pc += 1;
@@ -398,10 +426,10 @@ fn analyzeJumpDests(allocator: std.mem.Allocator, code: []const u8, valid_jumpde
 
 test "analyzeJumpDests: simple JUMPDEST" {
     const code = [_]u8{ 0x5b, 0x00, 0x5b }; // JUMPDEST, STOP, JUMPDEST
-    var valid_jumpdests: std.AutoArrayHashMapUnmanaged(u32, void) = .empty;
+    var valid_jumpdests = try JumpDestBitset.init(std.testing.allocator, code.len);
     defer valid_jumpdests.deinit(std.testing.allocator);
 
-    try analyzeJumpDests(std.testing.allocator, &code, &valid_jumpdests);
+    analyzeJumpDests(&code, &valid_jumpdests);
 
     try std.testing.expect(valid_jumpdests.contains(0));
     try std.testing.expect(valid_jumpdests.contains(2));
@@ -413,10 +441,10 @@ test "analyzeJumpDests: PUSH data containing JUMPDEST opcode" {
         0x60, 0x5b, // PUSH1 0x5b (pushes JUMPDEST opcode as data)
         0x5b, // JUMPDEST (actual valid jump destination)
     };
-    var valid_jumpdests: std.AutoArrayHashMapUnmanaged(u32, void) = .empty;
+    var valid_jumpdests = try JumpDestBitset.init(std.testing.allocator, code.len);
     defer valid_jumpdests.deinit(std.testing.allocator);
 
-    try analyzeJumpDests(std.testing.allocator, &code, &valid_jumpdests);
+    analyzeJumpDests(&code, &valid_jumpdests);
 
     // Only position 2 should be valid (the actual JUMPDEST)
     // Position 1 (the 0x5b in PUSH data) should NOT be valid
@@ -434,10 +462,10 @@ test "analyzeJumpDests: PUSH32 with embedded JUMPDEST bytes" {
     }
     code[33] = 0x5b; // Actual JUMPDEST after PUSH32
 
-    var valid_jumpdests: std.AutoArrayHashMapUnmanaged(u32, void) = .empty;
+    var valid_jumpdests = try JumpDestBitset.init(std.testing.allocator, code.len);
     defer valid_jumpdests.deinit(std.testing.allocator);
 
-    try analyzeJumpDests(std.testing.allocator, &code, &valid_jumpdests);
+    analyzeJumpDests(&code, &valid_jumpdests);
 
     // Only position 33 should be valid
     try std.testing.expect(!valid_jumpdests.contains(0));
@@ -684,10 +712,10 @@ test "analyzeJumpDests: PUSH inside PUSH data should not be treated as instructi
         0x61, 0x60, 0x5b, // PUSH2 0x605b (contains PUSH1 opcode and JUMPDEST opcode as data)
         0x5b, // JUMPDEST (actual valid jump destination)
     };
-    var valid_jumpdests: std.AutoArrayHashMapUnmanaged(u32, void) = .empty;
+    var valid_jumpdests = try JumpDestBitset.init(std.testing.allocator, code.len);
     defer valid_jumpdests.deinit(std.testing.allocator);
 
-    try analyzeJumpDests(std.testing.allocator, &code, &valid_jumpdests);
+    analyzeJumpDests(&code, &valid_jumpdests);
 
     // Only position 3 should be valid
     try std.testing.expect(!valid_jumpdests.contains(0));
@@ -701,10 +729,10 @@ test "analyzeJumpDests: incomplete PUSH at end of bytecode" {
         0x5b, // JUMPDEST
         0x62, 0x01, // PUSH3 with only 2 bytes (incomplete)
     };
-    var valid_jumpdests: std.AutoArrayHashMapUnmanaged(u32, void) = .empty;
+    var valid_jumpdests = try JumpDestBitset.init(std.testing.allocator, code.len);
     defer valid_jumpdests.deinit(std.testing.allocator);
 
-    try analyzeJumpDests(std.testing.allocator, &code, &valid_jumpdests);
+    analyzeJumpDests(&code, &valid_jumpdests);
 
     // Only position 0 should be valid
     try std.testing.expect(valid_jumpdests.contains(0));
@@ -736,10 +764,10 @@ test "analyzeJumpDests: all PUSH opcodes PUSH1-PUSH32" {
     code[offset] = 0x5b;
     const final_jumpdest_pos: u32 = @intCast(offset);
 
-    var valid_jumpdests: std.AutoArrayHashMapUnmanaged(u32, void) = .empty;
+    var valid_jumpdests = try JumpDestBitset.init(std.testing.allocator, code.len);
     defer valid_jumpdests.deinit(std.testing.allocator);
 
-    try analyzeJumpDests(std.testing.allocator, &code, &valid_jumpdests);
+    analyzeJumpDests(&code, &valid_jumpdests);
 
     // Only the final position should be a valid JUMPDEST
     try std.testing.expect(valid_jumpdests.contains(final_jumpdest_pos));

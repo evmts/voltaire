@@ -10,7 +10,7 @@
 ;; This file asserts ONLY the hypotheses. Expected `sat`: the hypotheses
 ;; are consistent, so the companion `unsat` proof is not vacuous.
 ;; Modelled production source (pinned in verify/smt/model_pins.json):
-;; --- [zig] packages/voltaire-zig/src/primitives/Abi/abi_encoding.zig:966 (encode_dynamic_parameter)
+;; --- [zig] packages/voltaire-zig/src/primitives/Abi/abi_encoding.zig:963 (encode_dynamic_parameter)
 ;;   | fn encode_dynamic_parameter(allocator: std.mem.Allocator, value: AbiValue) ![]u8 {
 ;;   |     switch (value) {
 ;;   |         .string => |val| {
@@ -62,7 +62,7 @@
 ;;   |         .@"uint256[]" => |val| {
 ;;   |             // Length + array elements
 ;;   |             const length = val.len;
-;;   |             const total_size = 32 + (length * 32);
+;;   |             const total_size = try sizeAdd(32, try sizeMul(length, 32));
 ;;   | 
 ;;   |             try validateAllocationSize(total_size);
 ;;   | 
@@ -89,7 +89,7 @@
 ;;   |         .@"bytes32[]" => |val| {
 ;;   |             // Length + array elements
 ;;   |             const length = val.len;
-;;   |             const total_size = 32 + (length * 32);
+;;   |             const total_size = try sizeAdd(32, try sizeMul(length, 32));
 ;;   | 
 ;;   |             try validateAllocationSize(total_size);
 ;;   | 
@@ -113,7 +113,7 @@
 ;;   |         },
 ;;   |         .@"address[]" => |val| {
 ;;   |             const length = val.len;
-;;   |             const total_size = 32 + (length * 32);
+;;   |             const total_size = try sizeAdd(32, try sizeMul(length, 32));
 ;;   | 
 ;;   |             try validateAllocationSize(total_size);
 ;;   | 
@@ -198,7 +198,7 @@
 ;;   |         },
 ;;   |         .@"bool[]" => |val| {
 ;;   |             const length = val.len;
-;;   |             const total_size = 32 + (length * 32);
+;;   |             const total_size = try sizeAdd(32, try sizeMul(length, 32));
 ;;   | 
 ;;   |             try validateAllocationSize(total_size);
 ;;   | 

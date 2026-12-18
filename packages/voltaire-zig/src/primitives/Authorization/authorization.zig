@@ -56,48 +56,43 @@ pub const Authorization = struct {
     }
 
     pub fn signingHash(self: *const Authorization) !Hash {
-        const allocator = std.heap.page_allocator;
+        // Max RLP([u64 chain_id (<=9B), 20B address (21B), u64 nonce (<=9B)]) is 41 bytes + 1 MAGIC byte.
+        // Stack FixedBufferAllocator eliminates page_allocator mmap/munmap syscalls.
+        var stack_buf: [512]u8 = undefined;
+        var fba = std.heap.FixedBufferAllocator.init(&stack_buf);
+        const allocator = fba.allocator();
 
         // RLP encode [chain_id, address, nonce]
         var list = std.array_list.AlignedManaged(u8, null).init(allocator);
         defer list.deinit();
 
-        // Encode chain_id
         const chain_id_encoded = try rlp.encode(allocator, self.chain_id);
         defer allocator.free(chain_id_encoded);
         try list.appendSlice(chain_id_encoded);
 
-        // Encode address
         const address_encoded = try rlp.encodeBytes(allocator, &self.address.bytes);
         defer allocator.free(address_encoded);
         try list.appendSlice(address_encoded);
 
-        // Encode nonce
         const nonce_encoded = try rlp.encode(allocator, self.nonce);
         defer allocator.free(nonce_encoded);
         try list.appendSlice(nonce_encoded);
 
-        // Wrap in RLP list
-        var rlp_list = std.array_list.AlignedManaged(u8, null).init(allocator);
-        defer rlp_list.deinit();
-
+        // Stream MAGIC || RLP list header || list body directly into Keccak256
+        var hasher = std.crypto.hash.sha3.Keccak256.init(.{});
+        hasher.update(&[_]u8{0x05}); // MAGIC byte for EIP-7702
         if (list.items.len <= 55) {
-            try rlp_list.append(@as(u8, @intCast(0xc0 + list.items.len)));
+            hasher.update(&[_]u8{@as(u8, @intCast(0xc0 + list.items.len))});
         } else {
             const len_bytes = try rlp.encodeLength(allocator, list.items.len);
             defer allocator.free(len_bytes);
-            try rlp_list.append(@as(u8, @intCast(0xf7 + len_bytes.len)));
-            try rlp_list.appendSlice(len_bytes);
+            hasher.update(&[_]u8{@as(u8, @intCast(0xf7 + len_bytes.len))});
+            hasher.update(len_bytes);
         }
-        try rlp_list.appendSlice(list.items);
-
-        // EIP-7702 uses keccak256(MAGIC || rlp([chain_id, address, nonce]))
-        var data = try allocator.alloc(u8, rlp_list.items.len + 1);
-        defer allocator.free(data);
-        data[0] = 0x05; // MAGIC byte for EIP-7702
-        @memcpy(data[1..], rlp_list.items);
-
-        return hash.keccak256(data);
+        hasher.update(list.items);
+        var out: Hash = undefined;
+        hasher.final(&out);
+        return out;
     }
 
     pub fn validate(self: *const Authorization) !void {

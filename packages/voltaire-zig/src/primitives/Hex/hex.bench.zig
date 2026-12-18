@@ -8,6 +8,7 @@ fn benchToBytes(allocator: std.mem.Allocator) void {
     const hex_str = "0xdeadbeef";
     const bytes = Hex.hexToBytes(allocator, hex_str) catch unreachable;
     defer allocator.free(bytes);
+    std.mem.doNotOptimizeAway(bytes);
 }
 
 // Benchmark: Hex.bytesToHex (dynamic)
@@ -15,13 +16,14 @@ fn benchBytesToHex(allocator: std.mem.Allocator) void {
     const bytes = [_]u8{ 0xde, 0xad, 0xbe, 0xef };
     const hex_str = Hex.bytesToHex(allocator, &bytes) catch unreachable;
     defer allocator.free(hex_str);
+    std.mem.doNotOptimizeAway(hex_str);
 }
 
 // Benchmark: Hex.hexToBytesFixed (20 bytes - address size)
 fn benchToBytesFixed20(allocator: std.mem.Allocator) void {
     const hex_str = "0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb0";
     const bytes = Hex.hexToBytesFixed(20, hex_str) catch unreachable;
-    _ = bytes;
+    std.mem.doNotOptimizeAway(bytes);
     _ = allocator;
 }
 
@@ -29,7 +31,7 @@ fn benchToBytesFixed20(allocator: std.mem.Allocator) void {
 fn benchBytesToHexFixed32(allocator: std.mem.Allocator) void {
     const bytes = @as([32]u8, @splat(0xab));
     const hex_arr = Hex.bytesToHexFixed(32, bytes);
-    _ = hex_arr;
+    std.mem.doNotOptimizeAway(hex_arr);
     _ = allocator;
 }
 
@@ -37,7 +39,7 @@ fn benchBytesToHexFixed32(allocator: std.mem.Allocator) void {
 fn benchToU256(allocator: std.mem.Allocator) void {
     const hex_str = "0x1234567890abcdef";
     const value = Hex.hexToU256(hex_str) catch unreachable;
-    _ = value;
+    std.mem.doNotOptimizeAway(value);
     _ = allocator;
 }
 
@@ -46,13 +48,14 @@ fn benchU256ToHex(allocator: std.mem.Allocator) void {
     const value: u256 = 0x1234567890abcdef;
     const hex_str = Hex.u256ToHex(allocator, value) catch unreachable;
     defer allocator.free(hex_str);
+    std.mem.doNotOptimizeAway(hex_str);
 }
 
 // Benchmark: Hex.hexToU64
 fn benchToU64(allocator: std.mem.Allocator) void {
     const hex_str = "0x1234567890abcdef";
     const value = Hex.hexToU64(hex_str) catch unreachable;
-    _ = value;
+    std.mem.doNotOptimizeAway(value);
     _ = allocator;
 }
 
@@ -61,13 +64,14 @@ fn benchU64ToHex(allocator: std.mem.Allocator) void {
     const value: u64 = 0x1234567890abcdef;
     const hex_str = Hex.u64ToHex(allocator, value) catch unreachable;
     defer allocator.free(hex_str);
+    std.mem.doNotOptimizeAway(hex_str);
 }
 
 // Benchmark: Hex.isHex
 fn benchIsHex(allocator: std.mem.Allocator) void {
     const hex_str = "0xdeadbeef";
     const result = Hex.isHex(hex_str);
-    _ = result;
+    std.mem.doNotOptimizeAway(result);
     _ = allocator;
 }
 
@@ -76,13 +80,14 @@ fn benchPadLeft(allocator: std.mem.Allocator) void {
     const bytes = [_]u8{ 0xde, 0xad, 0xbe, 0xef };
     const padded = Hex.padLeft(allocator, &bytes, 32) catch unreachable;
     defer allocator.free(padded);
+    std.mem.doNotOptimizeAway(padded);
 }
 
 // Benchmark: Hex.trimLeftZeros (no allocation)
 fn benchTrimLeftZeros(allocator: std.mem.Allocator) void {
     const bytes = [_]u8{ 0x00, 0x00, 0xde, 0xad, 0xbe, 0xef };
     const trimmed = Hex.trimLeftZeros(&bytes);
-    _ = trimmed;
+    std.mem.doNotOptimizeAway(trimmed);
     _ = allocator;
 }
 
@@ -93,11 +98,12 @@ fn benchConcat(allocator: std.mem.Allocator) void {
     const arrays = [_][]const u8{ &bytes1, &bytes2 };
     const result = Hex.concat(allocator, &arrays) catch unreachable;
     defer allocator.free(result);
+    std.mem.doNotOptimizeAway(result);
 }
 
 pub fn main(init: std.process.Init) !void {
     const stdout = std.Io.File.stdout();
-    var bench = zbench.Benchmark.init(std.heap.page_allocator, .{});
+    var bench = zbench.Benchmark.init(init.gpa, .{});
     defer bench.deinit();
 
     try bench.add("Hex.toBytes", benchToBytes, .{});

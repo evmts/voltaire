@@ -12,6 +12,8 @@ const sample_code = [_]u8{
     0x00, 0x3b, 0x57, 0x5b, 0x00,
 };
 
+var pre_analyzed_bc: Bytecode = undefined;
+
 fn benchBytecodeInit(allocator: std.mem.Allocator) void {
     var bc = Bytecode.init(allocator, &sample_code) catch unreachable;
     defer bc.deinit();
@@ -19,17 +21,20 @@ fn benchBytecodeInit(allocator: std.mem.Allocator) void {
 }
 
 fn benchBytecodeIsValidJumpDest(allocator: std.mem.Allocator) void {
-    var bc = Bytecode.init(allocator, &sample_code) catch unreachable;
-    defer bc.deinit();
-    const ok1 = bc.isValidJumpDest(16);
-    const ok2 = bc.isValidJumpDest(43);
-    const bad = bc.isValidJumpDest(10);
+    _ = allocator;
+    const ok1 = pre_analyzed_bc.isValidJumpDest(16);
+    const ok2 = pre_analyzed_bc.isValidJumpDest(43);
+    const bad = pre_analyzed_bc.isValidJumpDest(10);
     std.mem.doNotOptimizeAway(ok1 and ok2 and !bad);
 }
 
 pub fn main(init: std.process.Init) !void {
     const stdout = std.Io.File.stdout();
-    var bench = zbench.Benchmark.init(std.heap.page_allocator, .{});
+    const allocator = init.gpa;
+    pre_analyzed_bc = try Bytecode.init(allocator, &sample_code);
+    defer pre_analyzed_bc.deinit();
+
+    var bench = zbench.Benchmark.init(allocator, .{});
     defer bench.deinit();
 
     try bench.add("Bytecode.init (45B)", benchBytecodeInit, .{});

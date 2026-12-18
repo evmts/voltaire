@@ -103,13 +103,14 @@ pub fn from(value: anytype) !Hash {
     }
 
     if (T == []const u8 or T == []u8) {
-        // Check if it's hex (starts with 0x or all hex chars)
-        if (value.len > 2 and value[0] == '0' and value[1] == 'x') {
-            return fromHex(value);
-        }
-        // Check if it's exactly 32 bytes (raw)
+        // Check exact 32-byte raw hash FIRST so raw hashes starting with "0x" (0x30, 0x78)
+        // are never misclassified as hex strings (hex with 0x is 66 bytes, never 32).
         if (value.len == SIZE) {
             return fromBytes(value);
+        }
+        // Check if it's hex (starts with 0x)
+        if (value.len > 2 and value[0] == '0' and value[1] == 'x') {
+            return fromHex(value);
         }
         // Try as hex without 0x
         if (value.len == SIZE * 2) {
@@ -123,6 +124,12 @@ pub fn from(value: anytype) !Hash {
 
 test "from - Hash passthrough" {
     const hash1: Hash = ZERO;
+    // Also verify raw 32-byte hashes starting with ASCII "0x" (0x30, 0x78) work.
+    var raw_0x_hash: Hash = @splat(0xaa);
+    raw_0x_hash[0] = '0';
+    raw_0x_hash[1] = 'x';
+    const parsed_raw = try from(@as([]const u8, &raw_0x_hash));
+    try std.testing.expectEqualSlices(u8, &raw_0x_hash, &parsed_raw);
     const hash2 = try from(hash1);
     try std.testing.expectEqualSlices(u8, &hash1, &hash2);
 }
@@ -452,20 +459,16 @@ test "keccak256Hex - valid hex" {
 // Advanced Operations
 // ============================================================================
 
-/// Concatenate multiple hashes and hash the result
+/// Concatenate multiple hashes and hash the result (zero-allocation streaming)
 pub fn concat(allocator: std.mem.Allocator, hashes: []const Hash) !Hash {
-    // Calculate total size
-    const total_size = hashes.len * SIZE;
-    const buffer = try allocator.alloc(u8, total_size);
-    defer allocator.free(buffer);
-
-    // Copy all hashes into buffer
-    for (hashes, 0..) |hash, i| {
-        @memcpy(buffer[i * SIZE .. (i + 1) * SIZE], &hash);
+    _ = allocator;
+    var hasher = std.crypto.hash.sha3.Keccak256.init(.{});
+    for (hashes) |*h| {
+        hasher.update(h);
     }
-
-    // Hash the concatenation
-    return keccak256(buffer);
+    var out: Hash = undefined;
+    hasher.final(&out);
+    return out;
 }
 
 test "concat - two hashes" {

@@ -39,9 +39,10 @@ pub fn calcEncodedSize(data_len: usize) usize {
     return std.base64.standard.Encoder.calcSize(data_len);
 }
 
-/// Calculate maximum decoded size for given encoded length
+/// Calculate maximum decoded size for given standard base64 encoded length
 pub fn calcDecodedSize(encoded_len: usize) !usize {
-    return std.base64.standard.Decoder.calcSizeForSlice(&@as([encoded_len]u8, @splat(0)));
+    if (encoded_len % 4 != 0) return error.InvalidLength;
+    return (encoded_len / 4) * 3;
 }
 
 /// Encode UTF-8 string to standard base64
@@ -133,6 +134,8 @@ pub fn decodeUrlSafeToString(allocator: std.mem.Allocator, encoded: []const u8) 
 /// Checks for valid alphabet (A-Z, a-z, 0-9, -, _) and no padding
 pub fn isValidUrlSafe(encoded: []const u8) bool {
     if (encoded.len == 0) return true;
+    // Unpadded base64 cannot have remainder 1 (6 bits is never a valid byte boundary).
+    if (encoded.len % 4 == 1) return false;
 
     for (encoded) |c| {
         const valid = (c >= 'A' and c <= 'Z') or
@@ -149,9 +152,9 @@ pub fn calcEncodedSizeUrlSafe(data_len: usize) usize {
     return std.base64.url_safe_no_pad.Encoder.calcSize(data_len);
 }
 
-/// Calculate maximum decoded size for URL-safe base64
+/// Calculate decoded size for given URL-safe (unpadded) base64 encoded length
 pub fn calcDecodedSizeUrlSafe(encoded_len: usize) !usize {
-    return std.base64.url_safe_no_pad.Decoder.calcSizeForSlice(&@as([encoded_len]u8, @splat(0)));
+    return std.base64.url_safe_no_pad.Decoder.calcSizeUpperBound(encoded_len);
 }
 
 // ============================================================================

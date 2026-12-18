@@ -692,13 +692,13 @@ pub fn decodeAbiParameters(allocator: std.mem.Allocator, data: []const u8, types
         return try allocator.alloc(AbiValue, 0);
     }
 
-    if (data.len < types.len * 32) {
+    if (data.len < try sizeMul(types.len, 32)) {
         return AbiError.DataTooSmall;
     }
 
     // Validate total input size
     try validateAllocationSize(data.len);
-    try validateAllocationSize(types.len * @sizeOf(AbiValue));
+    try validateAllocationSize(try sizeMul(types.len, @sizeOf(AbiValue)));
 
     // One budget for the whole call: every parameter and nested value draws on it
     var budget = DecodeBudget{};
@@ -731,10 +731,7 @@ pub fn decodeFunctionData(allocator: std.mem.Allocator, data: []const u8, types:
     if (data.len < 4) return AbiError.DataTooSmall;
 
     const selector: Selector = data[0..4].*;
-    const parameters = if (data.len > 4)
-        try decodeAbiParameters(allocator, data[4..], types)
-    else
-        try allocator.alloc(AbiValue, 0);
+    const parameters = try decodeAbiParameters(allocator, data[4..], types);
 
     return .{
         .selector = selector,
@@ -1014,7 +1011,7 @@ fn encode_dynamic_parameter(allocator: std.mem.Allocator, value: AbiValue) ![]u8
         .@"uint256[]" => |val| {
             // Length + array elements
             const length = val.len;
-            const total_size = 32 + (length * 32);
+            const total_size = try sizeAdd(32, try sizeMul(length, 32));
 
             try validateAllocationSize(total_size);
 
@@ -1041,7 +1038,7 @@ fn encode_dynamic_parameter(allocator: std.mem.Allocator, value: AbiValue) ![]u8
         .@"bytes32[]" => |val| {
             // Length + array elements
             const length = val.len;
-            const total_size = 32 + (length * 32);
+            const total_size = try sizeAdd(32, try sizeMul(length, 32));
 
             try validateAllocationSize(total_size);
 
@@ -1065,7 +1062,7 @@ fn encode_dynamic_parameter(allocator: std.mem.Allocator, value: AbiValue) ![]u8
         },
         .@"address[]" => |val| {
             const length = val.len;
-            const total_size = 32 + (length * 32);
+            const total_size = try sizeAdd(32, try sizeMul(length, 32));
 
             try validateAllocationSize(total_size);
 
@@ -1150,7 +1147,7 @@ fn encode_dynamic_parameter(allocator: std.mem.Allocator, value: AbiValue) ![]u8
         },
         .@"bool[]" => |val| {
             const length = val.len;
-            const total_size = 32 + (length * 32);
+            const total_size = try sizeAdd(32, try sizeMul(length, 32));
 
             try validateAllocationSize(total_size);
 
@@ -7492,4 +7489,20 @@ test "encodeAbiParameters rejects dynamic sizes that overflow usize" {
     _ = &inner_len;
     const inner = [_][]const u256{fake_words[0..inner_len]};
     try std.testing.expectError(AbiError.MaxLengthExceeded, encodeAbiParameters(allocator, &[_]AbiValue{.{ .@"uint256[][]" = &inner }}));
+    try std.testing.expectError(AbiError.MaxLengthExceeded, encodeAbiParameters(allocator, &[_]AbiValue{.{ .@"uint256[]" = fake_words[0..inner_len] }}));
+
+    const fake_bools: [*]const bool = @ptrFromInt(0x10000);
+    try std.testing.expectError(AbiError.MaxLengthExceeded, encodeAbiParameters(allocator, &[_]AbiValue{.{ .@"bool[]" = fake_bools[0..inner_len] }}));
+}
+
+test "decodeFunctionData rejects selector-only calldata when parameters are expected" {
+    const allocator = std.testing.allocator;
+    const selector_only = [_]u8{ 0xa9, 0x05, 0x9c, 0xbb };
+    const types = [_]AbiType{ .address, .uint256 };
+    try std.testing.expectError(AbiError.DataTooSmall, decodeFunctionData(allocator, &selector_only, &types));
+
+    // Zero expected parameters with selector-only calldata remains valid
+    const empty_res = try decodeFunctionData(allocator, &selector_only, &[_]AbiType{});
+    defer allocator.free(empty_res.parameters);
+    try std.testing.expectEqual(@as(usize, 0), empty_res.parameters.len);
 }

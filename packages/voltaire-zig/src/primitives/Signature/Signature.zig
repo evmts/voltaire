@@ -234,12 +234,22 @@ pub const Signature = struct {
         return self.algorithm;
     }
 
-    /// Check if ECDSA signature is canonical (s <= curve_order / 2)
+    /// Check if ECDSA signature is canonical (1 <= s <= curve_order / 2)
     /// Ed25519 signatures are always canonical
     pub fn isCanonical(self: Self) bool {
         if (self.algorithm == .ed25519) {
             return true;
         }
+
+        // Reject s == 0 (invalid ECDSA scalar)
+        var any_nonzero = false;
+        for (self.s) |b| {
+            if (b != 0) {
+                any_nonzero = true;
+                break;
+            }
+        }
+        if (!any_nonzero) return false;
 
         const threshold = if (self.algorithm == .secp256k1) SECP256K1_N_DIV_2 else P256_N_DIV_2;
 
@@ -277,6 +287,13 @@ pub const Signature = struct {
         }
 
         const curve_order = if (self.algorithm == .secp256k1) SECP256K1_N else P256_N;
+
+        // Do not underflow if s == 0 or s >= curve_order (invalid scalar).
+        if (std.mem.order(u8, &self.s, &@as([32]u8, @splat(0))) == .eq or
+            std.mem.order(u8, &self.s, &curve_order) != .lt)
+        {
+            return self;
+        }
 
         // Calculate s_normalized = n - s
         var s_normalized: [32]u8 = undefined;
@@ -326,10 +343,14 @@ fn readDERLength(bytes: []const u8, pos: *usize) !usize {
         return first;
     }
 
+    // Strict X.690 / BIP-66 DER: reject indefinite length (0x80) and > 4 length octets.
     const len_bytes = first & 0x7f;
-    if (len_bytes > 4 or pos.* + len_bytes > bytes.len) {
-        return error.InvalidDERFormat;
-    }
+    if (len_bytes == 0 or len_bytes > 4) return error.InvalidDERFormat;
+    const end_len = std.math.add(usize, pos.*, len_bytes) catch return error.InvalidDERFormat;
+    if (end_len > bytes.len) return error.InvalidDERFormat;
+
+    // Leading zero length byte is non-minimal DER.
+    if (bytes[pos.*] == 0) return error.InvalidDERFormat;
 
     var len: usize = 0;
     var i: usize = 0;
@@ -337,6 +358,11 @@ fn readDERLength(bytes: []const u8, pos: *usize) !usize {
         len = (len << 8) | bytes[pos.*];
         pos.* += 1;
     }
+
+    // Long form MUST encode a length >= 0x80.
+    if (len < 0x80) return error.InvalidDERFormat;
+    // Ensure remaining slice can hold `len` without overflow.
+    _ = std.math.add(usize, pos.*, len) catch return error.InvalidDERFormat;
 
     return len;
 }

@@ -39,49 +39,39 @@ pub fn hashPair(left: [32]u8, right: [32]u8) [32]u8 {
     return result;
 }
 
-/// Computes the next power of 2 >= n
-fn nextPowerOfTwo(n: usize) usize {
+/// Computes the next power of 2 >= n (overflow-safe)
+fn nextPowerOfTwo(n: usize) !usize {
     if (n == 0) return 1;
-    var result: usize = 1;
-    while (result < n) {
-        result *= 2;
-    }
-    return result;
+    return std.math.ceilPowerOfTwo(usize, n) catch return error.Overflow;
 }
 
-/// Merkleizes a list of chunks into a single root hash
+/// Merkleizes a list of chunks into a single root hash (single in-place buffer)
 fn merkleizeChunks(allocator: std.mem.Allocator, chunks: [][CHUNK_SIZE]u8) ![32]u8 {
     if (chunks.len == 0) return ZERO_HASH;
     if (chunks.len == 1) return chunks[0];
 
     // Pad to next power of 2
-    const target_len = nextPowerOfTwo(chunks.len);
-    var layer = try allocator.alloc([CHUNK_SIZE]u8, target_len);
+    const target_len = try nextPowerOfTwo(chunks.len);
+    const layer = try allocator.alloc([CHUNK_SIZE]u8, target_len);
     defer allocator.free(layer);
 
-    // Copy chunks and pad with zero hashes
     @memcpy(layer[0..chunks.len], chunks);
     for (chunks.len..target_len) |i| {
         layer[i] = ZERO_HASH;
     }
 
-    // Build Merkle tree bottom-up
-    while (layer.len > 1) {
-        const next_len = layer.len / 2;
-        const next_layer = try allocator.alloc([CHUNK_SIZE]u8, next_len);
-        errdefer allocator.free(next_layer);
-
+    // Reduce in-place bottom-up (zero per-level allocations)
+    var cur_len = target_len;
+    while (cur_len > 1) {
+        const next_len = cur_len / 2;
         var i: usize = 0;
         while (i < next_len) : (i += 1) {
-            next_layer[i] = hashPair(layer[i * 2], layer[i * 2 + 1]);
+            layer[i] = hashPair(layer[i * 2], layer[i * 2 + 1]);
         }
-
-        allocator.free(layer);
-        layer = next_layer;
+        cur_len = next_len;
     }
 
-    const result = layer[0];
-    return result;
+    return layer[0];
 }
 
 /// Computes the hash tree root of raw data
@@ -99,9 +89,13 @@ pub fn hashTreeRootBasic(comptime T: type, value: T) [32]u8 {
 
     switch (@typeInfo(T)) {
         .int => |int| {
-            const bytes = std.mem.asBytes(&value);
+            comptime {
+                if (int.bits > 256 or int.bits % 8 != 0) {
+                    @compileError("hashTreeRootBasic supports byte-aligned integers up to 256 bits");
+                }
+            }
             const len = int.bits / 8;
-            @memcpy(result[0..len], bytes);
+            std.mem.writeInt(T, result[0..len], value, .little);
         },
         .bool => {
             result[0] = if (value) 1 else 0;
@@ -235,6 +229,8 @@ pub const MerkleTree = struct {
             cur = if (index % 2 == 0) keccakPair(cur, sibling) else keccakPair(sibling, cur);
             index /= 2;
         }
+        // Reject out-of-range leaf indices (index >= 2^depth would alias lower bits).
+        if (index != 0) return false;
         return std.mem.eql(u8, &cur, &expected_root);
     }
 };

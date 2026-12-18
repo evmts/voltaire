@@ -10,7 +10,7 @@
 ;; This file asserts ONLY the hypotheses. Expected `sat`: the hypotheses
 ;; are consistent, so the companion `unsat` proof is not vacuous.
 ;; Modelled production source (pinned in verify/smt/model_pins.json):
-;; --- [zig] packages/voltaire-zig/src/primitives/Hex/Hex.zig:115 (hexToBytes)
+;; --- [zig] packages/voltaire-zig/src/primitives/Hex/Hex.zig:112 (hexToBytes)
 ;;   | pub fn hexToBytes(allocator: std.mem.Allocator, hex: []const u8) ![]u8 {
 ;;   |     if (hex.len < 2 or !std.mem.eql(u8, hex[0..2], "0x")) {
 ;;   |         return HexError.InvalidHexFormat;
@@ -24,23 +24,21 @@
 ;;   |     const bytes = try allocator.alloc(u8, hex_digits.len / 2);
 ;;   |     errdefer allocator.free(bytes);
 ;;   | 
-;;   |     var i: usize = 0;
-;;   |     while (i < hex_digits.len) : (i += 2) {
-;;   |         const high = hexCharToValue(hex_digits[i]) orelse return HexError.InvalidHexCharacter;
-;;   |         const low = hexCharToValue(hex_digits[i + 1]) orelse return HexError.InvalidHexCharacter;
-;;   |         bytes[i / 2] = high * 16 + low;
+;;   |     var invalid: u8 = 0;
+;;   |     for (0..bytes.len) |j| {
+;;   |         const high = HEX_DECODE_TABLE[hex_digits[j * 2]];
+;;   |         const low = HEX_DECODE_TABLE[hex_digits[j * 2 + 1]];
+;;   |         invalid |= high | low;
+;;   |         bytes[j] = (high << 4) | low;
 ;;   |     }
+;;   |     if ((invalid & 0xF0) != 0) return HexError.InvalidHexCharacter;
 ;;   | 
 ;;   |     return bytes;
 ;;   | }
-;; --- [zig] packages/voltaire-zig/src/primitives/Hex/Hex.zig:491 (hexCharToValue)
+;; --- [zig] packages/voltaire-zig/src/primitives/Hex/Hex.zig:499 (hexCharToValue)
 ;;   | fn hexCharToValue(c: u8) ?u8 {
-;;   |     return switch (c) {
-;;   |         '0'...'9' => c - '0',
-;;   |         'a'...'f' => c - 'a' + 10,
-;;   |         'A'...'F' => c - 'A' + 10,
-;;   |         else => null,
-;;   |     };
+;;   |     const v = HEX_DECODE_TABLE[c];
+;;   |     return if (v == 0xff) null else v;
 ;;   | }
 ;; ==========================================================================
 (set-info :smt-lib-version 2.6)

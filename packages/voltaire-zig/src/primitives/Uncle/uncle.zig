@@ -594,8 +594,8 @@ fn decodeToU64(bytes: []const u8) !u64 {
     if (bytes.len == 0) return 0;
     if (bytes.len > 8) return error.InvalidUncle;
 
-    // Check for leading zeros (non-canonical)
-    if (bytes.len > 1 and bytes[0] == 0) return error.InvalidUncle;
+    // Check for leading zeros (non-canonical, including single-byte 0x00)
+    if (bytes[0] == 0) return error.InvalidUncle;
 
     var result: u64 = 0;
     for (bytes) |b| {
@@ -609,8 +609,8 @@ fn decodeToU256(bytes: []const u8) !u256 {
     if (bytes.len == 0) return 0;
     if (bytes.len > 32) return error.InvalidUncle;
 
-    // Check for leading zeros (non-canonical)
-    if (bytes.len > 1 and bytes[0] == 0) return error.InvalidUncle;
+    // Check for leading zeros (non-canonical, including single-byte 0x00)
+    if (bytes[0] == 0) return error.InvalidUncle;
 
     var result: u256 = 0;
     for (bytes) |b| {
