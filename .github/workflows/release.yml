@@ -96,7 +96,7 @@ jobs:
         if: steps.release_gate.outputs.ready == 'true'
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: "26.15.1"
           cache: 'pnpm'
 
       - name: Install dependencies
@@ -133,8 +133,6 @@ jobs:
           commit: "chore: version packages"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           # publish-npm.mjs refuses to publish unless this matches HEAD; it is
           # set only after CI success for RELEASE_SHA is established above.
           CI_VERIFIED_SHA: ${{ env.RELEASE_SHA }}

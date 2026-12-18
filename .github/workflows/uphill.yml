@@ -24,7 +24,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: "26.15.1"
       - uses: wevm/uphill@main
       - name: Generate Voltaire Lighthouse Backpressure Report
         run: |
