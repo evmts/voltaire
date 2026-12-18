@@ -9,7 +9,7 @@ import { isValid } from "./isValid.js";
  * @see https://voltaire.tevm.sh/primitives/blob for Blob documentation
  * @since 0.0.0
  * @param {Uint8Array} value - Uint8Array (either 131072 bytes blob or data to encode)
- * @returns {import('../BrandedBlob.js').BrandedBlob} Blob
+ * @returns {import('./BlobType.js').BrandedBlob} Blob
  * @throws {InvalidBlobDataSizeError} If data exceeds maximum size
  * @example
  * ```javascript
@@ -21,7 +21,7 @@ import { isValid } from "./isValid.js";
  */
 export function from(value) {
 	if (isValid(value)) {
-		return /** @type {import('../BrandedBlob.js').BrandedBlob} */ (value);
+		return /** @type {import('./BlobType.js').BrandedBlob} */ (value);
 	}
 	return fromData(value);
 }

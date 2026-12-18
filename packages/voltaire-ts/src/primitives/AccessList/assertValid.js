@@ -4,7 +4,7 @@ import { isItem } from "./isItem.js";
 /**
  * Validate access list structure (EIP-2930)
  *
- * @param {import('../BrandedAccessList.js').BrandedAccessList} list - Access list to validate
+ * @param {import('./AccessListType.js').BrandedAccessList} list - Access list to validate
  * @throws {InvalidFormatError} If invalid structure
  * @throws {InvalidLengthError} If invalid address or storage key length
  *

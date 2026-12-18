@@ -3,7 +3,7 @@
  *
  * @see https://voltaire.tevm.sh/primitives/accesslist
  * @since 0.0.0
- * @returns {import('../BrandedAccessList.js').BrandedAccessList} Empty access list
+ * @returns {import('./AccessListType.js').BrandedAccessList} Empty access list
  * @throws {never}
  * @example
  * ```javascript

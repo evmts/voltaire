@@ -6,7 +6,7 @@ import { UintInvalidLengthError } from "./errors.js";
  * @see https://voltaire.tevm.sh/primitives/uint for Uint documentation
  * @since 0.0.0
  * @param {Uint8Array} bytes - bytes to convert
- * @returns {import('./BrandedUint.js').BrandedUint} Uint256 value
+ * @returns {import('./Uint256Type.js').Uint256Type} Uint256 value
  * @throws {UintInvalidLengthError} If bytes length exceeds 32
  * @example
  * ```javascript
@@ -38,5 +38,5 @@ export function fromBytes(bytes) {
 		value = (value << 8n) | BigInt(bytes[i] ?? 0);
 	}
 
-	return value;
+	return /** @type {import('./Uint256Type.js').Uint256Type} */ (value);
 }

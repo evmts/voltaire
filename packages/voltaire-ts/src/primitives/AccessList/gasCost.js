@@ -5,7 +5,7 @@ import { ADDRESS_COST, STORAGE_KEY_COST } from "./constants.js";
  *
  * @see https://voltaire.tevm.sh/primitives/accesslist
  * @since 0.0.0
- * @param {import('../BrandedAccessList.js').BrandedAccessList} list - Access list to calculate cost for
+ * @param {import('./AccessListType.js').BrandedAccessList} list - Access list to calculate cost for
  * @returns {bigint} Total gas cost in wei
  * @throws {never}
  * @example

@@ -6,8 +6,8 @@ import { encodeHexDigits } from "../Hex/encodeHexDigits.js";
  * Merges duplicate addresses and removes duplicate storage keys (including
  * duplicates within the first occurrence of an address) in O(N + K) time.
  *
- * @param {import('../BrandedAccessList.js').BrandedAccessList} list - Access list to deduplicate
- * @returns {import('../BrandedAccessList.js').BrandedAccessList} Deduplicated access list
+ * @param {import('./AccessListType.js').BrandedAccessList} list - Access list to deduplicate
+ * @returns {import('./AccessListType.js').BrandedAccessList} Deduplicated access list
  *
  * @example
  * ```typescript
@@ -21,16 +21,16 @@ import { encodeHexDigits } from "../Hex/encodeHexDigits.js";
  * ```
  */
 export function deduplicate(list) {
-	/** @type {Array<import('../BrandedAccessList.js').Item>} */
+	/** @type {Array<import('./AccessListType.js').Item>} */
 	const result = [];
-	/** @type {Map<string, { item: import('../BrandedAccessList.js').Item; keys: Set<string> }>} */
+	/** @type {Map<string, { item: import('./AccessListType.js').Item; keys: Set<string> }>} */
 	const byAddress = new Map();
 
 	for (const item of list) {
 		const addrKey = encodeHexDigits(item.address);
 		let entry = byAddress.get(addrKey);
 		if (!entry) {
-			/** @type {import('../BrandedAccessList.js').Item} */
+			/** @type {import('./AccessListType.js').Item} */
 			const created = {
 				address: item.address,
 				storageKeys: [],

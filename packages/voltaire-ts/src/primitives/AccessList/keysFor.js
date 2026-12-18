@@ -16,7 +16,7 @@ function addressEquals(a, b) {
 /**
  * Get all storage keys for an address (EIP-2930)
  *
- * @param {import('../BrandedAccessList.js').BrandedAccessList} list - Access list to search
+ * @param {import('./AccessListType.js').BrandedAccessList} list - Access list to search
  * @param {import('../Address/AddressType.js').AddressType} address - Address to get keys for
  * @returns {readonly import('../Hash/HashType.js').HashType[] | undefined} Array of storage keys, or undefined if address not found
  *

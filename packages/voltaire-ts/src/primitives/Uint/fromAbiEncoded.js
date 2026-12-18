@@ -7,7 +7,7 @@ import { fromBytes } from "./fromBytes.js";
  * @see https://voltaire.tevm.sh/primitives/uint for Uint documentation
  * @since 0.0.0
  * @param {Uint8Array} bytes - ABI-encoded bytes (32 bytes)
- * @returns {import('./BrandedUint.js').BrandedUint} Uint256 value
+ * @returns {import('./Uint256Type.js').Uint256Type} Uint256 value
  * @throws {UintInvalidLengthError} If bytes length is not 32
  * @example
  * ```javascript

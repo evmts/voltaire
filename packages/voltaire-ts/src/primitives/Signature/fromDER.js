@@ -3,6 +3,63 @@ import { InvalidDERError } from "./errors.js";
 import { fromP256 } from "./fromP256.js";
 import { fromSecp256k1 } from "./fromSecp256k1.js";
 
+const DER_DOCS_PATH = "/primitives/signature/from-der#error-handling";
+
+/**
+ * Parse a BIP-66 canonical DER INTEGER component into a 32-byte big-endian buffer
+ *
+ * @param {Uint8Array} der - DER buffer
+ * @param {number} offset - Current byte offset
+ * @param {"r" | "s"} label - Component name for error reporting
+ * @returns {{ value: Uint8Array; nextOffset: number }}
+ */
+function parseDerInteger(der, offset, label) {
+	let pos = offset;
+	const tag = der[pos++];
+	if (tag !== 0x02) {
+		throw new InvalidDERError(`Expected INTEGER tag (0x02) for ${label}`, {
+			value: `0x${tag?.toString(16)}`,
+			expected: "0x02",
+			docsPath: DER_DOCS_PATH,
+		});
+	}
+	const length = der[pos++];
+	if (
+		length === undefined ||
+		length === 0 ||
+		length >= 0x80 ||
+		pos + length > der.length
+	) {
+		throw new InvalidDERError(`Invalid ${label} length`, {
+			value: length,
+			docsPath: DER_DOCS_PATH,
+		});
+	}
+	const bytes = der.subarray(pos, pos + length);
+	const first = bytes[0] ?? 0;
+	const second = bytes[1] ?? 0;
+	if (
+		(first & 0x80) !== 0 ||
+		(length > 1 && first === 0x00 && (second & 0x80) === 0)
+	) {
+		throw new InvalidDERError(`Non-canonical DER integer for ${label}`, {
+			value: bytes,
+			docsPath: DER_DOCS_PATH,
+		});
+	}
+	const trimmed = bytes.subarray(length > 1 && first === 0x00 ? 1 : 0);
+	if (trimmed.length > COMPONENT_SIZE) {
+		throw new InvalidDERError("DER integer component exceeds 32 bytes", {
+			value: { [label]: trimmed.length },
+			expected: `<= ${COMPONENT_SIZE} bytes`,
+			docsPath: DER_DOCS_PATH,
+		});
+	}
+	const out = new Uint8Array(COMPONENT_SIZE);
+	out.set(trimmed, COMPONENT_SIZE - trimmed.length);
+	return { value: out, nextOffset: pos + length };
+}
+
 /**
  * Create Signature from DER-encoded ECDSA signature
  *
@@ -22,7 +79,7 @@ export function fromDER(der, algorithm, v) {
 		throw new InvalidDERError("DER signature must be a Uint8Array", {
 			value: der,
 			expected: "Uint8Array",
-			docsPath: "/primitives/signature/from-der#error-handling",
+			docsPath: DER_DOCS_PATH,
 		});
 	}
 	if (algorithm !== "secp256k1" && algorithm !== "p256") {
@@ -31,25 +88,21 @@ export function fromDER(der, algorithm, v) {
 			{
 				value: algorithm,
 				expected: "secp256k1 or p256",
-				docsPath: "/primitives/signature/from-der#error-handling",
+				docsPath: DER_DOCS_PATH,
 			},
 		);
 	}
 
-	// Parse DER SEQUENCE
 	let pos = 0;
-
-	// Check SEQUENCE tag
 	const seqTag = der[pos++];
 	if (seqTag !== 0x30) {
 		throw new InvalidDERError("Expected SEQUENCE tag (0x30)", {
 			value: `0x${seqTag?.toString(16)}`,
 			expected: "0x30",
-			docsPath: "/primitives/signature/from-der#error-handling",
+			docsPath: DER_DOCS_PATH,
 		});
 	}
 
-	// Get SEQUENCE length (strict short-form DER length < 0x80)
 	const seqLength = der[pos++];
 	if (
 		seqLength === undefined ||
@@ -59,111 +112,21 @@ export function fromDER(der, algorithm, v) {
 		throw new InvalidDERError("Invalid SEQUENCE length", {
 			value: seqLength,
 			expected: `${der.length - pos} bytes`,
-			docsPath: "/primitives/signature/from-der#error-handling",
+			docsPath: DER_DOCS_PATH,
 		});
 	}
 
-	// Parse r with BIP-66 strict canonical DER integer rules
-	const rTag = der[pos++];
-	if (rTag !== 0x02) {
-		throw new InvalidDERError("Expected INTEGER tag (0x02) for r", {
-			value: `0x${rTag?.toString(16)}`,
-			expected: "0x02",
-			docsPath: "/primitives/signature/from-der#error-handling",
-		});
-	}
-	const rLength = der[pos++];
-	if (
-		rLength === undefined ||
-		rLength === 0 ||
-		rLength >= 0x80 ||
-		pos + rLength > der.length
-	) {
-		throw new InvalidDERError("Invalid r length", {
-			value: rLength,
-			docsPath: "/primitives/signature/from-der#error-handling",
-		});
-	}
-	const rBytes = der.subarray(pos, pos + rLength);
-	pos += rLength;
-	if (
-		/** @type {number} */ ((rBytes[0]) & 0x80) !== 0 ||
-		(rLength > 1 &&
-			rBytes[0] === 0x00 &&
-			/** @type {number} */ ((rBytes[1]) & 0x80) === 0)
-	) {
-		throw new InvalidDERError("Non-canonical DER integer for r", {
-			value: rBytes,
-			docsPath: "/primitives/signature/from-der#error-handling",
-		});
-	}
-
-	// Parse s with BIP-66 strict canonical DER integer rules
-	const sTag = der[pos++];
-	if (sTag !== 0x02) {
-		throw new InvalidDERError("Expected INTEGER tag (0x02) for s", {
-			value: `0x${sTag?.toString(16)}`,
-			expected: "0x02",
-			docsPath: "/primitives/signature/from-der#error-handling",
-		});
-	}
-	const sLength = der[pos++];
-	if (
-		sLength === undefined ||
-		sLength === 0 ||
-		sLength >= 0x80 ||
-		pos + sLength > der.length
-	) {
-		throw new InvalidDERError("Invalid s length", {
-			value: sLength,
-			docsPath: "/primitives/signature/from-der#error-handling",
-		});
-	}
-	const sBytes = der.subarray(pos, pos + sLength);
-	pos += sLength;
-	if (
-		/** @type {number} */ ((sBytes[0]) & 0x80) !== 0 ||
-		(sLength > 1 &&
-			sBytes[0] === 0x00 &&
-			/** @type {number} */ ((sBytes[1]) & 0x80) === 0)
-	) {
-		throw new InvalidDERError("Non-canonical DER integer for s", {
-			value: sBytes,
-			docsPath: "/primitives/signature/from-der#error-handling",
-		});
-	}
-
-	if (pos !== der.length) {
+	const rParsed = parseDerInteger(der, pos, "r");
+	const sParsed = parseDerInteger(der, rParsed.nextOffset, "s");
+	if (sParsed.nextOffset !== der.length) {
 		throw new InvalidDERError("Unexpected data after signature", {
-			value: `${der.length - pos} extra bytes`,
+			value: `${der.length - sParsed.nextOffset} extra bytes`,
 			expected: "no trailing data",
-			docsPath: "/primitives/signature/from-der#error-handling",
+			docsPath: DER_DOCS_PATH,
 		});
 	}
 
-	// Pad r and s to 32 bytes
-	const r = new Uint8Array(COMPONENT_SIZE);
-	const s = new Uint8Array(COMPONENT_SIZE);
-
-	// Skip leading 0x00 if present (DER padding for positive integers with high bit set)
-	const rStart = rBytes.length > 1 && rBytes[0] === 0x00 ? 1 : 0;
-	const sStart = sBytes.length > 1 && sBytes[0] === 0x00 ? 1 : 0;
-
-	const rTrimmed = rBytes.subarray(rStart);
-	const sTrimmed = sBytes.subarray(sStart);
-	if (rTrimmed.length > COMPONENT_SIZE || sTrimmed.length > COMPONENT_SIZE) {
-		throw new InvalidDERError("DER integer component exceeds 32 bytes", {
-			value: { rLength: rTrimmed.length, sLength: sTrimmed.length },
-			expected: `<= ${COMPONENT_SIZE} bytes`,
-			docsPath: "/primitives/signature/from-der#error-handling",
-		});
-	}
-
-	r.set(rTrimmed, COMPONENT_SIZE - rTrimmed.length);
-	s.set(sTrimmed, COMPONENT_SIZE - sTrimmed.length);
-
-	if (algorithm === "secp256k1") {
-		return fromSecp256k1(r, s, v);
-	}
-	return fromP256(r, s);
+	return algorithm === "secp256k1"
+		? fromSecp256k1(rParsed.value, sParsed.value, v)
+		: fromP256(rParsed.value, sParsed.value);
 }

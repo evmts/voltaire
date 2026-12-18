@@ -5,9 +5,9 @@ import { MAX } from "./constants.js";
  *
  * @see https://voltaire.tevm.sh/primitives/uint for Uint documentation
  * @since 0.0.0
- * @param {import('./BrandedUint.js').BrandedUint} uint - Base value
- * @param {import('./BrandedUint.js').BrandedUint} exponent - Exponent value
- * @returns {import('./BrandedUint.js').BrandedUint} uint^exponent mod 2^256
+ * @param {import('./Uint256Type.js').Uint256Type} uint - Base value
+ * @param {import('./Uint256Type.js').Uint256Type} exponent - Exponent value
+ * @returns {import('./Uint256Type.js').Uint256Type} uint^exponent mod 2^256
  * @throws {never}
  * @example
  * ```javascript
@@ -19,7 +19,9 @@ import { MAX } from "./constants.js";
  */
 export function toPower(uint, exponent) {
 	let result = 1n;
+	/** @type {bigint} */
 	let b = uint;
+	/** @type {bigint} */
 	let e = exponent;
 
 	while (e > 0n) {
@@ -30,5 +32,5 @@ export function toPower(uint, exponent) {
 		e = e >> 1n;
 	}
 
-	return result;
+	return /** @type {import('./Uint256Type.js').Uint256Type} */ (result);
 }

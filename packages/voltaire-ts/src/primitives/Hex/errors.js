@@ -5,9 +5,23 @@ import {
 } from "../errors/index.js";
 
 /**
+ * @typedef {Object} HexErrorOptions
+ * @property {string} [code]
+ * @property {unknown} [value]
+ * @property {string} [expected]
+ * @property {Record<string, unknown>} [context]
+ * @property {string} [docsPath]
+ * @property {Error} [cause]
+ */
+
+/**
  * Error for invalid hex format (missing 0x prefix)
  */
 export class InvalidFormatError extends BaseInvalidFormatError {
+	/**
+	 * @param {string} [message]
+	 * @param {HexErrorOptions} [options]
+	 */
 	constructor(message = "Invalid hex format: missing 0x prefix", options = {}) {
 		super(message, {
 			code: options.code || "HEX_INVALID_FORMAT",
@@ -25,6 +39,10 @@ export class InvalidFormatError extends BaseInvalidFormatError {
  * Error for invalid hex length
  */
 export class InvalidLengthError extends BaseInvalidLengthError {
+	/**
+	 * @param {string} [message]
+	 * @param {HexErrorOptions} [options]
+	 */
 	constructor(message = "Invalid hex length", options = {}) {
 		super(message, {
 			code: options.code || "HEX_INVALID_LENGTH",
@@ -42,6 +60,10 @@ export class InvalidLengthError extends BaseInvalidLengthError {
  * Error for invalid hex character
  */
 export class InvalidCharacterError extends BaseInvalidFormatError {
+	/**
+	 * @param {string} [message]
+	 * @param {HexErrorOptions} [options]
+	 */
 	constructor(message = "Invalid hex character", options = {}) {
 		super(message, {
 			code: options.code || "HEX_INVALID_CHARACTER",
@@ -59,6 +81,10 @@ export class InvalidCharacterError extends BaseInvalidFormatError {
  * Error for odd length hex string
  */
 export class OddLengthError extends BaseInvalidLengthError {
+	/**
+	 * @param {string} [message]
+	 * @param {HexErrorOptions} [options]
+	 */
 	constructor(message = "Odd length hex string", options = {}) {
 		super(message, {
 			code: options.code || "HEX_ODD_LENGTH",

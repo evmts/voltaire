@@ -35,10 +35,10 @@ function hashEquals(a, b) {
  *
  * @see https://voltaire.tevm.sh/primitives/accesslist
  * @since 0.0.0
- * @param {import('../BrandedAccessList.js').BrandedAccessList} list - Access list to add to
+ * @param {import('./AccessListType.js').BrandedAccessList} list - Access list to add to
  * @param {import('../Address/AddressType.js').AddressType} address - Address to add key for
  * @param {import('../Hash/HashType.js').HashType} storageKey - Storage key to add
- * @returns {import('../BrandedAccessList.js').BrandedAccessList} New access list with storage key added
+ * @returns {import('./AccessListType.js').BrandedAccessList} New access list with storage key added
  * @throws {never}
  * @example
  * ```javascript

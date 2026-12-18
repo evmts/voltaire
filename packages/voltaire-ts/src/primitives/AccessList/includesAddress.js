@@ -16,7 +16,7 @@ function addressEquals(a, b) {
 /**
  * Check if address is in access list (EIP-2930)
  *
- * @param {import('../BrandedAccessList.js').BrandedAccessList} list - Access list to search
+ * @param {import('./AccessListType.js').BrandedAccessList} list - Access list to search
  * @param {import('../Address/AddressType.js').AddressType} address - Address to find
  * @returns {boolean} true if address is in access list
  *

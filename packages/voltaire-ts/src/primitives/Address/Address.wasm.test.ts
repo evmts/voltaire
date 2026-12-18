@@ -196,7 +196,7 @@ describe("Address WASM", () => {
 	// ==========================================================================
 
 	describe("fromPublicKey", () => {
-		it("derives address from public key", () => {
+		it("derives exact Ethereum address from secp256k1 generator point (privkey = 1)", () => {
 			const x =
 				0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798n;
 			const y =
@@ -204,6 +204,9 @@ describe("Address WASM", () => {
 			const addr = Address.fromPublicKey(x, y);
 			expect(addr).toBeInstanceOf(Uint8Array);
 			expect(addr.length).toBe(20);
+			expect(Address.toHex(addr)).toBe(
+				"0x7e5f4552091a69125d5dfcb7b8c2659029395bdf",
+			);
 		});
 
 		it("produces deterministic address from same public key", () => {

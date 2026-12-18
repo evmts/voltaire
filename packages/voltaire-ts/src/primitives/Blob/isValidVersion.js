@@ -5,7 +5,7 @@ import { COMMITMENT_VERSION_KZG } from "./constants.js";
  *
  * @see https://voltaire.tevm.sh/primitives/blob for Blob documentation
  * @since 0.0.0
- * @param {import('../BrandedBlob.js').VersionedHash} hash - Versioned hash
+ * @param {import('./BlobType.js').VersionedHash} hash - Versioned hash
  * @returns {boolean} true if version byte is correct
  * @throws {never}
  * @example

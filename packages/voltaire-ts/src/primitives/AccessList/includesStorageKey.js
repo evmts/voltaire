@@ -31,7 +31,7 @@ function hashEquals(a, b) {
 /**
  * Check if storage key is in access list for given address (EIP-2930)
  *
- * @param {import('../BrandedAccessList.js').BrandedAccessList} list - Access list to search
+ * @param {import('./AccessListType.js').BrandedAccessList} list - Access list to search
  * @param {import('../Address/AddressType.js').AddressType} address - Address to check
  * @param {import('../Hash/HashType.js').HashType} storageKey - Storage key to find
  * @returns {boolean} true if storage key is accessible

@@ -5,8 +5,8 @@ import { MAX } from "./constants.js";
  *
  * @see https://voltaire.tevm.sh/primitives/uint for Uint documentation
  * @since 0.0.0
- * @param {import('./BrandedUint.js').BrandedUint} uint - Value to invert
- * @returns {import('./BrandedUint.js').BrandedUint} ~uint (masked to 256 bits)
+ * @param {import('./Uint256Type.js').Uint256Type} uint - Value to invert
+ * @returns {import('./Uint256Type.js').Uint256Type} ~uint (masked to 256 bits)
  * @throws {never}
  * @example
  * ```javascript
@@ -16,5 +16,5 @@ import { MAX } from "./constants.js";
  * ```
  */
 export function bitwiseNot(uint) {
-	return MAX ^ uint;
+	return /** @type {import('./Uint256Type.js').Uint256Type} */ (MAX ^ uint);
 }
