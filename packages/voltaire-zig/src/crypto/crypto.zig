@@ -208,7 +208,7 @@ pub const Signature = struct {
 const ETHEREUM_MESSAGE_PREFIX = "\x19Ethereum Signed Message:\n";
 
 /// Securely zero sensitive memory to prevent leakage
-/// Uses volatile operations to prevent compiler optimization
+/// Uses std.crypto.secureZero (volatile writes immune to dead-store elimination).
 pub fn secureZeroMemory(ptr: anytype) void {
     const T = @TypeOf(ptr);
     const info = @typeInfo(T);
@@ -217,11 +217,7 @@ pub fn secureZeroMemory(ptr: anytype) void {
         @compileError("secureZeroMemory expects a pointer type");
     }
 
-    const bytes = std.mem.asBytes(ptr);
-    // Use @memset which the compiler should not optimize away for security-sensitive data
-    @memset(bytes, 0);
-    // Memory barrier to prevent reordering
-    asm volatile ("" ::: .{ .memory = true });
+    std.crypto.secureZero(u8, std.mem.asBytes(ptr));
 }
 
 // secp256k1 constants - re-export from precompile implementation
@@ -313,12 +309,41 @@ pub const bls12_381 = struct {
         return g1_multiexp(input, output);
     }
 
+    fn flushG1Batch(
+        comptime blst: type,
+        acc: *blst.blst_p1,
+        points: []const blst.blst_p1_affine,
+        scalars: []const [32]u8,
+    ) void {
+        if (points.len == 0) return;
+        var batch_res: blst.blst_p1 = undefined;
+        if (points.len == 1) {
+            var pt: blst.blst_p1 = undefined;
+            blst.blst_p1_from_affine(&pt, &points[0]);
+            blst.blst_p1_mult(&batch_res, &pt, &scalars[0], 255);
+        } else {
+            // 64 points need at most ~12 KiB of scratch (blst_p1xyzz << 5).
+            var scratch: [2048]blst.limb_t = undefined;
+            const pts_ptrs = [2]?*const blst.blst_p1_affine{ &points[0], null };
+            const scs_ptrs = [2]?[*]const u8{ &scalars[0], null };
+            blst.blst_p1s_mult_pippenger(&batch_res, &pts_ptrs, points.len, &scs_ptrs, 255, &scratch);
+        }
+        var next: blst.blst_p1 = undefined;
+        blst.blst_p1_add_or_double(&next, acc, &batch_res);
+        acc.* = next;
+    }
+
     /// Perform BLS12-381 G1 multi-scalar multiplication (EIP-2537 BLS12_G1MSM)
     pub fn g1_multiexp(input: []const u8, output: []u8) Error!void {
         if (input.len == 0 or input.len % 160 != 0 or output.len < 128) return Error.InvalidInput;
         const blst = @import("c_kzg").blst;
+        const batch_cap = 64;
 
         var acc = std.mem.zeroes(blst.blst_p1);
+        var points: [batch_cap]blst.blst_p1_affine = undefined;
+        var scalars: [batch_cap][32]u8 = undefined;
+        var count: usize = 0;
+
         var offset: usize = 0;
         while (offset < input.len) : (offset += 160) {
             const pt_aff = try decodeG1(blst, input[offset..][0..128], true);
@@ -326,14 +351,15 @@ pub const bls12_381 = struct {
             const scalar_nonzero = blst.blst_scalar_from_be_bytes(&scalar, input[offset + 128 ..].ptr, 32);
             if (!scalar_nonzero or blst.blst_p1_affine_is_inf(&pt_aff)) continue;
 
-            var pt: blst.blst_p1 = undefined;
-            var prod: blst.blst_p1 = undefined;
-            var next: blst.blst_p1 = undefined;
-            blst.blst_p1_from_affine(&pt, &pt_aff);
-            blst.blst_p1_mult(&prod, &pt, &scalar.b, 255);
-            blst.blst_p1_add_or_double(&next, &acc, &prod);
-            acc = next;
+            points[count] = pt_aff;
+            scalars[count] = scalar.b;
+            count += 1;
+            if (count == batch_cap) {
+                flushG1Batch(blst, &acc, points[0..count], scalars[0..count]);
+                count = 0;
+            }
         }
+        flushG1Batch(blst, &acc, points[0..count], scalars[0..count]);
         encodeG1(blst, output[0..128], &acc);
     }
 
@@ -360,12 +386,41 @@ pub const bls12_381 = struct {
         return g2Msm(input, output);
     }
 
+    fn flushG2Batch(
+        comptime blst: type,
+        acc: *blst.blst_p2,
+        points: []const blst.blst_p2_affine,
+        scalars: []const [32]u8,
+    ) void {
+        if (points.len == 0) return;
+        var batch_res: blst.blst_p2 = undefined;
+        if (points.len == 1) {
+            var pt: blst.blst_p2 = undefined;
+            blst.blst_p2_from_affine(&pt, &points[0]);
+            blst.blst_p2_mult(&batch_res, &pt, &scalars[0], 255);
+        } else {
+            // 64 points need at most ~24 KiB of scratch (blst_p2xyzz << 5).
+            var scratch: [4096]blst.limb_t = undefined;
+            const pts_ptrs = [2]?*const blst.blst_p2_affine{ &points[0], null };
+            const scs_ptrs = [2]?[*]const u8{ &scalars[0], null };
+            blst.blst_p2s_mult_pippenger(&batch_res, &pts_ptrs, points.len, &scs_ptrs, 255, &scratch);
+        }
+        var next: blst.blst_p2 = undefined;
+        blst.blst_p2_add_or_double(&next, acc, &batch_res);
+        acc.* = next;
+    }
+
     /// Perform BLS12-381 G2 multi-scalar multiplication (EIP-2537 BLS12_G2MSM)
     pub fn g2Msm(input: []const u8, output: []u8) Error!void {
         if (input.len == 0 or input.len % 288 != 0 or output.len < 256) return Error.InvalidInput;
         const blst = @import("c_kzg").blst;
+        const batch_cap = 64;
 
         var acc = std.mem.zeroes(blst.blst_p2);
+        var points: [batch_cap]blst.blst_p2_affine = undefined;
+        var scalars: [batch_cap][32]u8 = undefined;
+        var count: usize = 0;
+
         var offset: usize = 0;
         while (offset < input.len) : (offset += 288) {
             const pt_aff = try decodeG2(blst, input[offset..][0..256], true);
@@ -373,14 +428,15 @@ pub const bls12_381 = struct {
             const scalar_nonzero = blst.blst_scalar_from_be_bytes(&scalar, input[offset + 256 ..].ptr, 32);
             if (!scalar_nonzero or blst.blst_p2_affine_is_inf(&pt_aff)) continue;
 
-            var pt: blst.blst_p2 = undefined;
-            var prod: blst.blst_p2 = undefined;
-            var next: blst.blst_p2 = undefined;
-            blst.blst_p2_from_affine(&pt, &pt_aff);
-            blst.blst_p2_mult(&prod, &pt, &scalar.b, 255);
-            blst.blst_p2_add_or_double(&next, &acc, &prod);
-            acc = next;
+            points[count] = pt_aff;
+            scalars[count] = scalar.b;
+            count += 1;
+            if (count == batch_cap) {
+                flushG2Batch(blst, &acc, points[0..count], scalars[0..count]);
+                count = 0;
+            }
         }
+        flushG2Batch(blst, &acc, points[0..count], scalars[0..count]);
         encodeG2(blst, output[0..256], &acc);
     }
 
@@ -613,15 +669,20 @@ pub fn hashMessage(message: []const u8) Hash.Hash {
     var hasher = crypto.hash.sha3.Keccak256.init(.{});
     hasher.update(ETHEREUM_MESSAGE_PREFIX);
 
-    // Add message length
-    // 32 bytes is sufficient for any reasonable message length (up to ~10^31)
-    var length_buf: [32]u8 = undefined;
-    const length_str = std.fmt.bufPrint(&length_buf, "{d}", .{message.len}) catch {
-        // Fallback: use maximum possible length string representation
-        // This is an unreachable code path for any reasonable message size
-        unreachable;
-    };
-    hasher.update(length_str);
+    // Add decimal message length (u64 is at most 20 digits, zero-alloc).
+    var length_buf: [20]u8 = undefined;
+    var n = message.len;
+    var idx: usize = length_buf.len;
+    if (n == 0) {
+        idx -= 1;
+        length_buf[idx] = '0';
+    } else {
+        while (n > 0) : (n /= 10) {
+            idx -= 1;
+            length_buf[idx] = '0' + @as(u8, @intCast(n % 10));
+        }
+    }
+    hasher.update(length_buf[idx..]);
 
     hasher.update(message);
 
@@ -761,48 +822,17 @@ fn unaudited_rfc6979Nonce(hash: Hash.Hash, private_key: PrivateKey) Rfc6979Nonce
     }
 }
 
-/// Sign a hash with a private key using ECDSA
-/// WARNING: UNAUDITED - Custom cryptographic implementation that has NOT been audited!
-/// This function implements ECDSA signing without security review.
-/// Use at your own risk in production systems.
-pub fn unaudited_signHash(hash: Hash.Hash, private_key: PrivateKey) !Signature {
-    var private_key_u256 = std.mem.readInt(u256, &private_key, .big);
-    defer secureZeroMemory(&private_key_u256);
-
-    // Validate private key
-    // Constant-time range check: no data-dependent branch on the secret scalar
-    if ((constant_time.constantTimeIsZeroU256(private_key_u256) |
-        constant_time.constantTimeGteU256(private_key_u256, SECP256K1_N)) != 0)
-    {
-        return CryptoError.InvalidPrivateKey;
-    }
-
-    // Generate deterministic k and point_r = k * G in a single scalar multiplication.
-    var nonce_res = unaudited_rfc6979Nonce(hash, private_key);
-    defer secureZeroMemory(&nonce_res.k);
-    var k = nonce_res.k;
-    defer secureZeroMemory(&k);
-    const point_r = nonce_res.point_r;
-    if (point_r.infinity) {
-        return CryptoError.SigningFailed;
-    }
-
-    // Ethereum 1-bit recovery ID only represents R.x < n (R.x >= n occurs with
-    // probability ~2^-128 and cannot be recovered with v in {27, 28}).
-    if (point_r.x >= SECP256K1_N) {
-        return CryptoError.SigningFailed;
-    }
-
-    const r = point_r.x;
-    if (r == 0) {
-        return CryptoError.SigningFailed;
-    }
-
-    // Calculate s = k^-1 * (hash + r * private_key) mod n with constant-time
-    // field arithmetic: k and the private key are secret.
+fn computeNormalizedS(
+    hash: Hash.Hash,
+    private_key: PrivateKey,
+    k: u256,
+    r: u256,
+    y_parity: u8,
+) CryptoError!Signature {
     const Scalar = std.crypto.ecc.Secp256k1.scalar.Scalar;
     var d_scalar = Scalar.fromBytes(private_key, .big) catch return CryptoError.InvalidPrivateKey;
     defer secureZeroMemory(&d_scalar);
+
     var k_bytes: [32]u8 = undefined;
     defer std.crypto.secureZero(u8, &k_bytes);
     std.mem.writeInt(u256, &k_bytes, k, .big);
@@ -815,7 +845,6 @@ pub fn unaudited_signHash(hash: Hash.Hash, private_key: PrivateKey) !Signature {
     std.mem.writeInt(u256, &r_bytes, r, .big);
     const r_scalar = Scalar.fromBytes(r_bytes, .big) catch return CryptoError.SigningFailed;
 
-    // e = hash mod n (the hash may exceed n)
     var e_wide: [48]u8 = @as([48]u8, @splat(0));
     @memcpy(e_wide[16..], &hash);
     const e_scalar = Scalar.fromBytes48(e_wide, .big);
@@ -825,27 +854,42 @@ pub fn unaudited_signHash(hash: Hash.Hash, private_key: PrivateKey) !Signature {
     var e_plus_rd = e_scalar.add(rd);
     defer secureZeroMemory(&e_plus_rd);
     var s = std.mem.readInt(u256, &k_inv.mul(e_plus_rd).toBytes(.big), .big);
+    if (s == 0) return CryptoError.SigningFailed;
 
-    if (s == 0) {
-        return CryptoError.SigningFailed;
-    }
-
-    // Calculate recovery ID before normalizing s
-    var recoveryId = if ((point_r.y & 1) == 1) @as(u8, 1) else @as(u8, 0);
-
-    // Ensure s is in lower half to prevent malleability (EIP-2)
+    var recovery_id = y_parity;
     const half_n = SECP256K1_N >> 1;
     if (s > half_n) {
         s = SECP256K1_N - s;
-        // When we flip s, we also need to flip the recovery ID
-        recoveryId ^= 1;
+        recovery_id ^= 1;
     }
 
-    return Signature{
-        .r = r,
-        .s = s,
-        .v = recoveryId + 27,
-    };
+    return Signature{ .r = r, .s = s, .v = recovery_id + 27 };
+}
+
+/// Sign a hash with a private key using ECDSA
+/// WARNING: UNAUDITED - Custom cryptographic implementation that has NOT been audited!
+/// This function implements ECDSA signing without security review.
+/// Use at your own risk in production systems.
+pub fn unaudited_signHash(hash: Hash.Hash, private_key: PrivateKey) !Signature {
+    var private_key_u256 = std.mem.readInt(u256, &private_key, .big);
+    defer secureZeroMemory(&private_key_u256);
+
+    // Constant-time range check: no data-dependent branch on the secret scalar
+    if ((constant_time.constantTimeIsZeroU256(private_key_u256) |
+        constant_time.constantTimeGteU256(private_key_u256, SECP256K1_N)) != 0)
+    {
+        return CryptoError.InvalidPrivateKey;
+    }
+
+    var nonce_res = unaudited_rfc6979Nonce(hash, private_key);
+    defer secureZeroMemory(&nonce_res.k);
+    const point_r = nonce_res.point_r;
+    if (point_r.infinity or point_r.x == 0 or point_r.x >= SECP256K1_N) {
+        return CryptoError.SigningFailed;
+    }
+
+    const y_parity: u8 = if ((point_r.y & 1) == 1) 1 else 0;
+    return computeNormalizedS(hash, private_key, nonce_res.k, point_r.x, y_parity);
 }
 
 /// Sign a message with EIP-191 prefix

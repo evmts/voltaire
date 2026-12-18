@@ -212,15 +212,19 @@ pub fn glsEndomorphism(self: *const G1) G1 {
     };
 }
 
-// This is a decomposition of a scalar into two 128-bit integers, k1 and k2, such that k = k1 + λ * k2
+// This is a decomposition of a scalar into two signed 128-bit integers such that:
+//   scalar ≡ (k1_neg ? -k1 : k1) - λ * (k2_neg ? -k2 : k2) (mod FR_MOD)
+// Both |k1| and |k2| are strictly < 2^127 for every reduced scalar in [0, FR_MOD).
 pub const scalar_decomposition = struct {
     k1: u128,
     k2: u128,
+    k1_neg: bool = false,
+    k2_neg: bool = false,
 };
 
 pub fn decomposeScalar(scalar: u256) scalar_decomposition {
-    const k: i512 = @intCast(scalar);
     const r_mod = curve_parameters.FR_MOD;
+    const k: i512 = @intCast(scalar % r_mod);
     const basis = curve_parameters.G1_SCALAR.lattice_basis;
     const v1 = basis[0];
     const v2 = basis[1];
@@ -231,7 +235,12 @@ pub fn decomposeScalar(scalar: u256) scalar_decomposition {
     const k1 = k - c1 * @as(i512, v1.x) - c2 * @as(i512, v2.x);
     const k2 = c1 * -@as(i512, v1.y) + c2 * @as(i512, v2.y);
 
-    return scalar_decomposition{ .k1 = @intCast(k1), .k2 = @intCast(k2) };
+    return scalar_decomposition{
+        .k1 = @intCast(@abs(k1)),
+        .k2 = @intCast(@abs(k2)),
+        .k1_neg = k1 < 0,
+        .k2_neg = k2 < 0,
+    };
 }
 
 //creates a table of size size containing P, 3P, 5P, 7P, ..., (2*size-1)P
@@ -245,39 +254,44 @@ pub fn createTable(self: *const G1, size: comptime_int) [size]G1 {
     return result;
 }
 
-// This uses GLS in NAF, we first compute k1 and k2 in NAF, such that k = k1 + λ * k2
-// we then use Shamir's trick to reduce the number of doublings
+// This uses GLS in NAF: k ≡ s1*k1 - λ*(s2*k2) (mod FR_MOD) with s1, s2 in {-1, +1}.
+// We then use Shamir's trick to reduce the number of doublings.
 pub fn mulByInt(self: *const G1, scalar: u256, window_size: comptime_int) G1 {
-    const decomposition = decomposeScalar(scalar);
-    const k1 = decomposition.k1;
-    const wnaf_k1 = wnaf(window_size, u128, k1);
-    const k2 = decomposition.k2;
-    const wnaf_k2 = wnaf(window_size, u128, k2);
+    const reduced = scalar % curve_parameters.FR_MOD;
+    if (self.isInfinity() or reduced == 0) return INFINITY;
+
+    const decomposition = decomposeScalar(reduced);
+    const wnaf_k1 = wnaf(window_size, u128, decomposition.k1);
+    const wnaf_k2 = wnaf(window_size, u128, decomposition.k2);
 
     const table_size = 1 << (window_size - 2);
-    const PTable = self.createTable(table_size);
-    const QTable = self.glsEndomorphism().neg().createTable(table_size);
+    const p_base = if (decomposition.k1_neg) self.neg() else self.*;
+    const endo = self.glsEndomorphism();
+    const q_base = if (decomposition.k2_neg) endo else endo.neg();
+    const PTable = p_base.createTable(table_size);
+    const QTable = q_base.createTable(table_size);
 
     var result = INFINITY;
 
-    for (0..128) |i| {
+    // wnaf(w, u128, k) has 129 digits (indices 0..128) for carry-out.
+    var i: usize = wnaf_k1.len;
+    while (i > 0) {
+        i -= 1;
         result.doubleAssign();
 
-        const k1_bit = wnaf_k1[127 - i];
-        const k2_bit = wnaf_k2[127 - i];
+        const k1_bit = wnaf_k1[i];
+        const k2_bit = wnaf_k2[i];
         if (k1_bit != 0) {
-            const is_neg = if (k1_bit < 0) true else false;
             const index = @abs(k1_bit) >> 1;
-            if (is_neg) {
+            if (k1_bit < 0) {
                 result.addAssign(&PTable[index].neg());
             } else {
                 result.addAssign(&PTable[index]);
             }
         }
         if (k2_bit != 0) {
-            const is_neg = if (k2_bit < 0) true else false;
             const index = @abs(k2_bit) >> 1;
-            if (is_neg) {
+            if (k2_bit < 0) {
                 result.addAssign(&QTable[index].neg());
             } else {
                 result.addAssign(&QTable[index]);
@@ -513,14 +527,47 @@ test "G1.decomposeScalar" {
 
     for (test_values) |value| {
         const decomposition = G1.decomposeScalar(value.value);
-        try std.testing.expect(decomposition.k2 >= 0);
-        try std.testing.expect(@mod(decomposition.k1 + lambda * (-@as(i512, decomposition.k2)), curve_parameters.FR_MOD) == value.value);
+        const signed_k1: i512 = if (decomposition.k1_neg) -@as(i512, decomposition.k1) else @as(i512, decomposition.k1);
+        const signed_k2: i512 = if (decomposition.k2_neg) -@as(i512, decomposition.k2) else @as(i512, decomposition.k2);
+        try std.testing.expectEqual(@as(i512, @intCast(value.value)), @mod(signed_k1 - @as(i512, lambda) * signed_k2, curve_parameters.FR_MOD));
     }
 }
 
-// test "G1.GLS_scalar_mul" {
-//     const gen = G1.GENERATOR;
-//     const scalar = Fr.init(3567845675456765456765456765467546754675467545674567);
-//     const result = gen.GLS_scalar_mul(&scalar);
-//     try std.testing.expect(result.equal(&gen.mul(&scalar)));
-// }
+fn naiveDoubleAndAdd(point: *const G1, scalar: u256) G1 {
+    var result = G1.INFINITY;
+    var base = point.*;
+    var k = scalar % curve_parameters.FR_MOD;
+    while (k != 0) : (k >>= 1) {
+        if ((k & 1) == 1) result.addAssign(&base);
+        base.doubleAssign();
+    }
+    return result;
+}
+
+test "G1.mulByInt handles negative-k2 GLS scalars and unreduced scalars" {
+    const gen = G1.GENERATOR;
+    const v2_y: u256 = @intCast(curve_parameters.G1_SCALAR.lattice_basis[1].y);
+    const fr = curve_parameters.FR_MOD;
+
+    // ceil(m * FR_MOD / v2.y) yields negative k2 in GLS decomposition.
+    var m: u512 = 1;
+    while (m <= 10) : (m += 1) {
+        const k: u256 = @intCast((m * @as(u512, fr) + v2_y - 1) / v2_y);
+        const decomp = G1.decomposeScalar(k);
+        const signed_k1: i512 = if (decomp.k1_neg) -@as(i512, decomp.k1) else @as(i512, decomp.k1);
+        const signed_k2: i512 = if (decomp.k2_neg) -@as(i512, decomp.k2) else @as(i512, decomp.k2);
+        try std.testing.expectEqual(@as(i512, @intCast(k)), @mod(signed_k1 - @as(i512, curve_parameters.G1_SCALAR.lambda) * signed_k2, fr));
+
+        const got = gen.mulByInt(k, curve_parameters.G1_SCALAR.window_size);
+        const expected = naiveDoubleAndAdd(&gen, k);
+        try std.testing.expect(got.equal(&expected));
+    }
+
+    // Also verify scalar == 0, FR_MOD, FR_MOD - 1, and unreduced scalar > FR_MOD.
+    const edge_scalars = [_]u256{ 0, 1, fr - 1, fr, fr + 7, std.math.maxInt(u256) };
+    for (edge_scalars) |s| {
+        const got = gen.mulByInt(s, curve_parameters.G1_SCALAR.window_size);
+        const expected = naiveDoubleAndAdd(&gen, s);
+        try std.testing.expect(got.equal(&expected));
+    }
+}

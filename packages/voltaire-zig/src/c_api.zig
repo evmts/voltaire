@@ -480,6 +480,7 @@ export fn secp256k1Recover(
     const msgHash = msgHash_ptr[0..32];
     const r_bytes = sig_ptr[0..32];
     const s_bytes = sig_ptr[32..64];
+    if (recid > 3) return 1;
 
     const pub_key = crypto.secp256k1.recoverPubkey(msgHash, r_bytes, s_bytes, recid + 27) catch {
         return 1;
@@ -541,42 +542,33 @@ export fn primitives_rlp_encode_bytes(
 ) c_int {
     const input = data[0..data_len];
 
-    // Use larger stack buffer for WASM (2MB) since web environments have more memory
-    // Native C builds use smaller 4KB buffer for embedded/constrained environments
-    const is_wasm = builtin.target.cpu.arch == .wasm32 or builtin.target.cpu.arch == .wasm64;
-    if (is_wasm) {
-        var stack_buf: [2 * 1024 * 1024]u8 = undefined;
-        var fba = std.heap.FixedBufferAllocator.init(&stack_buf);
-        const allocator = fba.allocator();
-
-        const encoded = primitives.Rlp.encodeBytes(allocator, input) catch {
-            return PRIMITIVES_ERROR_OUT_OF_MEMORY;
-        };
-        defer allocator.free(encoded);
-
-        if (encoded.len > buf_len) {
-            return PRIMITIVES_ERROR_INVALID_LENGTH;
-        }
-
-        @memcpy(out_buf[0..encoded.len], encoded);
-        return @intCast(encoded.len);
-    } else {
-        var stack_buf: [4096]u8 = undefined;
-        var fba = std.heap.FixedBufferAllocator.init(&stack_buf);
-        const allocator = fba.allocator();
-
-        const encoded = primitives.Rlp.encodeBytes(allocator, input) catch {
-            return PRIMITIVES_ERROR_OUT_OF_MEMORY;
-        };
-        defer allocator.free(encoded);
-
-        if (encoded.len > buf_len) {
-            return PRIMITIVES_ERROR_INVALID_LENGTH;
-        }
-
-        @memcpy(out_buf[0..encoded.len], encoded);
-        return @intCast(encoded.len);
+    // Zero-allocation RLP byte-string encoding directly into out_buf
+    // (eliminates 2MB WASM stack allocation and double copy).
+    if (input.len == 1 and input[0] < 0x80) {
+        if (buf_len < 1) return PRIMITIVES_ERROR_INVALID_LENGTH;
+        out_buf[0] = input[0];
+        return 1;
     }
+    if (input.len < 56) {
+        const total = 1 + input.len;
+        if (total > buf_len or total > std.math.maxInt(c_int)) return PRIMITIVES_ERROR_INVALID_LENGTH;
+        out_buf[0] = @intCast(0x80 + input.len);
+        @memcpy(out_buf[1..total], input);
+        return @intCast(total);
+    }
+
+    var len_be: [8]u8 = undefined;
+    std.mem.writeInt(u64, &len_be, @intCast(input.len), .big);
+    var first_nz: usize = 0;
+    while (first_nz < 7 and len_be[first_nz] == 0) : (first_nz += 1) {}
+    const len_bytes = len_be[first_nz..];
+    const total = 1 + len_bytes.len + input.len;
+    if (total > buf_len or total > std.math.maxInt(c_int)) return PRIMITIVES_ERROR_INVALID_LENGTH;
+
+    out_buf[0] = @intCast(0xb7 + len_bytes.len);
+    @memcpy(out_buf[1 .. 1 + len_bytes.len], len_bytes);
+    @memcpy(out_buf[1 + len_bytes.len .. total], input);
+    return @intCast(total);
 }
 
 /// Encode unsigned integer as RLP
@@ -705,6 +697,11 @@ export fn primitives_signature_normalize(
 ) bool {
     _ = r; // r is not needed for normalization, only s
     const s_u256 = std.mem.readInt(u256, s, .big);
+
+    // Reject out-of-range s (0 or >= curve order N) to avoid underflow panic.
+    if (s_u256 == 0 or s_u256 >= crypto.secp256k1.SECP256K1_N) {
+        return false;
+    }
 
     // Check if s is in the upper half of the curve order
     const half_n = crypto.secp256k1.SECP256K1_N / 2;
@@ -1254,19 +1251,9 @@ export fn primitives_abi_encode_parameters(
     const values_str = std.mem.span(values_json);
 
     const is_wasm = builtin.target.cpu.arch == .wasm32 or builtin.target.cpu.arch == .wasm64;
-    if (is_wasm) {
-        var stack_buf: [2 * 1024 * 1024]u8 = undefined;
-        var fba = std.heap.FixedBufferAllocator.init(&stack_buf);
-        const allocator = fba.allocator();
-
-        return abiEncodeParametersImpl(allocator, types_str, values_str, out_buf, buf_len);
-    } else {
-        var stack_buf: [8192]u8 = undefined;
-        var fba = std.heap.FixedBufferAllocator.init(&stack_buf);
-        const allocator = fba.allocator();
-
-        return abiEncodeParametersImpl(allocator, types_str, values_str, out_buf, buf_len);
-    }
+    var stack_buf: [if (is_wasm) 64 * 1024 else 8192]u8 = undefined;
+    var fba = std.heap.FixedBufferAllocator.init(&stack_buf);
+    return abiEncodeParametersImpl(fba.allocator(), types_str, values_str, out_buf, buf_len);
 }
 
 fn abiEncodeParametersImpl(
@@ -1353,19 +1340,9 @@ export fn primitives_abi_decode_parameters(
     const types_str = std.mem.span(types_json);
 
     const is_wasm = builtin.target.cpu.arch == .wasm32 or builtin.target.cpu.arch == .wasm64;
-    if (is_wasm) {
-        var stack_buf: [2 * 1024 * 1024]u8 = undefined;
-        var fba = std.heap.FixedBufferAllocator.init(&stack_buf);
-        const allocator = fba.allocator();
-
-        return abiDecodeParametersImpl(allocator, data_slice, types_str, out_buf, buf_len);
-    } else {
-        var stack_buf: [8192]u8 = undefined;
-        var fba = std.heap.FixedBufferAllocator.init(&stack_buf);
-        const allocator = fba.allocator();
-
-        return abiDecodeParametersImpl(allocator, data_slice, types_str, out_buf, buf_len);
-    }
+    var stack_buf: [if (is_wasm) 64 * 1024 else 8192]u8 = undefined;
+    var fba = std.heap.FixedBufferAllocator.init(&stack_buf);
+    return abiDecodeParametersImpl(fba.allocator(), data_slice, types_str, out_buf, buf_len);
 }
 
 fn abiDecodeParametersImpl(
@@ -1564,106 +1541,96 @@ fn appendI256Dec(result: *std.array_list.AlignedManaged(u8, null), value: i256) 
     }
 }
 
+/// Helper: Append a JSON-escaped string body (without surrounding quotes)
+fn appendJsonEscaped(result: *std.array_list.AlignedManaged(u8, null), s: []const u8) !void {
+    const hex_chars = "0123456789abcdef";
+    for (s) |c| {
+        switch (c) {
+            '"' => try result.appendSlice("\\\""),
+            '\\' => try result.appendSlice("\\\\"),
+            '\n' => try result.appendSlice("\\n"),
+            '\r' => try result.appendSlice("\\r"),
+            '\t' => try result.appendSlice("\\t"),
+            0x08 => try result.appendSlice("\\b"),
+            0x0c => try result.appendSlice("\\f"),
+            0x00...0x07, 0x0b, 0x0e...0x1f => {
+                try result.appendSlice(&[_]u8{ '\\', 'u', '0', '0', hex_chars[c >> 4], hex_chars[c & 0x0f] });
+            },
+            else => try result.append(c),
+        }
+    }
+}
+
+fn appendAbiArrayJson(result: *std.array_list.AlignedManaged(u8, null), value: primitives.Abi.AbiValue) !void {
+    try result.append('[');
+    switch (value) {
+        .@"uint256[]" => |arr| for (arr, 0..) |val, j| {
+            if (j > 0) try result.append(',');
+            try appendU256Dec(result, val);
+        },
+        .@"address[]" => |arr| for (arr, 0..) |addr, j| {
+            if (j > 0) try result.append(',');
+            try result.append('"');
+            const hex = addr.toHex();
+            try result.appendSlice(&hex);
+            try result.append('"');
+        },
+        .@"bool[]" => |arr| for (arr, 0..) |b, j| {
+            if (j > 0) try result.append(',');
+            try result.appendSlice(if (b) "true" else "false");
+        },
+        .@"bytes32[]" => |arr| for (arr, 0..) |bytes, j| {
+            if (j > 0) try result.append(',');
+            try result.append('"');
+            try appendHexPrefixed(result, &bytes);
+            try result.append('"');
+        },
+        .@"string[]" => |arr| for (arr, 0..) |s, j| {
+            if (j > 0) try result.append(',');
+            try result.append('"');
+            try appendJsonEscaped(result, s);
+            try result.append('"');
+        },
+        else => {},
+    }
+    try result.append(']');
+}
+
+fn appendAbiValueJson(result: *std.array_list.AlignedManaged(u8, null), value: primitives.Abi.AbiValue) !void {
+    switch (value) {
+        .@"uint256[]", .@"address[]", .@"bool[]", .@"bytes32[]", .@"string[]" => {
+            try appendAbiArrayJson(result, value);
+            return;
+        },
+        else => {},
+    }
+    try result.append('"');
+    switch (value) {
+        inline .uint8, .uint16, .uint32, .uint64, .uint128, .uint256 => |val| try appendU256Dec(result, @as(u256, val)),
+        inline .int8, .int16, .int32, .int64, .int128, .int256 => |val| try appendI256Dec(result, @as(i256, val)),
+        .address => |addr| {
+            const hex = addr.toHex();
+            try result.appendSlice(&hex);
+        },
+        .bool => |b| try result.appendSlice(if (b) "true" else "false"),
+        .string => |s| try appendJsonEscaped(result, s),
+        .bytes => |b| try appendHexPrefixed(result, b),
+        inline .bytes1, .bytes2, .bytes3, .bytes4, .bytes8, .bytes16, .bytes32 => |b| try appendHexPrefixed(result, &b),
+        else => try result.appendSlice("unsupported"),
+    }
+    try result.append('"');
+}
+
 /// Helper: Format ABI values to JSON string array
 fn formatAbiValuesToJson(allocator: std.mem.Allocator, values: []const primitives.Abi.AbiValue) ![]u8 {
     var result = std.array_list.AlignedManaged(u8, null).init(allocator);
     defer result.deinit();
 
     try result.append('[');
-
     for (values, 0..) |value, i| {
         if (i > 0) try result.append(',');
-        try result.append('"');
-
-        switch (value) {
-            inline .uint8, .uint16, .uint32, .uint64, .uint128, .uint256 => |val| {
-                try appendU256Dec(&result, @as(u256, val));
-            },
-            inline .int8, .int16, .int32, .int64, .int128, .int256 => |val| {
-                try appendI256Dec(&result, @as(i256, val));
-            },
-            .address => |addr| {
-                const hex = addr.toHex();
-                try result.appendSlice(&hex);
-            },
-            .bool => |b| {
-                try result.appendSlice(if (b) "true" else "false");
-            },
-            .string => |s| {
-                try result.appendSlice(s);
-            },
-            .bytes => |b| {
-                try appendHexPrefixed(&result, b);
-            },
-            inline .bytes1, .bytes2, .bytes3, .bytes4, .bytes8, .bytes16, .bytes32 => |b| {
-                try appendHexPrefixed(&result, &b);
-            },
-            .@"uint256[]" => |arr| {
-                result.items.len -= 1; // Remove opening quote added by outer loop
-                try result.append('[');
-                for (arr, 0..) |val, j| {
-                    if (j > 0) try result.append(',');
-                    try appendU256Dec(&result, val);
-                }
-                try result.append(']');
-                continue; // Skip the closing quote
-            },
-            .@"address[]" => |arr| {
-                result.items.len -= 1; // Remove opening quote
-                try result.append('[');
-                for (arr, 0..) |addr, j| {
-                    if (j > 0) try result.append(',');
-                    try result.append('"');
-                    const hex = addr.toHex();
-                    try result.appendSlice(&hex);
-                    try result.append('"');
-                }
-                try result.append(']');
-                continue;
-            },
-            .@"bool[]" => |arr| {
-                result.items.len -= 1; // Remove opening quote
-                try result.append('[');
-                for (arr, 0..) |b, j| {
-                    if (j > 0) try result.append(',');
-                    try result.appendSlice(if (b) "true" else "false");
-                }
-                try result.append(']');
-                continue;
-            },
-            .@"bytes32[]" => |arr| {
-                result.items.len -= 1; // Remove opening quote
-                try result.append('[');
-                for (arr, 0..) |bytes, j| {
-                    if (j > 0) try result.append(',');
-                    try result.append('"');
-                    try appendHexPrefixed(&result, &bytes);
-                    try result.append('"');
-                }
-                try result.append(']');
-                continue;
-            },
-            .@"string[]" => |arr| {
-                result.items.len -= 1; // Remove opening quote
-                try result.append('[');
-                for (arr, 0..) |s, j| {
-                    if (j > 0) try result.append(',');
-                    try result.append('"');
-                    try result.appendSlice(s);
-                    try result.append('"');
-                }
-                try result.append(']');
-                continue;
-            },
-            else => {
-                // For other types, just return "unsupported"
-                try result.appendSlice("unsupported");
-            },
-        }
-
-        try result.append('"');
+        try appendAbiValueJson(&result, value);
     }
-
     try result.append(']');
     return result.toOwnedSlice();
 }
@@ -1719,7 +1686,7 @@ export fn primitives_abi_encode_function_data(
     const values_str = std.mem.span(values_json);
 
     const is_wasm = builtin.target.cpu.arch == .wasm32 or builtin.target.cpu.arch == .wasm64;
-    var stack_buf: [if (is_wasm) 2 * 1024 * 1024 else 8192]u8 = undefined;
+    var stack_buf: [if (is_wasm) 64 * 1024 else 8192]u8 = undefined;
     var fba = std.heap.FixedBufferAllocator.init(&stack_buf);
     const allocator = fba.allocator();
 
@@ -1799,7 +1766,7 @@ export fn primitives_abi_decode_function_data(
     const types_str = std.mem.span(types_json);
 
     const is_wasm = builtin.target.cpu.arch == .wasm32 or builtin.target.cpu.arch == .wasm64;
-    var stack_buf: [if (is_wasm) 2 * 1024 * 1024 else 8192]u8 = undefined;
+    var stack_buf: [if (is_wasm) 64 * 1024 else 8192]u8 = undefined;
     var fba = std.heap.FixedBufferAllocator.init(&stack_buf);
     const allocator = fba.allocator();
 
@@ -1859,7 +1826,7 @@ export fn primitives_abi_encode_packed(
     const values_str = std.mem.span(values_json);
 
     const is_wasm = builtin.target.cpu.arch == .wasm32 or builtin.target.cpu.arch == .wasm64;
-    var stack_buf: [if (is_wasm) 2 * 1024 * 1024 else 8192]u8 = undefined;
+    var stack_buf: [if (is_wasm) 64 * 1024 else 8192]u8 = undefined;
     var fba = std.heap.FixedBufferAllocator.init(&stack_buf);
     const allocator = fba.allocator();
 
@@ -2356,13 +2323,11 @@ export fn x25519DerivePublicKey(
     pub_ptr: [*]u8,
 ) c_int {
     const secret = secret_ptr[0..32];
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    var stack_buf: [256]u8 = undefined;
+    defer std.crypto.secureZero(u8, &stack_buf);
+    var fba = std.heap.FixedBufferAllocator.init(&stack_buf);
 
-    const public_key = crypto.x25519.publicKeyFromSecret(allocator, secret) catch return 1;
-    defer allocator.free(public_key);
-
+    const public_key = crypto.x25519.publicKeyFromSecret(fba.allocator(), secret) catch return 1;
     @memcpy(pub_ptr[0..32], public_key);
     return 0;
 }
@@ -2375,13 +2340,11 @@ export fn x25519Scalarmult(
 ) c_int {
     const secret = secret_ptr[0..32];
     const public_key = pub_ptr[0..32];
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    var stack_buf: [256]u8 = undefined;
+    defer std.crypto.secureZero(u8, &stack_buf);
+    var fba = std.heap.FixedBufferAllocator.init(&stack_buf);
 
-    const shared = crypto.x25519.scalarmult(allocator, secret, public_key) catch return 1;
-    defer allocator.free(shared);
-
+    const shared = crypto.x25519.scalarmult(fba.allocator(), secret, public_key) catch return 1;
     @memcpy(shared_ptr[0..32], shared);
     return 0;
 }
@@ -2394,7 +2357,8 @@ export fn x25519KeypairFromSeed(
 ) c_int {
     const seed = seed_ptr[0..32];
 
-    const keypair = crypto.x25519.keypairFromSeed(seed) catch return 1;
+    var keypair = crypto.x25519.keypairFromSeed(seed) catch return 1;
+    defer std.crypto.secureZero(u8, &keypair.secret_key);
 
     @memcpy(secret_ptr[0..32], &keypair.secret_key);
     @memcpy(pub_ptr[0..32], &keypair.public_key);
@@ -2420,14 +2384,13 @@ export fn ed25519Sign(
     const msg = message[0..message_len];
     const sk = secret_key[0..64];
 
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    var stack_buf: [256]u8 = undefined;
+    defer std.crypto.secureZero(u8, &stack_buf);
+    var fba = std.heap.FixedBufferAllocator.init(&stack_buf);
 
-    const signature = crypto.ed25519.sign(allocator, msg, sk) catch {
+    const signature = crypto.ed25519.sign(fba.allocator(), msg, sk) catch {
         return PRIMITIVES_ERROR_INVALID_INPUT;
     };
-    defer allocator.free(signature);
 
     if (signature.len != 64) {
         return PRIMITIVES_ERROR_INVALID_LENGTH;
@@ -2470,14 +2433,13 @@ export fn ed25519DerivePublicKey(
 ) c_int {
     const sk = secret_key[0..64];
 
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    var stack_buf: [256]u8 = undefined;
+    defer std.crypto.secureZero(u8, &stack_buf);
+    var fba = std.heap.FixedBufferAllocator.init(&stack_buf);
 
-    const public_key = crypto.ed25519.publicKeyFromSecret(allocator, sk) catch {
+    const public_key = crypto.ed25519.publicKeyFromSecret(fba.allocator(), sk) catch {
         return PRIMITIVES_ERROR_INVALID_INPUT;
     };
-    defer allocator.free(public_key);
 
     if (public_key.len != 32) {
         return PRIMITIVES_ERROR_INVALID_LENGTH;
@@ -2504,14 +2466,13 @@ export fn p256Sign(
     const h = hash[0..32];
     const pk = private_key[0..32];
 
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    var stack_buf: [256]u8 = undefined;
+    defer std.crypto.secureZero(u8, &stack_buf);
+    var fba = std.heap.FixedBufferAllocator.init(&stack_buf);
 
-    const signature = crypto.p256.sign(allocator, h, pk) catch {
+    const signature = crypto.p256.sign(fba.allocator(), h, pk) catch {
         return PRIMITIVES_ERROR_INVALID_INPUT;
     };
-    defer allocator.free(signature);
 
     if (signature.len != 64) {
         return PRIMITIVES_ERROR_INVALID_LENGTH;
@@ -2555,14 +2516,13 @@ export fn p256DerivePublicKey(
 ) c_int {
     const pk = private_key[0..32];
 
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    var stack_buf: [256]u8 = undefined;
+    defer std.crypto.secureZero(u8, &stack_buf);
+    var fba = std.heap.FixedBufferAllocator.init(&stack_buf);
 
-    const public_key = crypto.p256.publicKeyFromPrivate(allocator, pk) catch {
+    const public_key = crypto.p256.publicKeyFromPrivate(fba.allocator(), pk) catch {
         return PRIMITIVES_ERROR_INVALID_INPUT;
     };
-    defer allocator.free(public_key);
 
     if (public_key.len != 64) {
         return PRIMITIVES_ERROR_INVALID_LENGTH;
@@ -2585,14 +2545,13 @@ export fn p256Ecdh(
     const pk = private_key[0..32];
     const pubkey = public_key[0..64];
 
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+    var stack_buf: [256]u8 = undefined;
+    defer std.crypto.secureZero(u8, &stack_buf);
+    var fba = std.heap.FixedBufferAllocator.init(&stack_buf);
 
-    const shared = crypto.p256.ecdh(allocator, pk, pubkey) catch {
+    const shared = crypto.p256.ecdh(fba.allocator(), pk, pubkey) catch {
         return PRIMITIVES_ERROR_INVALID_INPUT;
     };
-    defer allocator.free(shared);
 
     if (shared.len != 32) {
         return PRIMITIVES_ERROR_INVALID_LENGTH;

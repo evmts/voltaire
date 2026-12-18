@@ -216,6 +216,39 @@ pub const ForkBlockCache = struct {
         }
     }
 
+    fn parseCoreHeaderFields(obj: json.ObjectMap, header: *BlockHeader.BlockHeader) !void {
+        if (getString(obj, "parentHash")) |s| header.parent_hash = parseHexFixed(32, s) catch return error.InvalidResponse;
+        if (getString(obj, "sha3Uncles") orelse getString(obj, "ommersHash")) |s| {
+            header.ommers_hash = parseHexFixed(32, s) catch return error.InvalidResponse;
+        }
+        if (getString(obj, "miner") orelse getString(obj, "beneficiary")) |s| {
+            header.beneficiary = Address.fromHex(s) catch return error.InvalidResponse;
+        }
+        if (getString(obj, "stateRoot")) |s| header.state_root = parseHexFixed(32, s) catch return error.InvalidResponse;
+        if (getString(obj, "transactionsRoot")) |s| header.transactions_root = parseHexFixed(32, s) catch return error.InvalidResponse;
+        if (getString(obj, "receiptsRoot")) |s| header.receipts_root = parseHexFixed(32, s) catch return error.InvalidResponse;
+        if (getString(obj, "logsBloom")) |s| header.logs_bloom = parseHexFixed(256, s) catch return error.InvalidResponse;
+        if (getString(obj, "difficulty")) |s| header.difficulty = parseHexU256(s) catch return error.InvalidResponse;
+        if (getString(obj, "gasLimit")) |s| header.gas_limit = parseHexU64(s) catch return error.InvalidResponse;
+        if (getString(obj, "gasUsed")) |s| header.gas_used = parseHexU64(s) catch return error.InvalidResponse;
+        if (getString(obj, "timestamp")) |s| header.timestamp = parseHexU64(s) catch return error.InvalidResponse;
+        if (getString(obj, "mixHash")) |s| header.mix_hash = parseHexFixed(32, s) catch return error.InvalidResponse;
+        if (getString(obj, "nonce")) |s| {
+            const nonce = parseHexU64(s) catch return error.InvalidResponse;
+            std.mem.writeInt(u64, header.nonce[0..], nonce, .big);
+        }
+    }
+
+    fn parsePostMergeHeaderFields(obj: json.ObjectMap, header: *BlockHeader.BlockHeader) !void {
+        if (getString(obj, "baseFeePerGas")) |s| header.base_fee_per_gas = parseHexU256(s) catch return error.InvalidResponse;
+        if (getString(obj, "withdrawalsRoot")) |s| header.withdrawals_root = parseHexFixed(32, s) catch return error.InvalidResponse;
+        if (getString(obj, "blobGasUsed")) |s| header.blob_gas_used = parseHexU64(s) catch return error.InvalidResponse;
+        if (getString(obj, "excessBlobGas")) |s| header.excess_blob_gas = parseHexU64(s) catch return error.InvalidResponse;
+        if (getString(obj, "parentBeaconBlockRoot")) |s| header.parent_beacon_block_root = parseHexFixed(32, s) catch return error.InvalidResponse;
+        if (getString(obj, "requestsHash")) |s| header.requests_hash = parseHexFixed(32, s) catch return error.InvalidResponse;
+        if (getString(obj, "blockAccessListHash")) |s| header.block_access_list_hash = parseHexFixed(32, s) catch return error.InvalidResponse;
+    }
+
     fn handleBlockResponse(self: *ForkBlockCache, request: PendingRequest, response: []const u8) !void {
         const parsed = try json.parseFromSlice(json.Value, self.allocator, response, .{});
         defer parsed.deinit();
@@ -229,100 +262,27 @@ pub const ForkBlockCache = struct {
 
         const hash_hex = getString(obj, "hash") orelse return error.InvalidResponse;
         const hash = parseHexFixed(32, hash_hex) catch return error.InvalidResponse;
+        if (request.kind == .by_hash and !std.mem.eql(u8, &hash, &request.hash)) {
+            return error.InvalidResponse;
+        }
 
         var header = BlockHeader.init();
-        header.number = if (request.kind == .by_number) request.number else blk: {
-            if (getString(obj, "number")) |num_str| {
-                break :blk parseHexU64(num_str) catch 0;
-            }
-            break :blk 0;
-        };
-
-        if (getString(obj, "parentHash")) |parent_str| {
-            header.parent_hash = parseHexFixed(32, parent_str) catch Hash.ZERO;
-        }
-        if (getString(obj, "sha3Uncles")) |ommers_str| {
-            header.ommers_hash = parseHexFixed(32, ommers_str) catch Hash.ZERO;
-        } else if (getString(obj, "ommersHash")) |ommers_alt| {
-            header.ommers_hash = parseHexFixed(32, ommers_alt) catch Hash.ZERO;
-        }
-        if (getString(obj, "miner")) |beneficiary_str| {
-            header.beneficiary = Address.fromHex(beneficiary_str) catch Address.ZERO_ADDRESS;
-        } else if (getString(obj, "beneficiary")) |beneficiary_alt| {
-            header.beneficiary = Address.fromHex(beneficiary_alt) catch Address.ZERO_ADDRESS;
-        }
-        if (getString(obj, "stateRoot")) |state_str| {
-            header.state_root = parseHexFixed(32, state_str) catch Hash.ZERO;
-        }
-        if (getString(obj, "transactionsRoot")) |tx_root| {
-            header.transactions_root = parseHexFixed(32, tx_root) catch Hash.ZERO;
-        }
-        if (getString(obj, "receiptsRoot")) |receipts_root| {
-            header.receipts_root = parseHexFixed(32, receipts_root) catch Hash.ZERO;
-        }
-        if (getString(obj, "logsBloom")) |bloom_str| {
-            header.logs_bloom = parseHexFixed(256, bloom_str) catch header.logs_bloom;
-        }
-        if (getString(obj, "difficulty")) |diff_str| {
-            header.difficulty = parseHexU256(diff_str) catch 0;
-        }
-        if (getString(obj, "gasLimit")) |gas_limit| {
-            header.gas_limit = parseHexU64(gas_limit) catch 0;
-        }
-        if (getString(obj, "gasUsed")) |gas_used| {
-            header.gas_used = parseHexU64(gas_used) catch 0;
-        }
-        if (getString(obj, "timestamp")) |time_str| {
-            header.timestamp = parseHexU64(time_str) catch 0;
-        }
-        if (getString(obj, "mixHash")) |mix_str| {
-            header.mix_hash = parseHexFixed(32, mix_str) catch Hash.ZERO;
-        }
-        if (getString(obj, "nonce")) |nonce_str| {
-            if (parseHexU64(nonce_str)) |nonce| {
-                std.mem.writeInt(u64, header.nonce[0..], nonce, .big);
-            } else |_| {}
-        }
-        if (getString(obj, "baseFeePerGas")) |base_fee_str| {
-            if (parseHexU256(base_fee_str)) |fee| {
-                header.base_fee_per_gas = fee;
-            } else |_| {}
-        }
-        if (getString(obj, "withdrawalsRoot")) |withdrawals_root| {
-            if (parseHexFixed(32, withdrawals_root)) |root| {
-                header.withdrawals_root = root;
-            } else |_| {}
-        }
-        if (getString(obj, "blobGasUsed")) |blob_gas| {
-            if (parseHexU64(blob_gas)) |value| {
-                header.blob_gas_used = value;
-            } else |_| {}
-        }
-        if (getString(obj, "excessBlobGas")) |excess_blob| {
-            if (parseHexU64(excess_blob)) |value| {
-                header.excess_blob_gas = value;
-            } else |_| {}
-        }
-        if (getString(obj, "parentBeaconBlockRoot")) |parent_root| {
-            if (parseHexFixed(32, parent_root)) |root| {
-                header.parent_beacon_block_root = root;
-            } else |_| {}
-        }
-        if (getString(obj, "requestsHash")) |requests_hash| {
-            header.requests_hash = parseHexFixed(32, requests_hash) catch null;
-        }
-        if (getString(obj, "blockAccessListHash")) |block_access_list_hash| {
-            header.block_access_list_hash = parseHexFixed(32, block_access_list_hash) catch null;
+        if (getString(obj, "number")) |num_str| {
+            const parsed_num = parseHexU64(num_str) catch return error.InvalidResponse;
+            if (request.kind == .by_number and parsed_num != request.number) return error.InvalidResponse;
+            header.number = parsed_num;
+        } else if (request.kind == .by_number) {
+            header.number = request.number;
         }
 
-        const size = if (getString(obj, "size")) |size_str| parseHexU64(size_str) catch 0 else 0;
+        try parseCoreHeaderFields(obj, &header);
+        try parsePostMergeHeaderFields(obj, &header);
 
-        var total_difficulty: ?u256 = null;
-        if (getString(obj, "totalDifficulty")) |td_str| {
-            if (parseHexU256(td_str)) |value| {
-                total_difficulty = value;
-            } else |_| {}
-        }
+        const size = if (getString(obj, "size")) |s| parseHexU64(s) catch return error.InvalidResponse else 0;
+        const total_difficulty: ?u256 = if (getString(obj, "totalDifficulty")) |s|
+            parseHexU256(s) catch return error.InvalidResponse
+        else
+            null;
 
         if (!self.isForkBlock(header.number)) {
             try self.markMissing(request);
@@ -334,20 +294,18 @@ pub const ForkBlockCache = struct {
             if (extra_str.len > 2) {
                 header.extra_data = Hex.hexToBytes(self.allocator, extra_str) catch |err| switch (err) {
                     error.OutOfMemory => return error.OutOfMemory,
-                    else => &[_]u8{},
+                    else => return error.InvalidResponse,
                 };
             }
         }
 
-        const body = BlockBody.init();
         const block = Block.Block{
             .header = header,
-            .body = body,
+            .body = BlockBody.init(),
             .hash = hash,
             .size = size,
             .total_difficulty = total_difficulty,
         };
-
         try self.putCache(block);
     }
 
@@ -433,7 +391,8 @@ fn parseHexU256(hex: []const u8) !u256 {
             'A'...'F' => c - 'A' + 10,
             else => return error.InvalidHex,
         };
-        result = result * 16 + digit;
+        const shifted = std.math.mul(u256, result, 16) catch return error.Overflow;
+        result = std.math.add(u256, shifted, digit) catch return error.Overflow;
     }
     return result;
 }
@@ -561,4 +520,11 @@ test "ForkBlockCache - duplicate hash response frees extraData" {
 
 test "ForkBlockCache - request and response paths free every allocation on OutOfMemory" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, forkCacheDuplicateResponses, .{});
+}
+
+test "ForkBlockCache - parseHexU256 rejects >64 hex digit overflow" {
+    const too_long = "0x10000000000000000000000000000000000000000000000000000000000000000";
+    try std.testing.expectError(error.Overflow, parseHexU256(too_long));
+    const max_u256_hex = "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+    try std.testing.expectEqual(std.math.maxInt(u256), try parseHexU256(max_u256_hex));
 }

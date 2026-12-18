@@ -68,36 +68,25 @@ pub fn SHA256_Accel(comptime vector_size: comptime_int) type {
             // Process complete blocks using SIMD
             var i: usize = 0;
             while (i + BLOCK_SIZE <= data.len) : (i += BLOCK_SIZE) {
-                process_block_simd(&state, data[i .. i + BLOCK_SIZE]);
+                process_block_simd(&state, data[i..][0..BLOCK_SIZE]);
             }
 
-            // Handle remaining data
-            if (i < data.len) {
-                var last_block: [BLOCK_SIZE]u8 = undefined;
-                @memcpy(last_block[0 .. data.len - i], data[i..]);
-
-                // Padding
-                last_block[data.len - i] = 0x80;
-                if (data.len - i < 56) {
-                    @memset(last_block[data.len - i + 1 .. 56], 0);
-                } else {
-                    @memset(last_block[data.len - i + 1 ..], 0);
-                    process_block_simd(&state, &last_block);
-                    @memset(last_block[0..56], 0);
-                }
-
-                // Length in bits (big-endian)
-                const bit_len = data.len * 8;
-                std.mem.writeInt(u64, last_block[56..64], bit_len, .big);
-                process_block_simd(&state, &last_block);
-            } else {
-                // Empty message padding
-                var last_block = @as([BLOCK_SIZE]u8, @splat(0));
-                last_block[0] = 0x80;
-                const bit_len: u64 = 0;
-                std.mem.writeInt(u64, last_block[56..64], bit_len, .big);
-                process_block_simd(&state, &last_block);
+            // Always pad remaining 0..63 bytes and append the full message bit length.
+            const rem = data.len - i;
+            var last_block: [BLOCK_SIZE]u8 = @splat(0);
+            if (rem > 0) {
+                @memcpy(last_block[0..rem], data[i..]);
             }
+            last_block[rem] = 0x80;
+
+            if (rem >= 56) {
+                process_block_simd(&state, &last_block);
+                @memset(&last_block, 0);
+            }
+
+            const bit_len: u64 = @as(u64, data.len) * 8;
+            std.mem.writeInt(u64, last_block[56..64], bit_len, .big);
+            process_block_simd(&state, &last_block);
 
             // Write final state to output (big-endian)
             for (state, 0..) |s, idx| {
@@ -218,7 +207,7 @@ pub fn SHA256_Accel(comptime vector_size: comptime_int) type {
 
         /// Right rotate helper
         inline fn rotr(x: u32, n: u5) u32 {
-            return (x >> n) | (x << (32 - n));
+            return std.math.rotr(u32, x, n);
         }
     };
 }
@@ -405,4 +394,21 @@ test "SHA256 large input multi-megabyte" {
     std.crypto.hash.sha2.Sha256.hash(data, &output2, .{});
 
     try std.testing.expectEqualSlices(u8, &output2, &output1);
+}
+
+test "SHA256 hash_avx2 matches stdlib across block-aligned boundaries" {
+    const SHA256 = SHA256_Accel(4);
+    const lengths = [_]usize{ 0, 1, 55, 56, 63, 64, 65, 119, 120, 128, 192, 256 };
+    for (lengths) |len| {
+        const buf = try std.testing.allocator.alloc(u8, len);
+        defer std.testing.allocator.free(buf);
+        for (buf, 0..) |*b, idx| {
+            b.* = @intCast((idx * 37 + 11) & 0xff);
+        }
+        var expected: [32]u8 = undefined;
+        var actual: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(buf, &expected, .{});
+        SHA256.hash_avx2(buf, &actual);
+        try std.testing.expectEqualSlices(u8, &expected, &actual);
+    }
 }

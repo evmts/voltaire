@@ -145,21 +145,30 @@ pub fn keccak256Empty() Hash {
     return EMPTY_KECCAK256;
 }
 
-// EIP-191 message hashing
+// EIP-191 message hashing (zero-allocation streaming)
 pub fn eip191HashMessage(message: []const u8, allocator: std.mem.Allocator) !Hash {
+    _ = allocator;
     const prefix = "\x19Ethereum Signed Message:\n";
-    const length_str = try std.fmt.allocPrint(allocator, "{d}", .{message.len});
-    defer allocator.free(length_str);
+    var len_buf: [20]u8 = undefined;
+    var n = message.len;
+    var idx: usize = len_buf.len;
+    if (n == 0) {
+        idx -= 1;
+        len_buf[idx] = '0';
+    } else {
+        while (n > 0) : (n /= 10) {
+            idx -= 1;
+            len_buf[idx] = '0' + @as(u8, @intCast(n % 10));
+        }
+    }
 
-    const total_len = prefix.len + length_str.len + message.len;
-    const full_message = try allocator.alloc(u8, total_len);
-    defer allocator.free(full_message);
-
-    @memcpy(full_message[0..prefix.len], prefix);
-    @memcpy(full_message[prefix.len .. prefix.len + length_str.len], length_str);
-    @memcpy(full_message[prefix.len + length_str.len ..], message);
-
-    return keccak256(full_message);
+    var hasher = Keccak256.init(.{});
+    hasher.update(prefix);
+    hasher.update(len_buf[idx..]);
+    hasher.update(message);
+    var out: Hash = undefined;
+    hasher.final(&out);
+    return out;
 }
 
 // Selector creation (for function signatures)

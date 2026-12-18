@@ -311,16 +311,16 @@ pub const ContractCache = struct {
     }
 
     pub fn put(self: *ContractCache, address: Address, code: []const u8) !void {
-        // Make owned copy
+        // Allocate copy and ensure map entry exists BEFORE freeing old_code,
+        // preventing dangling pointers / double-free if map growth returns OutOfMemory.
         const code_copy = try self.allocator.dupe(u8, code);
         errdefer self.allocator.free(code_copy);
 
-        // Free old code if exists
-        if (self.cache.get(address)) |old_code| {
-            self.allocator.free(old_code);
+        const gop = try self.cache.getOrPut(address);
+        if (gop.found_existing) {
+            self.allocator.free(gop.value_ptr.*);
         }
-
-        try self.cache.put(address, code_copy);
+        gop.value_ptr.* = code_copy;
     }
 
     pub fn has(self: *ContractCache, address: Address) bool {
@@ -533,4 +533,18 @@ test "ContractCache - checkpoint and revert" {
     // Revert
     cache.revert();
     try std.testing.expectEqualSlices(u8, &code1, cache.get(addr).?);
+}
+
+fn contractCacheOverwriteOom(allocator: std.mem.Allocator) !void {
+    var cache = try ContractCache.init(allocator);
+    defer cache.deinit();
+
+    const addr = Address{ .bytes = [_]u8{0x22} ++ @as([19]u8, @splat(0)) };
+    try cache.put(addr, &[_]u8{ 0x60, 0x01 });
+    try cache.put(addr, &[_]u8{ 0x60, 0x02, 0x60, 0x03 });
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0x60, 0x02, 0x60, 0x03 }, cache.get(addr).?);
+}
+
+test "ContractCache - overwrite does not UAF or leak on OutOfMemory" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, contractCacheOverwriteOom, .{});
 }

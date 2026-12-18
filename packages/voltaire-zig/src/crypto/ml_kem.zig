@@ -25,16 +25,27 @@ fn Scheme(comptime Impl: type) type {
         pub const KeyPair = struct {
             public_key: [public_key_length]u8,
             secret_key: [secret_key_length]u8,
+
+            pub fn deinit(self: *KeyPair) void {
+                std.crypto.secureZero(u8, &self.secret_key);
+            }
         };
 
         pub const Encapsulation = struct {
             ciphertext: [ciphertext_length]u8,
             shared_secret: [shared_secret_length]u8,
+
+            pub fn deinit(self: *Encapsulation) void {
+                std.crypto.secureZero(u8, &self.shared_secret);
+            }
         };
 
         /// Deterministically derive an ML-KEM key pair from a 64-byte seed `(d || z)`.
         pub fn keyGenFromSeed(seed: [seed_length]u8) Error!KeyPair {
-            const kp = Impl.KeyPair.generateDeterministic(seed) catch return error.NonCanonicalKey;
+            var seed_copy = seed;
+            defer std.crypto.secureZero(u8, &seed_copy);
+            var kp = Impl.KeyPair.generateDeterministic(seed_copy) catch return error.NonCanonicalKey;
+            defer std.crypto.secureZero(u8, std.mem.asBytes(&kp.secret_key));
             return .{
                 .public_key = kp.public_key.toBytes(),
                 .secret_key = kp.secret_key.toBytes(),
@@ -43,7 +54,8 @@ fn Scheme(comptime Impl: type) type {
 
         /// Generate a random ML-KEM key pair using `std.Io`.
         pub fn keyGen(io: std.Io) KeyPair {
-            const kp = Impl.KeyPair.generate(io);
+            var kp = Impl.KeyPair.generate(io);
+            defer std.crypto.secureZero(u8, std.mem.asBytes(&kp.secret_key));
             return .{
                 .public_key = kp.public_key.toBytes(),
                 .secret_key = kp.secret_key.toBytes(),
@@ -78,7 +90,8 @@ fn Scheme(comptime Impl: type) type {
             ciphertext: *const [ciphertext_length]u8,
             secret_key: *const [secret_key_length]u8,
         ) Error![shared_secret_length]u8 {
-            const sk = Impl.SecretKey.fromBytes(secret_key) catch return error.NonCanonicalKey;
+            var sk = Impl.SecretKey.fromBytes(secret_key) catch return error.NonCanonicalKey;
+            defer std.crypto.secureZero(u8, std.mem.asBytes(&sk));
             return sk.decaps(ciphertext) catch return error.DecapsulationFailed;
         }
     };

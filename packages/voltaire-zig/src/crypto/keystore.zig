@@ -141,14 +141,14 @@ pub const KeystoreV3 = struct {
 
     pub fn deinit(self: *KeystoreV3, allocator: Allocator) void {
         _ = allocator;
-        // Clear sensitive data
-        @memset(&self.crypto_section.ciphertext, 0);
-        @memset(&self.crypto_section.mac, 0);
+        // Clear sensitive data using volatile secureZero
+        std.crypto.secureZero(u8, &self.crypto_section.ciphertext);
+        std.crypto.secureZero(u8, &self.crypto_section.mac);
         switch (self.crypto_section.kdfparams) {
-            .scrypt => |*params| @memset(&params.salt, 0),
-            .pbkdf2 => |*params| @memset(&params.salt, 0),
+            .scrypt => |*params| std.crypto.secureZero(u8, &params.salt),
+            .pbkdf2 => |*params| std.crypto.secureZero(u8, &params.salt),
         }
-        @memset(&self.crypto_section.cipherparams.iv, 0);
+        std.crypto.secureZero(u8, &self.crypto_section.cipherparams.iv);
     }
 };
 
@@ -441,7 +441,8 @@ pub fn decrypt(
 /// AES-128-CTR encryption/decryption
 /// CTR mode uses the same operation for both encryption and decryption
 fn aes128CtrEncrypt(dst: *[32]u8, src: *const [32]u8, key: *const [16]u8, iv: *const [16]u8) void {
-    const ctx = Aes128.initEnc(key.*);
+    var ctx = Aes128.initEnc(key.*);
+    defer std.crypto.secureZero(u8, std.mem.asBytes(&ctx));
     ctr(AesEncryptCtx(Aes128), ctx, dst, src, iv.*, .big);
 }
 

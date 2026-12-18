@@ -16,7 +16,6 @@ path = "packages/voltaire-zig/src/crypto/lib.rs"
 ark-bn254 = "0.6.0"
 ark-ec = "0.6.0"
 ark-ff = "0.6.0"
-ark-serialize = "0.6.0"
 ark-bls12-381 = "0.6.0"
 # Keccak implementations - assembly-optimized for native, pure Rust for WASM
 keccak-asm = { version = "0.1.9", optional = true }
