@@ -31,6 +31,54 @@ function parseComponent(hex, field) {
 	return bytes;
 }
 
+const HEX_INT_REGEX = /^(?:0x|0X)?[0-9a-fA-F]+$/;
+
+/**
+ * Parse a hex string or number into an integer, throwing on malformed strings.
+ * @param {string | number} raw
+ * @param {string} field
+ * @param {string} expected
+ * @returns {number}
+ */
+function parseRpcInt(raw, field, expected) {
+	if (typeof raw !== "string") return raw;
+	if (!HEX_INT_REGEX.test(raw)) {
+		throw new InvalidSignatureFormatError(
+			`Invalid RPC signature ${field}: ${raw}`,
+			{ value: raw, expected },
+		);
+	}
+	return Number.parseInt(raw, 16);
+}
+
+/**
+ * Resolve v from explicit `v` or `yParity`.
+ * @param {string | number | undefined} v
+ * @param {string | number | undefined} yParity
+ * @returns {number | undefined}
+ */
+function parseRecoveryValue(v, yParity) {
+	if (v !== undefined) {
+		const vValue = parseRpcInt(v, "v", "integer or hex string");
+		if (!Number.isSafeInteger(vValue) || vValue < 0) {
+			throw new InvalidSignatureFormatError(`Invalid RPC signature v: ${v}`, {
+				value: v,
+				expected: "integer or hex string",
+			});
+		}
+		return vValue;
+	}
+	if (yParity === undefined) return undefined;
+	const yParityNum = parseRpcInt(yParity, "yParity", "0 or 1");
+	if (yParityNum !== 0 && yParityNum !== 1) {
+		throw new InvalidSignatureFormatError(
+			`Invalid RPC signature yParity: ${yParity}`,
+			{ value: yParity, expected: "0 or 1" },
+		);
+	}
+	return 27 + yParityNum;
+}
+
 /**
  * Create Signature from RPC format
  *
@@ -54,51 +102,9 @@ export function fromRpc(rpc) {
 			expected: "{ r, s, v?, yParity? }",
 		});
 	}
-	const { r, s, yParity, v } = rpc;
-	const rBytes = parseComponent(r, "r");
-	const sBytes = parseComponent(s, "s");
-
-	// Parse v - prefer explicit v if provided, otherwise derive from yParity
-	let vValue;
-	if (v !== undefined) {
-		if (typeof v === "string") {
-			if (!/^(?:0x|0X)?[0-9a-fA-F]+$/.test(v)) {
-				throw new InvalidSignatureFormatError(`Invalid RPC signature v: ${v}`, {
-					value: v,
-					expected: "integer or hex string",
-				});
-			}
-			vValue = Number.parseInt(v, 16);
-		} else {
-			vValue = v;
-		}
-		if (!Number.isSafeInteger(vValue) || vValue < 0) {
-			throw new InvalidSignatureFormatError(`Invalid RPC signature v: ${v}`, {
-				value: v,
-				expected: "integer or hex string",
-			});
-		}
-	} else if (yParity !== undefined) {
-		let yParityNum;
-		if (typeof yParity === "string") {
-			if (!/^(?:0x|0X)?[0-9a-fA-F]+$/.test(yParity)) {
-				throw new InvalidSignatureFormatError(
-					`Invalid RPC signature yParity: ${yParity}`,
-					{ value: yParity, expected: "0 or 1" },
-				);
-			}
-			yParityNum = Number.parseInt(yParity, 16);
-		} else {
-			yParityNum = yParity;
-		}
-		if (yParityNum !== 0 && yParityNum !== 1) {
-			throw new InvalidSignatureFormatError(
-				`Invalid RPC signature yParity: ${yParity}`,
-				{ value: yParity, expected: "0 or 1" },
-			);
-		}
-		vValue = 27 + yParityNum;
-	}
+	const rBytes = parseComponent(rpc.r, "r");
+	const sBytes = parseComponent(rpc.s, "s");
+	const vValue = parseRecoveryValue(rpc.v, rpc.yParity);
 
 	return fromSecp256k1(rBytes, sBytes, vValue);
 }

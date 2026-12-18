@@ -14,6 +14,19 @@ const DEFAULT_INITIAL_DELAY = 1000;
 const DEFAULT_MAX_DELAY = 30000;
 
 /**
+ * Sleep with abort mapped to EventStreamAbortedError.
+ * @param {number} ms
+ * @param {AbortSignal | undefined} signal
+ */
+async function sleepAbortable(ms, signal) {
+	try {
+		await sleep(ms, signal);
+	} catch {
+		throw new EventStreamAbortedError();
+	}
+}
+
+/**
  * Fetch current block number with retry and abort-aware exponential backoff.
  * @param {TypedProvider} provider
  * @param {import('./EventStreamType.js').RetryOptions | undefined} retry
@@ -24,9 +37,8 @@ async function fetchBlockNumberWithRetry(provider, retry, signal) {
 	const maxAttempts = Math.max(1, retry?.maxRetries ?? DEFAULT_MAX_RETRIES);
 	let delay = retry?.initialDelay ?? DEFAULT_INITIAL_DELAY;
 	const maxDelay = retry?.maxDelay ?? DEFAULT_MAX_DELAY;
-	let attempt = 0;
 
-	while (true) {
+	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
 		if (signal?.aborted) throw new EventStreamAbortedError();
 		try {
 			const hex = /** @type {string} */ (
@@ -37,16 +49,12 @@ async function fetchBlockNumberWithRetry(provider, retry, signal) {
 			return BigInt(hex);
 		} catch (error) {
 			if (signal?.aborted) throw new EventStreamAbortedError();
-			attempt++;
 			if (attempt >= maxAttempts) throw error;
-			try {
-				await sleep(delay, signal);
-			} catch {
-				throw new EventStreamAbortedError();
-			}
+			await sleepAbortable(delay, signal);
 			delay = Math.min(delay * 2, maxDelay);
 		}
 	}
+	throw new EventStreamAbortedError();
 }
 
 /**

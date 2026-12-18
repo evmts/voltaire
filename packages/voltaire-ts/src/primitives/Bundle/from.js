@@ -51,38 +51,46 @@ function parseTransactions(rawTxs) {
 }
 
 /**
+ * Parse a single reverting transaction hash (32 bytes)
+ * @param {import('../Hash/HashType.js').HashType | string} hash
+ * @param {number} idx
+ * @returns {import('../Hash/HashType.js').HashType}
+ */
+function parseRevertingHash(hash, idx) {
+	if (hash instanceof Uint8Array) {
+		if (hash.length !== 32) {
+			throw new InvalidBundleError(`Reverting hash ${idx} must be 32 bytes`, {
+				value: hash,
+			});
+		}
+		return /** @type {import('../Hash/HashType.js').HashType} */ (hash);
+	}
+	if (typeof hash !== "string") {
+		throw new InvalidBundleError(
+			`Reverting hash ${idx} must be Uint8Array or hex string`,
+			{ value: hash },
+		);
+	}
+	const hex = hash.startsWith("0x") ? hash.slice(2) : hash;
+	if (hex.length !== 64) {
+		throw new InvalidBundleError(`Reverting hash ${idx} must be 32 bytes`, {
+			value: hash,
+		});
+	}
+	const bytes = new Uint8Array(32);
+	for (let i = 0; i < 64; i += 2) {
+		bytes[i / 2] = parseHexByte(hex, i);
+	}
+	return /** @type {import('../Hash/HashType.js').HashType} */ (bytes);
+}
+
+/**
  * Parse optional reverting transaction hashes (32 bytes each)
  * @param {readonly (import('../Hash/HashType.js').HashType | string)[]} rawHashes
  * @returns {import('../Hash/HashType.js').HashType[]}
  */
 function parseRevertingHashes(rawHashes) {
-	return rawHashes.map((hash, idx) => {
-		if (hash instanceof Uint8Array) {
-			if (hash.length !== 32) {
-				throw new InvalidBundleError(`Reverting hash ${idx} must be 32 bytes`, {
-					value: hash,
-				});
-			}
-			return /** @type {import('../Hash/HashType.js').HashType} */ (hash);
-		}
-		if (typeof hash === "string") {
-			const hex = hash.startsWith("0x") ? hash.slice(2) : hash;
-			if (hex.length !== 64) {
-				throw new InvalidBundleError(`Reverting hash ${idx} must be 32 bytes`, {
-					value: hash,
-				});
-			}
-			const bytes = new Uint8Array(32);
-			for (let i = 0; i < 64; i += 2) {
-				bytes[i / 2] = parseHexByte(hex, i);
-			}
-			return /** @type {import('../Hash/HashType.js').HashType} */ (bytes);
-		}
-		throw new InvalidBundleError(
-			`Reverting hash ${idx} must be Uint8Array or hex string`,
-			{ value: hash },
-		);
-	});
+	return rawHashes.map(parseRevertingHash);
 }
 
 /**

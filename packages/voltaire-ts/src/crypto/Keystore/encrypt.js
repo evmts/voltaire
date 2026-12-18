@@ -9,6 +9,52 @@ import { derivePbkdf2, deriveScrypt } from "./kdf.js";
 import { bytesToHex, concat, generateUuid } from "./utils.js";
 
 /**
+ * Validate keystore encryption inputs before key derivation.
+ * @param {unknown} privateKey
+ * @param {unknown} iv
+ * @param {string} kdf
+ */
+function validateEncryptInputs(privateKey, iv, kdf) {
+	if (kdf !== "scrypt" && kdf !== "pbkdf2") {
+		throw new EncryptionError(`Unsupported KDF: ${kdf}`);
+	}
+	if (!(privateKey instanceof Uint8Array) || privateKey.length !== 32) {
+		throw new EncryptionError(
+			`Private key must be 32 bytes, got ${privateKey instanceof Uint8Array ? privateKey.length : typeof privateKey}`,
+		);
+	}
+	if (!(iv instanceof Uint8Array) || iv.length !== 16) {
+		throw new EncryptionError(
+			`IV must be 16 bytes, got ${iv instanceof Uint8Array ? iv.length : typeof iv}`,
+		);
+	}
+}
+
+/**
+ * Encrypt private key and compute MAC, zeroizing all temporary key buffers.
+ * @param {Uint8Array} privateKey
+ * @param {Uint8Array} derivedKey
+ * @param {Uint8Array} iv
+ */
+function encryptAndMac(privateKey, derivedKey, iv) {
+	const encryptionKey = derivedKey.slice(0, 16);
+	const macKey = derivedKey.slice(16, 32);
+	/** @type {Uint8Array | undefined} */
+	let macInput;
+	try {
+		const ciphertext = encryptAesCtr(privateKey, encryptionKey, iv);
+		macInput = concat(macKey, ciphertext);
+		const mac = keccak_256(macInput);
+		return { ciphertext, mac };
+	} finally {
+		derivedKey.fill(0);
+		encryptionKey.fill(0);
+		macKey.fill(0);
+		macInput?.fill(0);
+	}
+}
+
+/**
  * Encrypt private key to Web3 Secret Storage v3 keystore
  *
  * @see https://voltaire.tevm.sh/crypto for crypto documentation
@@ -42,45 +88,31 @@ export async function encrypt(privateKey, password, options = {}) {
 		} = options;
 		void includeAddress;
 
-		if (kdf !== "scrypt" && kdf !== "pbkdf2") {
-			throw new EncryptionError(`Unsupported KDF: ${kdf}`);
-		}
-		if (!(privateKey instanceof Uint8Array) || privateKey.length !== 32) {
-			throw new EncryptionError(
-				`Private key must be 32 bytes, got ${privateKey instanceof Uint8Array ? privateKey.length : typeof privateKey}`,
-			);
-		}
-		if (!(iv instanceof Uint8Array) || iv.length !== 16) {
-			throw new EncryptionError(
-				`IV must be 16 bytes, got ${iv instanceof Uint8Array ? iv.length : typeof iv}`,
-			);
-		}
+		validateEncryptInputs(privateKey, iv, kdf);
 
 		const derivedKey =
 			kdf === "scrypt"
 				? deriveScrypt(password, salt, scryptN, scryptR, scryptP, 32)
 				: derivePbkdf2(password, salt, pbkdf2C, 32);
+		const { ciphertext, mac } = encryptAndMac(privateKey, derivedKey, iv);
 
-		const encryptionKey = derivedKey.slice(0, 16);
-		const macKey = derivedKey.slice(16, 32);
-		let macInput;
-		/** @type {Uint8Array} */
-		let ciphertext;
-		/** @type {Uint8Array} */
-		let mac;
-		try {
-			ciphertext = encryptAesCtr(privateKey, encryptionKey, iv);
-			macInput = concat(macKey, ciphertext);
-			mac = keccak_256(macInput);
-		} finally {
-			derivedKey.fill(0);
-			encryptionKey.fill(0);
-			macKey.fill(0);
-			macInput?.fill(0);
-		}
+		const kdfparams =
+			kdf === "scrypt"
+				? {
+						dklen: 32,
+						n: scryptN,
+						r: scryptR,
+						p: scryptP,
+						salt: bytesToHex(salt),
+					}
+				: {
+						c: pbkdf2C,
+						dklen: 32,
+						prf: /** @type {const} */ ("hmac-sha256"),
+						salt: bytesToHex(salt),
+					};
 
-		/** @type {import('./KeystoreType.js').KeystoreV3} */
-		const keystore = {
+		return /** @type {import('./KeystoreType.js').KeystoreV3} */ ({
 			version: 3,
 			id: uuid,
 			crypto: {
@@ -88,26 +120,10 @@ export async function encrypt(privateKey, password, options = {}) {
 				ciphertext: bytesToHex(ciphertext),
 				cipherparams: { iv: bytesToHex(iv) },
 				kdf,
-				kdfparams:
-					kdf === "scrypt"
-						? {
-								dklen: 32,
-								n: scryptN,
-								r: scryptR,
-								p: scryptP,
-								salt: bytesToHex(salt),
-							}
-						: {
-								c: pbkdf2C,
-								dklen: 32,
-								prf: "hmac-sha256",
-								salt: bytesToHex(salt),
-							},
+				kdfparams,
 				mac: bytesToHex(mac),
 			},
-		};
-
-		return keystore;
+		});
 	} catch (error) {
 		if (
 			error instanceof InvalidScryptNError ||

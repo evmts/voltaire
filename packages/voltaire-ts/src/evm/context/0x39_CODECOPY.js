@@ -4,6 +4,24 @@ import { popStack } from "../Frame/popStack.js";
 import { writeMemory } from "../Frame/writeMemory.js";
 
 /**
+ * Copy `len` bytes from `src[offset..]` into `frame` memory at `destOff`, zero-padding past end.
+ * @param {import("../Frame/FrameType.js").BrandedFrame} frame
+ * @param {Uint8Array} src
+ * @param {number} destOff
+ * @param {bigint} offset
+ * @param {number} len
+ */
+function copyBytesWithZeroPad(frame, src, destOff, offset, len) {
+	const srcBeyond = offset >= BigInt(src.length);
+	const srcOff = srcBeyond ? src.length : Number(offset);
+	for (let i = 0; i < len; i++) {
+		const srcIdx = srcOff + i;
+		const byte = !srcBeyond && srcIdx < src.length ? (src[srcIdx] ?? 0) : 0;
+		writeMemory(frame, destOff + i, byte);
+	}
+}
+
+/**
  * CODECOPY opcode (0x39) - Copy code running in current environment to memory
  *
  * Stack: [destOffset, offset, length] => []
@@ -38,7 +56,6 @@ export function codecopy(frame) {
 	if (destOffset > 0xffffffffn || length > 0xffffffffn) {
 		return { type: "OutOfBounds" };
 	}
-
 	const destOff = Number(destOffset);
 	const len = Number(length);
 	const endBytes = destOff + len;
@@ -51,17 +68,7 @@ export function codecopy(frame) {
 
 	const alignedSize = Math.ceil(endBytes / 32) * 32;
 	if (alignedSize > frame.memorySize) frame.memorySize = alignedSize;
-
-	const srcBeyond = offset >= BigInt(frame.bytecode.length);
-	const srcOff = srcBeyond ? frame.bytecode.length : Number(offset);
-	for (let i = 0; i < len; i++) {
-		const srcIdx = srcOff + i;
-		const byte =
-			!srcBeyond && srcIdx < frame.bytecode.length
-				? /** @type {number} */ (frame.bytecode[srcIdx])
-				: 0;
-		writeMemory(frame, destOff + i, byte);
-	}
+	copyBytesWithZeroPad(frame, frame.bytecode, destOff, offset, len);
 
 	frame.pc += 1;
 	return null;

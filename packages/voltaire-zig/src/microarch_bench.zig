@@ -53,6 +53,10 @@ pub const hot_struct_budgets = [_]StructBudget{
     makeBudget("primitives.Hash", Hash, 32),
     makeBudget("primitives.StorageKey", StorageKey, 64),
     makeBudget("primitives.GasUsed", primitives.GasUsed, 16),
+    makeBudget("primitives.Uint256", primitives.Uint(256, 4), 32),
+    makeBudget("primitives.Rlp.Data", Rlp.Data, 32),
+    makeBudget("primitives.AccountState", primitives.AccountState.AccountState, 128),
+    makeBudget("primitives.BlockHeader", primitives.BlockHeader.BlockHeader, 768),
 };
 
 const CaseResult = struct {
@@ -330,7 +334,7 @@ fn run(io: std.Io, process_args: std.process.Args) !void {
                     var out: [32]u8 = undefined;
                     for (0..c.ops) |k| {
                         const idx = @as(usize, @truncate((acc ^ (k *% 0x9e3779b97f4a7c15)) & c.mask));
-                        std.crypto.hash.sha3.Keccak256.hash(&c.buf[idx], &out, .{});
+                        crypto.Keccak256_Accel.Keccak256_Accel.hash(&c.buf[idx], &out);
                         acc +%= std.mem.readInt(u64, out[0..8], .little);
                     }
                     return acc;
@@ -471,12 +475,60 @@ fn run(io: std.Io, process_args: std.process.Args) !void {
         }
     }
 
+    // 6. Cryptographic Constant-Time u256 LTE Invariant (predictable vs chaotic)
+    inline for (.{ .{ "branch/ct_u256_lte_predictable", false }, .{ "branch/ct_u256_lte_chaotic", true } }) |entry| {
+        const name = entry[0];
+        const chaotic = entry[1];
+        const skip = if (filter) |flt| std.mem.indexOf(u8, name, flt) == null else false;
+        if (!skip) {
+            const n: usize = 16_384;
+            const a_arr = try allocator.alloc(u256, n);
+            defer allocator.free(a_arr);
+            const b_arr = try allocator.alloc(u256, n);
+            defer allocator.free(b_arr);
+            var rng: u64 = 0x123456789abcdef0;
+            for (0..n) |idx| {
+                const hi: u256 = splitmix64(&rng);
+                const lo: u256 = splitmix64(&rng);
+                const val: u256 = (hi << 128) | lo;
+                a_arr[idx] = val;
+                if (chaotic) {
+                    b_arr[idx] = if ((splitmix64(&rng) & 1) == 1) val +% 1 else val -% 1;
+                } else {
+                    b_arr[idx] = if (idx < n / 2) val +% 1 else val -% 1;
+                }
+            }
+            const Ctx = struct { a: []const u256, b: []const u256 };
+            try results.append(allocator, try measureCase(
+                allocator,
+                io,
+                &col,
+                name,
+                "constant_time",
+                n,
+                warmup,
+                iterations,
+                Ctx{ .a = a_arr, .b = b_arr },
+                struct {
+                    fn loop(c: Ctx) !u64 {
+                        var acc: u64 = 0;
+                        for (c.a, c.b) |lhs, rhs| {
+                            acc +%= ct.constantTimeLteU256(lhs, rhs);
+                        }
+                        return acc;
+                    }
+                }.loop,
+            ));
+        }
+    }
+
     const pair_specs = [_]struct { name: []const u8, kind: []const u8, base: []const u8, stress: []const u8, warn: f64 }{
         .{ .name = "knee/pointer_chase_4mb_vs_16kb", .kind = "cache_knee", .base = "cache/pointer_chase_16kb", .stress = "cache/pointer_chase_4mb", .warn = 15.0 },
         .{ .name = "knee/keccak_l3_vs_l1", .kind = "cache_knee", .base = "cache/keccak_slots_l1_64", .stress = "cache/keccak_slots_l3_65536", .warn = 4.0 },
         .{ .name = "penalty/rlp_decode_branch", .kind = "branch_penalty", .base = "branch/rlp_decode_predictable", .stress = "branch/rlp_decode_chaotic", .warn = 4.0 },
         .{ .name = "penalty/hex_parse_branch", .kind = "branch_penalty", .base = "branch/hex_parse_predictable", .stress = "branch/hex_parse_chaotic", .warn = 3.0 },
         .{ .name = "invariant/constant_time_eq", .kind = "side_channel", .base = "branch/ct_eq_early_mismatch", .stress = "branch/ct_eq_chaotic_mismatch", .warn = 1.25 },
+        .{ .name = "invariant/constant_time_u256_lte", .kind = "side_channel", .base = "branch/ct_u256_lte_predictable", .stress = "branch/ct_u256_lte_chaotic", .warn = 1.25 },
     };
     var pairs: std.ArrayList(DerivedPair) = .empty;
     defer pairs.deinit(allocator);
@@ -485,7 +537,8 @@ fn run(io: std.Io, process_args: std.process.Args) !void {
         const b = findCase(results.items, ps.base) orelse continue;
         const s = findCase(results.items, ps.stress) orelse continue;
         const ratio = if (b.ns_per_op > 0) s.ns_per_op / b.ns_per_op else 0;
-        if (check_invariants and std.mem.eql(u8, ps.kind, "side_channel") and ratio > ps.warn) {
+        const min_ratio = if (ps.warn > 0) 1.0 / ps.warn else 0;
+        if (check_invariants and std.mem.eql(u8, ps.kind, "side_channel") and (ratio > ps.warn or ratio < min_ratio)) {
             invariant_failures += 1;
         }
         try pairs.append(allocator, .{
@@ -521,7 +574,9 @@ fn run(io: std.Io, process_args: std.process.Args) !void {
     try w.writeAll("\n| Derived Metric | Kind | Ratio | Delta ns/op | Status |\n|---|---|---:|---:|---|\n");
     for (pairs.items) |dp| {
         const sign = if (dp.penalty_ns_per_op >= 0) "+" else "";
-        const status = if (dp.ratio > dp.max_ratio_warn) "WARN" else "OK";
+        const is_side_channel = std.mem.eql(u8, dp.kind, "side_channel");
+        const out_of_bounds = dp.ratio > dp.max_ratio_warn or (is_side_channel and dp.max_ratio_warn > 0 and dp.ratio < (1.0 / dp.max_ratio_warn));
+        const status = if (out_of_bounds) "WARN" else "OK";
         try w.print("| {s} | {s} | {d:.2}x | {s}{d:.2} | {s} |\n", .{
             dp.name, dp.kind, dp.ratio, sign, dp.penalty_ns_per_op, status,
         });

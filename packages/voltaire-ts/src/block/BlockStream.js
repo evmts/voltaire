@@ -78,6 +78,55 @@ async function fetchRangeBounded(fromBlock, toBlock, fetchOne, signal) {
 }
 
 /**
+ * Sleep for polling interval, throwing BlockStreamAbortedError if aborted.
+ * @param {number} ms
+ * @param {AbortSignal} [signal]
+ */
+async function sleepOrAbort(ms, signal) {
+	if (signal?.aborted) throw new BlockStreamAbortedError();
+	try {
+		await sleep(ms, signal);
+	} catch {
+		throw new BlockStreamAbortedError();
+	}
+}
+
+/**
+ * Compute next adaptive chunk size after a streak of successful range fetches.
+ * @param {number} chunkSize
+ * @param {number} maxChunkSize
+ * @param {number} successStreak
+ */
+function adaptChunkSizeUp(chunkSize, maxChunkSize, successStreak) {
+	if (successStreak < SUCCESS_STREAK_THRESHOLD) {
+		return { chunkSize, successStreak };
+	}
+	return {
+		chunkSize: Math.min(
+			Math.floor(chunkSize * CHUNK_INCREASE_FACTOR),
+			maxChunkSize,
+		),
+		successStreak: 0,
+	};
+}
+
+/**
+ * Compute reduced chunk size on range-too-large error, or rethrow.
+ * @param {unknown} error
+ * @param {number} chunkSize
+ * @param {number} minChunkSize
+ * @param {AbortSignal} [signal]
+ * @returns {number}
+ */
+function nextChunkSizeOnBackfillError(error, chunkSize, minChunkSize, signal) {
+	if (signal?.aborted) throw new BlockStreamAbortedError();
+	if (!isBlockRangeTooLargeError(error) || chunkSize <= minChunkSize) {
+		throw error;
+	}
+	return Math.max(Math.floor(chunkSize * CHUNK_DECREASE_FACTOR), minChunkSize);
+}
+
+/**
  * Backfill historical blocks within a range using dynamic chunking.
  * @template {BlockInclude} TInclude
  * @param {*} provider
@@ -110,14 +159,9 @@ async function* runBackfill(provider, fetchBlockReceipts, backfillOptions) {
 				fetchOne,
 				signal,
 			);
-			successStreak++;
-			if (successStreak >= SUCCESS_STREAK_THRESHOLD) {
-				chunkSize = Math.min(
-					Math.floor(chunkSize * CHUNK_INCREASE_FACTOR),
-					maxChunkSize,
-				);
-				successStreak = 0;
-			}
+			const next = adaptChunkSizeUp(chunkSize, maxChunkSize, successStreak + 1);
+			chunkSize = next.chunkSize;
+			successStreak = next.successStreak;
 			yield/** @type {import('./BlockStreamType.js').BlocksEvent<TInclude>} */ ({
 				type: "blocks",
 				blocks,
@@ -125,17 +169,46 @@ async function* runBackfill(provider, fetchBlockReceipts, backfillOptions) {
 			});
 			currentFrom = currentTo + 1n;
 		} catch (error) {
-			if (signal?.aborted) throw new BlockStreamAbortedError();
-			if (isBlockRangeTooLargeError(error) && chunkSize > minChunkSize) {
-				chunkSize = Math.max(
-					Math.floor(chunkSize * CHUNK_DECREASE_FACTOR),
-					minChunkSize,
-				);
-				successStreak = 0;
-				continue;
-			}
-			throw error;
+			chunkSize = nextChunkSizeOnBackfillError(
+				error,
+				chunkSize,
+				minChunkSize,
+				signal,
+			);
+			successStreak = 0;
 		}
+	}
+}
+
+/**
+ * Poll one watch cycle and yield reconciled block or reorg events.
+ * @param {*} provider
+ * @param {(num: bigint) => Promise<any>} fetchOne
+ * @param {{ unfinalizedBlocks: LightBlock[] }} state
+ * @param {*} helpers
+ * @param {number} maxQueuedBlocks
+ * @param {AbortSignal} [signal]
+ */
+async function* pollWatchTick(
+	provider,
+	fetchOne,
+	state,
+	helpers,
+	maxQueuedBlocks,
+	signal,
+) {
+	try {
+		const currentBlockNumber = await getCurrentBlockNumber(provider, signal);
+		const latestBlock = await fetchOne(currentBlockNumber);
+		yield* reconcileBlock(state, latestBlock, currentBlockNumber, helpers, {
+			maxQueuedBlocks,
+			signal,
+		});
+	} catch (error) {
+		if (signal?.aborted || error instanceof BlockStreamAbortedError) {
+			throw new BlockStreamAbortedError();
+		}
+		if (error instanceof UnrecoverableReorgError) throw error;
 	}
 }
 
@@ -191,28 +264,15 @@ async function* runWatch(provider, fetchBlockReceipts, watchOptions) {
 
 	while (true) {
 		if (signal?.aborted) throw new BlockStreamAbortedError();
-		try {
-			const currentBlockNumber = await getCurrentBlockNumber(provider, signal);
-			const latestBlock = await fetchOne(currentBlockNumber);
-			yield* reconcileBlock(state, latestBlock, currentBlockNumber, helpers, {
-				maxQueuedBlocks,
-				signal,
-			});
-		} catch (error) {
-			if (signal?.aborted || error instanceof BlockStreamAbortedError) {
-				throw new BlockStreamAbortedError();
-			}
-			if (error instanceof UnrecoverableReorgError) {
-				throw error;
-			}
-		}
-
-		if (signal?.aborted) throw new BlockStreamAbortedError();
-		try {
-			await sleep(pollingInterval, signal);
-		} catch {
-			throw new BlockStreamAbortedError();
-		}
+		yield* pollWatchTick(
+			provider,
+			fetchOne,
+			state,
+			helpers,
+			maxQueuedBlocks,
+			signal,
+		);
+		await sleepOrAbort(pollingInterval, signal);
 	}
 }
 

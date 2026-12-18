@@ -4,7 +4,7 @@ name: Release
 # dispatch uses the same CI and native artifact gates.
 on:
   workflow_run:
-    workflows: ["CI", "Build Native Bindings"]
+    workflows: ["CI", "Build Native Bindings", "Formal Verification", "Fuzz"]
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -21,6 +21,7 @@ jobs:
   release:
     name: Release
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     # workflow_run's branch filter matches a fork PR whose branch is named
     # main, so also require a push to this repository.
     if: >-
@@ -45,7 +46,7 @@ jobs:
             echo 'ready=false' >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          for workflow in ci.yml build-native.yml; do
+          for workflow in ci.yml build-native.yml verify.yml fuzz.yml; do
             run_id=$(gh api \
               "repos/$REPO/actions/workflows/$workflow/runs?head_sha=$RELEASE_SHA&event=push&branch=main&status=success&per_page=1" \
               --jq '.workflow_runs[0].id // empty')
@@ -95,7 +96,7 @@ jobs:
         if: steps.release_gate.outputs.ready == 'true'
         uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: '22'
           cache: 'pnpm'
 
       - name: Install dependencies

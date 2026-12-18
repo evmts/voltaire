@@ -56,7 +56,7 @@ export function getFunctionBySelector(abi, selector) {
 		return true;
 	});
 
-	if (!item || item.type !== "function") {
+	if (item?.type !== "function") {
 		throw new AbiItemNotFoundError(
 			`Function with selector ${Hex.fromBytes(selectorBytes)} not found in ABI`,
 			{

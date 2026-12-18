@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Architecture-aware microarchitectural profiler & statistical A/B gate for ZEVM.
+ * Architecture-aware microarchitectural profiler & statistical A/B gate for Voltaire.
  *
  * Modes:
  *   static   --binary <path> | --disasm <path> [--cpu apple-m3|znver3|skylake|neoverse-n2]
@@ -279,17 +279,18 @@ export function bootstrapMedianCiPct(base, cand, resamples = 1000) {
   return [deltas[Math.floor(0.025 * (deltas.length - 1))], deltas[Math.ceil(0.975 * (deltas.length - 1))]];
 }
 
-const ZEVM_DERIVED_PAIRS = [
-  { name: "knee/flat_read_cache_l3_vs_l1", kind: "cache_knee", base: "cache/flat_read_cache_l1_64", stress: "cache/flat_read_cache_l3_32768" },
-  { name: "knee/lsm_bloom_l3_vs_l1", kind: "cache_knee", base: "cache/lsm_bloom_l1_64", stress: "cache/lsm_bloom_l3_65536" },
-  { name: "penalty/lsm_bloom_branch_mispredict", kind: "branch_penalty", base: "branch/lsm_bloom_predictable", stress: "branch/lsm_bloom_chaotic" },
-  { name: "penalty/flat_codec_branch_mispredict", kind: "branch_penalty", base: "branch/flat_codec_predictable", stress: "branch/flat_codec_chaotic" },
-  { name: "penalty/pathtrie_hp_branch_mispredict", kind: "branch_penalty", base: "branch/pathtrie_hp_predictable", stress: "branch/pathtrie_hp_chaotic" },
+const VOLTAIRE_DERIVED_PAIRS = [
+  { name: "knee/pointer_chase_4mb_vs_16kb", kind: "cache_knee", base: "cache/pointer_chase_16kb", stress: "cache/pointer_chase_4mb" },
+  { name: "knee/keccak_l3_vs_l1", kind: "cache_knee", base: "cache/keccak_slots_l1_64", stress: "cache/keccak_slots_l3_65536" },
+  { name: "penalty/rlp_decode_branch", kind: "branch_penalty", base: "branch/rlp_decode_predictable", stress: "branch/rlp_decode_chaotic" },
+  { name: "penalty/hex_parse_branch", kind: "branch_penalty", base: "branch/hex_parse_predictable", stress: "branch/hex_parse_chaotic" },
+  { name: "invariant/constant_time_eq", kind: "side_channel", base: "branch/ct_eq_early_mismatch", stress: "branch/ct_eq_chaotic_mismatch" },
+  { name: "invariant/constant_time_u256_lte", kind: "side_channel", base: "branch/ct_u256_lte_predictable", stress: "branch/ct_u256_lte_chaotic" },
 ];
 
-export const compareMicroarchReports = compareZevmBenchReports;
+export const compareZevmBenchReports = compareMicroarchReports;
 
-export function compareZevmBenchReports(base, cand, { maxRegressionPct = 8.0, maxRatioRegressionPct = 15.0, alpha = 0.05 } = {}) {
+export function compareMicroarchReports(base, cand, { maxRegressionPct = 8.0, maxRatioRegressionPct = 15.0, alpha = 0.05 } = {}) {
   const bMap = new Map((base.benchmarks || []).map((b) => [b.name, b]));
   const cMap = new Map((cand.benchmarks || []).map((b) => [b.name, b]));
   const rows = [];
@@ -311,7 +312,7 @@ export function compareZevmBenchReports(base, cand, { maxRegressionPct = 8.0, ma
     rows.push({ name, base_ns: bm, cand_ns: cm, delta_pct: deltaPct, p_value: pval, ci_low_pct: ciLo, ci_high_pct: ciHi, status });
   }
   const derived = [];
-  for (const dp of ZEVM_DERIVED_PAIRS) {
+  for (const dp of VOLTAIRE_DERIVED_PAIRS) {
     const bb = bMap.get(dp.base);
     const bs = bMap.get(dp.stress);
     const cb = cMap.get(dp.base);
@@ -320,7 +321,10 @@ export function compareZevmBenchReports(base, cand, { maxRegressionPct = 8.0, ma
     const bratio = bs.p50_ns / bb.p50_ns;
     const cratio = cs.p50_ns / cb.p50_ns;
     const rdelta = bratio > 0 ? ((cratio - bratio) / bratio) * 100 : 0;
-    const reg = rdelta > maxRatioRegressionPct && cratio > 1.2;
+    const reg =
+      dp.kind === "side_channel"
+        ? cratio > 1.25 || cratio < 0.8
+        : rdelta > maxRatioRegressionPct && cratio > 1.2;
     if (reg) regressions.push(`derived ${dp.name}: ${bratio.toFixed(2)}x -> ${cratio.toFixed(2)}x (${rdelta >= 0 ? "+" : ""}${rdelta.toFixed(1)}%)`);
     derived.push({ name: dp.name, kind: dp.kind, base_ratio: bratio, cand_ratio: cratio, delta_pct: rdelta, status: reg ? "REGRESSED" : "OK" });
   }
@@ -331,7 +335,7 @@ function main() {
   const argv = process.argv.slice(2);
   const cmd = argv[0];
   if (!cmd || cmd === "--help" || cmd === "-h") {
-    console.log("Usage: node tools/arch_profile.mjs <static|xctrace|compare> [options]");
+    console.log("Usage: node scripts/arch-profile.mjs <static|xctrace|compare> [options]");
     process.exit(0);
   }
 
@@ -436,7 +440,7 @@ function main() {
       idx += 1;
     }
     const targetCmd = argv[idx] === "--" ? argv.slice(idx + 1) : argv.slice(idx);
-    const td = fs.mkdtempSync(path.join(os.tmpdir(), "zevm-xctrace-"));
+    const td = fs.mkdtempSync(path.join(os.tmpdir(), "voltaire-xctrace-"));
     try {
       const tracePath = path.join(td, "capture.trace");
       const rec = spawnSync("xcrun", ["xctrace", "record", "--template", template, "--time-limit", timeLimit, "--output", tracePath, "--launch", "--", ...targetCmd], { encoding: "utf8" });
@@ -466,7 +470,7 @@ function main() {
     }
     const base = JSON.parse(fs.readFileSync(basePath, "utf8"));
     const cand = JSON.parse(fs.readFileSync(candPath, "utf8"));
-    const res = compareZevmBenchReports(base, cand, { maxRegressionPct: maxReg, maxRatioRegressionPct: maxRatioReg });
+    const res = compareMicroarchReports(base, cand, { maxRegressionPct: maxReg, maxRatioRegressionPct: maxRatioReg });
     for (const r of res.rows) {
       console.log(`${r.name.padEnd(40)} ${r.base_ns.toFixed(1).padStart(10)} -> ${r.cand_ns.toFixed(1).padStart(10)} ns (${r.delta_pct >= 0 ? "+" : ""}${r.delta_pct.toFixed(1)}%, p=${r.p_value?.toFixed(4) ?? "n/a"}) [${r.status}]`);
     }

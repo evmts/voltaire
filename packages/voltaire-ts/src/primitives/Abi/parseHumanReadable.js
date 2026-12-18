@@ -10,6 +10,15 @@ const ELEMENTARY =
 const IDENT = /^[a-zA-Z$_][a-zA-Z0-9$_]*$/;
 /** Array suffixes; fixed sizes must be positive (`T[0]` is invalid Solidity). */
 const ARRAY_SUFFIX = "(?:\\[(?:[1-9]\\d*)?\\])*";
+const TUPLE_TAIL_REGEX = new RegExp(`^(${ARRAY_SUFFIX})(.*)$`);
+const PAYABLE_ADDR_REGEX = new RegExp(
+	`^address payable(${ARRAY_SUFFIX})(?= |$)`,
+);
+const TYPE_WITH_SUFFIX_REGEX = new RegExp(
+	`^([a-zA-Z$_][a-zA-Z0-9$_]*)(${ARRAY_SUFFIX})$`,
+);
+const STRUCT_PREFIX_REGEX = /^struct[ {]/;
+const STRUCT_DEF_REGEX = /^struct ?([a-zA-Z$_][a-zA-Z0-9$_]*)\{(.*)\}$/;
 const DATA_LOCATIONS = new Set(["memory", "calldata", "storage"]);
 const MUTABILITY = new Set(["pure", "view", "nonpayable", "payable"]);
 const VISIBILITY = new Set(["external", "public"]);
@@ -103,88 +112,102 @@ function canonicalElementary(type) {
 }
 
 /**
- * Parse one parameter like `uint256 indexed amount` or `(address a, uint b)[] items`.
- * @param {string} raw
- * @param {{ structs: StructSources; resolved: Map<string, Param[]>; stack: Set<string>; source: string; allowIndexed: boolean }} ctx
- * @returns {Param}
+ * @typedef {{ structs: StructSources; resolved: Map<string, Param[]>; stack: Set<string>; source: string; allowIndexed: boolean }} ParseContext
  */
-function parseParam(raw, ctx) {
-	const s = raw.trim();
-	if (s === "")
-		fail(`Empty parameter in "${ctx.source}"`, ctx.source, "parameter");
 
-	/** @type {Param} */
-	let param;
-	let rest;
-	if (s.startsWith("(") || s.startsWith("tuple(")) {
-		const open = s.indexOf("(");
-		const close = matchParen(s, open, ctx.source);
-		const components = parseParams(s.slice(open + 1, close), {
-			...ctx,
-			allowIndexed: false,
-		});
-		const after = s.slice(close + 1);
-		const m = new RegExp(`^(${ARRAY_SUFFIX})(.*)$`).exec(after);
-		const suffix = m?.[1] ?? "";
-		rest = (m?.[2] ?? "").trim();
-		if (rest !== "" && after[suffix.length] !== " ") {
-			fail(
-				`Invalid tuple parameter "${s}" in "${ctx.source}"`,
-				ctx.source,
-				"tuple followed by array suffix, modifiers, and name",
-			);
-		}
-		param = { type: `tuple${suffix}`, components };
-	} else {
-		// `address payable` (with any array suffix) has the same ABI as `address`.
-		const payable = new RegExp(`^address payable(${ARRAY_SUFFIX})(?= |$)`).exec(
-			s,
+/**
+ * Parse a tuple parameter head `(...)[N]` or `tuple(...)[N]`.
+ * @param {string} s
+ * @param {ParseContext} ctx
+ * @returns {{ param: Param; rest: string }}
+ */
+function parseTupleParam(s, ctx) {
+	const open = s.indexOf("(");
+	const close = matchParen(s, open, ctx.source);
+	const components = parseParams(s.slice(open + 1, close), {
+		...ctx,
+		allowIndexed: false,
+	});
+	const after = s.slice(close + 1);
+	const m = TUPLE_TAIL_REGEX.exec(after);
+	const suffix = m?.[1] ?? "";
+	const rest = (m?.[2] ?? "").trim();
+	if (rest !== "" && after[suffix.length] !== " ") {
+		fail(
+			`Invalid tuple parameter "${s}" in "${ctx.source}"`,
+			ctx.source,
+			"tuple followed by array suffix, modifiers, and name",
 		);
-		const t = payable ? `address${payable[1]}${s.slice(payable[0].length)}` : s;
-		const space = t.indexOf(" ");
-		const typeText = space === -1 ? t : t.slice(0, space);
-		rest = space === -1 ? "" : t.slice(space + 1);
-		const m = new RegExp(`^([a-zA-Z$_][a-zA-Z0-9$_]*)(${ARRAY_SUFFIX})$`).exec(
-			typeText,
-		);
-		if (!m)
-			fail(
-				`Invalid type "${typeText}" in "${ctx.source}"`,
-				ctx.source,
-				"Solidity type",
-			);
-		const base = /** @type {string} */ (m[1]);
-		const suffix = m[2] ?? "";
-		if (ELEMENTARY.test(base)) {
-			param = { type: `${canonicalElementary(base)}${suffix}` };
-		} else if (base === "tuple") {
-			fail(
-				`tuple requires components in "${ctx.source}"`,
-				ctx.source,
-				"tuple(...)",
-			);
-		} else if (ctx.structs.has(base)) {
-			param = { type: `tuple${suffix}`, components: resolveStruct(base, ctx) };
-		} else {
-			fail(
-				`Unknown type "${base}" in "${ctx.source}"`,
-				ctx.source,
-				"Solidity type or declared struct",
-			);
-		}
 	}
+	return { param: { type: `tuple${suffix}`, components }, rest };
+}
 
-	const words = rest === "" ? [] : rest.split(" ");
+/**
+ * Parse a non-tuple parameter head (elementary type or declared struct).
+ * @param {string} s
+ * @param {ParseContext} ctx
+ * @returns {{ param: Param; rest: string }}
+ */
+function parseNamedParam(s, ctx) {
+	// `address payable` (with any array suffix) has the same ABI as `address`.
+	const payable = PAYABLE_ADDR_REGEX.exec(s);
+	const t = payable ? `address${payable[1]}${s.slice(payable[0].length)}` : s;
+	const space = t.indexOf(" ");
+	const typeText = space === -1 ? t : t.slice(0, space);
+	const rest = space === -1 ? "" : t.slice(space + 1);
+	const m = TYPE_WITH_SUFFIX_REGEX.exec(typeText);
+	if (!m) {
+		fail(
+			`Invalid type "${typeText}" in "${ctx.source}"`,
+			ctx.source,
+			"Solidity type",
+		);
+	}
+	const base = /** @type {string} */ (m[1]);
+	const suffix = m[2] ?? "";
+	if (ELEMENTARY.test(base)) {
+		return { param: { type: `${canonicalElementary(base)}${suffix}` }, rest };
+	}
+	if (base === "tuple") {
+		fail(
+			`tuple requires components in "${ctx.source}"`,
+			ctx.source,
+			"tuple(...)",
+		);
+	}
+	if (ctx.structs.has(base)) {
+		return {
+			param: { type: `tuple${suffix}`, components: resolveStruct(base, ctx) },
+			rest,
+		};
+	}
+	return fail(
+		`Unknown type "${base}" in "${ctx.source}"`,
+		ctx.source,
+		"Solidity type or declared struct",
+	);
+}
+
+/**
+ * Apply trailing modifiers (`indexed`, data location) and optional name to `param`.
+ * @param {Param} param
+ * @param {string} rest
+ * @param {string} rawParam
+ * @param {ParseContext} ctx
+ */
+function applyParamModifiers(param, rest, rawParam, ctx) {
+	if (rest === "") return;
 	/** @type {string | undefined} */
 	let name;
-	for (const word of words) {
+	for (const word of rest.split(" ")) {
 		if (word === "indexed") {
-			if (!ctx.allowIndexed)
+			if (!ctx.allowIndexed) {
 				fail(
 					`"indexed" is only valid on event parameters in "${ctx.source}"`,
 					ctx.source,
 					"event parameter",
 				);
+			}
 			param.indexed = true;
 		} else if (DATA_LOCATIONS.has(word)) {
 			// Data location does not change the ABI.
@@ -192,13 +215,31 @@ function parseParam(raw, ctx) {
 			name = word;
 		} else {
 			fail(
-				`Unexpected "${word}" in parameter "${s}" of "${ctx.source}"`,
+				`Unexpected "${word}" in parameter "${rawParam}" of "${ctx.source}"`,
 				ctx.source,
 				"parameter name or modifier",
 			);
 		}
 	}
 	if (name !== undefined) param.name = name;
+}
+
+/**
+ * Parse one parameter like `uint256 indexed amount` or `(address a, uint b)[] items`.
+ * @param {string} raw
+ * @param {ParseContext} ctx
+ * @returns {Param}
+ */
+function parseParam(raw, ctx) {
+	const s = raw.trim();
+	if (s === "") {
+		fail(`Empty parameter in "${ctx.source}"`, ctx.source, "parameter");
+	}
+	const { param, rest } =
+		s.startsWith("(") || s.startsWith("tuple(")
+			? parseTupleParam(s, ctx)
+			: parseNamedParam(s, ctx);
+	applyParamModifiers(param, rest, s, ctx);
 	return param;
 }
 
@@ -271,6 +312,167 @@ function splitHead(body, source) {
 }
 
 /**
+ * @param {string} body
+ * @param {string} source
+ * @param {(allowIndexed: boolean) => ParseContext} ctx
+ * @returns {import('./Item/ItemType.js').ItemType}
+ */
+function parseFunctionSig(body, source, ctx) {
+	const { name, params, tail } = splitHead(body, source);
+	if (!IDENT.test(name)) {
+		fail(`Invalid function name "${name}"`, source, "identifier");
+	}
+	let stateMutability = "nonpayable";
+	/** @type {Param[]} */
+	let outputs = [];
+	let rest = tail;
+	const ret = rest.search(/(?:^| )returns ?\(/);
+	if (ret !== -1) {
+		const open = rest.indexOf("(", ret);
+		const close = matchParen(rest, open, source);
+		if (rest.slice(close + 1).trim() !== "") {
+			fail(
+				`Unexpected text after returns in "${source}"`,
+				source,
+				"returns (...) at the end",
+			);
+		}
+		outputs = parseParams(rest.slice(open + 1, close), ctx(false));
+		rest = rest.slice(0, ret).trim();
+	}
+	for (const word of rest === "" ? [] : rest.split(" ")) {
+		if (MUTABILITY.has(word)) stateMutability = word;
+		else if (!VISIBILITY.has(word)) {
+			fail(
+				`Unexpected modifier "${word}" in "${source}"`,
+				source,
+				"external, public, pure, view, payable, returns (...)",
+			);
+		}
+	}
+	return /** @type {*} */ ({
+		type: "function",
+		name,
+		stateMutability,
+		inputs: parseParams(params, ctx(false)),
+		outputs,
+	});
+}
+
+/**
+ * @param {string} body
+ * @param {string} source
+ * @param {(allowIndexed: boolean) => ParseContext} ctx
+ * @returns {import('./Item/ItemType.js').ItemType}
+ */
+function parseEventSig(body, source, ctx) {
+	const { name, params, tail } = splitHead(body, source);
+	if (!IDENT.test(name)) {
+		fail(`Invalid event name "${name}"`, source, "identifier");
+	}
+	if (tail !== "" && tail !== "anonymous") {
+		fail(`Unexpected "${tail}" in "${source}"`, source, "anonymous or nothing");
+	}
+	/** @type {*} */
+	const item = {
+		type: "event",
+		name,
+		inputs: parseParams(params, ctx(true)),
+	};
+	if (tail === "anonymous") item.anonymous = true;
+	return item;
+}
+
+/**
+ * @param {string} body
+ * @param {string} source
+ * @param {(allowIndexed: boolean) => ParseContext} ctx
+ * @returns {import('./Item/ItemType.js').ItemType}
+ */
+function parseErrorSig(body, source, ctx) {
+	const { name, params, tail } = splitHead(body, source);
+	if (!IDENT.test(name)) {
+		fail(`Invalid error name "${name}"`, source, "identifier");
+	}
+	if (tail !== "") {
+		fail(
+			`Unexpected "${tail}" in "${source}"`,
+			source,
+			"nothing after parameters",
+		);
+	}
+	return /** @type {*} */ ({
+		type: "error",
+		name,
+		inputs: parseParams(params, ctx(false)),
+	});
+}
+
+/**
+ * @param {string} body
+ * @param {string} source
+ * @param {(allowIndexed: boolean) => ParseContext} ctx
+ * @returns {import('./Item/ItemType.js').ItemType}
+ */
+function parseConstructorSig(body, source, ctx) {
+	const { name, params, tail } = splitHead(body, source);
+	if (name !== "") {
+		fail(
+			`Constructor cannot have a name in "${source}"`,
+			source,
+			"constructor(params)",
+		);
+	}
+	let stateMutability = "nonpayable";
+	for (const word of tail === "" ? [] : tail.split(" ")) {
+		if (word === "payable") stateMutability = "payable";
+		else if (word !== "public") {
+			fail(`Unexpected "${word}" in "${source}"`, source, "payable");
+		}
+	}
+	return /** @type {*} */ ({
+		type: "constructor",
+		stateMutability,
+		inputs: parseParams(params, ctx(false)),
+	});
+}
+
+/**
+ * @param {"fallback" | "receive"} keyword
+ * @param {string} body
+ * @param {string} source
+ * @returns {import('./Item/ItemType.js').ItemType}
+ */
+function parseFallbackOrReceiveSig(keyword, body, source) {
+	const { name, params, tail } = splitHead(body, source);
+	if (name !== "" || params.trim() !== "") {
+		fail(
+			`${keyword} takes no name or parameters in "${source}"`,
+			source,
+			`${keyword}()`,
+		);
+	}
+	let stateMutability = "nonpayable";
+	for (const word of tail === "" ? [] : tail.split(" ")) {
+		if (word === "payable") stateMutability = "payable";
+		else if (word !== "external") {
+			fail(`Unexpected "${word}" in "${source}"`, source, "external, payable");
+		}
+	}
+	if (keyword === "receive") {
+		if (stateMutability !== "payable") {
+			fail(
+				`receive must be payable in "${source}"`,
+				source,
+				"receive() external payable",
+			);
+		}
+		return { type: "receive", stateMutability: "payable" };
+	}
+	return /** @type {*} */ ({ type: "fallback", stateMutability });
+}
+
+/**
  * Parse a single human-readable signature.
  * @param {string} source
  * @param {StructSources} structs
@@ -292,134 +494,17 @@ function parseSignature(source, structs, resolved) {
 	});
 
 	switch (keyword) {
-		case "function": {
-			const { name, params, tail } = splitHead(body, source);
-			if (!IDENT.test(name))
-				fail(`Invalid function name "${name}"`, source, "identifier");
-			let stateMutability = "nonpayable";
-			/** @type {Param[]} */
-			let outputs = [];
-			let rest = tail;
-			const ret = rest.search(/(?:^| )returns ?\(/);
-			if (ret !== -1) {
-				const open = rest.indexOf("(", ret);
-				const close = matchParen(rest, open, source);
-				if (rest.slice(close + 1).trim() !== "") {
-					fail(
-						`Unexpected text after returns in "${source}"`,
-						source,
-						"returns (...) at the end",
-					);
-				}
-				outputs = parseParams(rest.slice(open + 1, close), ctx(false));
-				rest = rest.slice(0, ret).trim();
-			}
-			for (const word of rest === "" ? [] : rest.split(" ")) {
-				if (MUTABILITY.has(word)) stateMutability = word;
-				else if (!VISIBILITY.has(word)) {
-					fail(
-						`Unexpected modifier "${word}" in "${source}"`,
-						source,
-						"external, public, pure, view, payable, returns (...)",
-					);
-				}
-			}
-			return /** @type {*} */ ({
-				type: "function",
-				name,
-				stateMutability,
-				inputs: parseParams(params, ctx(false)),
-				outputs,
-			});
-		}
-		case "event": {
-			const { name, params, tail } = splitHead(body, source);
-			if (!IDENT.test(name))
-				fail(`Invalid event name "${name}"`, source, "identifier");
-			if (tail !== "" && tail !== "anonymous") {
-				fail(
-					`Unexpected "${tail}" in "${source}"`,
-					source,
-					"anonymous or nothing",
-				);
-			}
-			/** @type {*} */
-			const item = {
-				type: "event",
-				name,
-				inputs: parseParams(params, ctx(true)),
-			};
-			if (tail === "anonymous") item.anonymous = true;
-			return item;
-		}
-		case "error": {
-			const { name, params, tail } = splitHead(body, source);
-			if (!IDENT.test(name))
-				fail(`Invalid error name "${name}"`, source, "identifier");
-			if (tail !== "")
-				fail(
-					`Unexpected "${tail}" in "${source}"`,
-					source,
-					"nothing after parameters",
-				);
-			return /** @type {*} */ ({
-				type: "error",
-				name,
-				inputs: parseParams(params, ctx(false)),
-			});
-		}
-		case "constructor": {
-			const { name, params, tail } = splitHead(body, source);
-			if (name !== "")
-				fail(
-					`Constructor cannot have a name in "${source}"`,
-					source,
-					"constructor(params)",
-				);
-			let stateMutability = "nonpayable";
-			for (const word of tail === "" ? [] : tail.split(" ")) {
-				if (word === "payable") stateMutability = "payable";
-				else if (word !== "public")
-					fail(`Unexpected "${word}" in "${source}"`, source, "payable");
-			}
-			return /** @type {*} */ ({
-				type: "constructor",
-				stateMutability,
-				inputs: parseParams(params, ctx(false)),
-			});
-		}
+		case "function":
+			return parseFunctionSig(body, source, ctx);
+		case "event":
+			return parseEventSig(body, source, ctx);
+		case "error":
+			return parseErrorSig(body, source, ctx);
+		case "constructor":
+			return parseConstructorSig(body, source, ctx);
 		case "fallback":
-		case "receive": {
-			const { name, params, tail } = splitHead(body, source);
-			if (name !== "" || params.trim() !== "") {
-				fail(
-					`${keyword} takes no name or parameters in "${source}"`,
-					source,
-					`${keyword}()`,
-				);
-			}
-			let stateMutability = "nonpayable";
-			for (const word of tail === "" ? [] : tail.split(" ")) {
-				if (word === "payable") stateMutability = "payable";
-				else if (word !== "external")
-					fail(
-						`Unexpected "${word}" in "${source}"`,
-						source,
-						"external, payable",
-					);
-			}
-			if (keyword === "receive") {
-				if (stateMutability !== "payable") {
-					fail(
-						`receive must be payable in "${source}"`,
-						source,
-						"receive() external payable",
-					);
-				}
-				return { type: "receive", stateMutability: "payable" };
-			}
-			return /** @type {*} */ ({ type: "fallback", stateMutability });
-		}
+		case "receive":
+			return parseFallbackOrReceiveSig(keyword, body, source);
 		default:
 			return fail(
 				`Unknown signature kind "${keyword}" in "${source}"`,
@@ -427,6 +512,55 @@ function parseSignature(source, structs, resolved) {
 				"function, event, error, constructor, fallback, receive, or struct",
 			);
 	}
+}
+
+/**
+ * Collect and validate all struct declarations in `signatures`.
+ * @param {readonly (string | import('./Item/ItemType.js').ItemType)[]} signatures
+ * @returns {{ structs: StructSources; resolved: Map<string, Param[]> }}
+ */
+function collectAndResolveStructs(signatures) {
+	/** @type {StructSources} */
+	const structs = new Map();
+	for (const source of signatures) {
+		if (typeof source !== "string") continue;
+		const sig = normalize(source);
+		if (!STRUCT_PREFIX_REGEX.test(sig)) continue;
+		const m = STRUCT_DEF_REGEX.exec(sig);
+		if (!m) {
+			fail(
+				`Invalid struct "${source}"`,
+				source,
+				"struct Name { type name; ... }",
+			);
+		}
+		const name = /** @type {string} */ (m[1]);
+		if (ELEMENTARY.test(name) || name === "tuple") {
+			fail(
+				`Struct name "${name}" shadows a Solidity type`,
+				source,
+				"struct name",
+			);
+		}
+		if (structs.has(name)) {
+			fail(`Duplicate struct "${name}"`, source, "unique struct name");
+		}
+		structs.set(name, /** @type {string} */ (m[2]));
+	}
+
+	/** @type {Map<string, Param[]>} */
+	const resolved = new Map();
+	// Validate every struct, even unreferenced ones.
+	for (const name of structs.keys()) {
+		resolveStruct(name, {
+			structs,
+			resolved,
+			stack: new Set(),
+			source: `struct ${name}`,
+			allowIndexed: false,
+		});
+	}
+	return { structs, resolved };
 }
 
 /**
@@ -456,44 +590,7 @@ function parseSignature(source, structs, resolved) {
  * ```
  */
 export function parseHumanReadable(signatures) {
-	/** @type {StructSources} */
-	const structs = new Map();
-	for (const source of signatures) {
-		if (typeof source !== "string") continue;
-		const sig = normalize(source);
-		if (!/^struct[ {]/.test(sig)) continue;
-		const m = /^struct ?([a-zA-Z$_][a-zA-Z0-9$_]*)\{(.*)\}$/.exec(sig);
-		if (!m)
-			fail(
-				`Invalid struct "${source}"`,
-				source,
-				"struct Name { type name; ... }",
-			);
-		const name = /** @type {string} */ (m[1]);
-		if (ELEMENTARY.test(name) || name === "tuple") {
-			fail(
-				`Struct name "${name}" shadows a Solidity type`,
-				source,
-				"struct name",
-			);
-		}
-		if (structs.has(name))
-			fail(`Duplicate struct "${name}"`, source, "unique struct name");
-		structs.set(name, /** @type {string} */ (m[2]));
-	}
-
-	/** @type {Map<string, Param[]>} */
-	const resolved = new Map();
-	// Validate every struct, even unreferenced ones.
-	for (const name of structs.keys()) {
-		resolveStruct(name, {
-			structs,
-			resolved,
-			stack: new Set(),
-			source: `struct ${name}`,
-			allowIndexed: false,
-		});
-	}
+	const { structs, resolved } = collectAndResolveStructs(signatures);
 
 	/** @type {import('./Item/ItemType.js').ItemType[]} */
 	const items = [];
@@ -513,7 +610,7 @@ export function parseHumanReadable(signatures) {
 			items.push(source);
 			continue;
 		}
-		if (/^struct[ {]/.test(normalize(source))) continue;
+		if (STRUCT_PREFIX_REGEX.test(normalize(source))) continue;
 		items.push(parseSignature(source, structs, resolved));
 	}
 	return items;

@@ -670,7 +670,7 @@ function renderMintlifyMdx(report: FullReport): string {
 		`| **OS & Runtime** | ${m.os} · Bun ${m.bunVersion} |`,
 		`| **Voltaire** | \`@tevm/voltaire\` v${m.versions.voltaire} (zero \`ox\` / \`@tevm/chains\` runtime dependencies) |`,
 		`| **Comparison Libraries** | \`viem\` v${m.versions.viem} · \`ox\` v${m.versions.ox} · \`ethers\` v${m.versions.ethers} |`,
-		`| **Native Zig FFI** | ${m.nativeFfiAvailable ? "Auto-detected (`zig-out/native/libprimitives_ts_native.dylib`, ReleaseFast, zero-Rust)" : "Not built on this host"} |`,
+		`| **Native Zig FFI** | ${m.nativeFfiAvailable ? `Auto-detected (\`zig-out/native/libprimitives_ts_native.${process.platform === "darwin" ? "dylib" : process.platform === "win32" ? "dll" : "so"}\`, ReleaseFast, zero-Rust)` : "Not built on this host"} |`,
 		`| **Parity Gate** | ${report.parity.vectorsCompared.toLocaleString("en-US")} deterministic vectors, ${report.parity.outputsCompared.toLocaleString("en-US")} outputs compared byte-for-byte across ${report.parity.implementations} implementations, ${report.parity.mismatches} mismatches |`,
 		`| **Timing Method** | Monotonic \`Bun.nanoseconds()\`; warm samples in ${m.plan.rounds} interleaved rounds (A,B,C,A,B,C…) after JIT warmup; cold = first op in a fresh process (${m.plan.coldRounds ?? 0} rounds); median / p95 / p99 (nearest rank) / IQR |`,
 		"",

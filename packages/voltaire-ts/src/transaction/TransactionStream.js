@@ -91,6 +91,24 @@ function* confirmedEvents(batch, chainHead, signal) {
 }
 
 /**
+ * Detect unsupported-method errors across EIP-1193 and JSON-RPC error shapes.
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+function isUnsupportedMethod(error) {
+	if (!error || typeof error !== "object") return false;
+	const { code, message } =
+		/** @type {{ code?: unknown; message?: unknown }} */ (error);
+	if (code === -32601) return true;
+	const msg = String(message ?? "").toLowerCase();
+	return (
+		msg.includes("method not found") ||
+		msg.includes("not supported") ||
+		msg.includes("unknown method")
+	);
+}
+
+/**
  * @param {any} provider
  * @param {{ blockReceiptsSupported: boolean }} caps
  * @param {string} blockHash
@@ -112,26 +130,48 @@ async function tryBlockReceiptsMap(provider, caps, blockHash) {
 		}
 		return map;
 	} catch (error) {
-		const code =
-			error && typeof error === "object"
-				? /** @type {{ code?: unknown }} */ (error).code
-				: undefined;
-		const msg =
-			error && typeof error === "object"
-				? String(
-						/** @type {{ message?: unknown }} */ (error).message ?? "",
-					).toLowerCase()
-				: "";
-		if (
-			code === -32601 ||
-			msg.includes("method not found") ||
-			msg.includes("not supported") ||
-			msg.includes("unknown method")
-		) {
-			caps.blockReceiptsSupported = false;
-		}
+		if (isUnsupportedMethod(error)) caps.blockReceiptsSupported = false;
 		return null;
 	}
+}
+
+/**
+ * Fetch and verify a single transaction's receipt against its containing block.
+ * @param {any} provider
+ * @param {Map<string, any> | null} blockReceipts
+ * @param {string} blockHash
+ * @param {any} raw
+ * @param {any} parsed
+ * @returns {Promise<ConfirmedTransaction>}
+ */
+async function resolveConfirmedTx(
+	provider,
+	blockReceipts,
+	blockHash,
+	raw,
+	parsed,
+) {
+	const rawReceipt =
+		blockReceipts?.get(raw.hash.toLowerCase()) ??
+		(await provider.request({
+			method: "eth_getTransactionReceipt",
+			params: [raw.hash],
+		}));
+	if (
+		!rawReceipt ||
+		rawReceipt.blockHash !== blockHash ||
+		rawReceipt.transactionHash !== raw.hash
+	) {
+		throw new Error(`Missing or inconsistent receipt for ${raw.hash}`);
+	}
+	const receipt = parseReceipt(rawReceipt);
+	return {
+		...parsed,
+		blockHash: receipt.blockHash,
+		blockNumber: receipt.blockNumber,
+		transactionIndex: receipt.transactionIndex,
+		receipt,
+	};
 }
 
 /**
@@ -163,29 +203,59 @@ async function readConfirmedBlock(provider, caps, height, opts, normFilter) {
 	const transactions = [];
 	for (const { raw, parsed } of matched) {
 		if (opts.signal?.aborted) return [];
-		const rawReceipt =
-			blockReceipts?.get(raw.hash.toLowerCase()) ??
-			(await provider.request({
-				method: "eth_getTransactionReceipt",
-				params: [raw.hash],
-			}));
-		if (
-			!rawReceipt ||
-			rawReceipt.blockHash !== block.hash ||
-			rawReceipt.transactionHash !== raw.hash
-		) {
-			throw new Error(`Missing or inconsistent receipt for ${raw.hash}`);
-		}
-		const receipt = parseReceipt(rawReceipt);
-		transactions.push({
-			...parsed,
-			blockHash: receipt.blockHash,
-			blockNumber: receipt.blockNumber,
-			transactionIndex: receipt.transactionIndex,
-			receipt,
-		});
+		transactions.push(
+			await resolveConfirmedTx(
+				provider,
+				blockReceipts,
+				block.hash,
+				raw,
+				parsed,
+			),
+		);
 	}
 	return transactions;
+}
+
+/**
+ * Evict oldest entries when seen hash cache grows past cap.
+ * @param {Set<string>} seenHashes
+ */
+function pruneSeenHashes(seenHashes) {
+	if (seenHashes.size <= 10000) return;
+	let removed = 0;
+	for (const h of seenHashes) {
+		seenHashes.delete(h);
+		if (++removed >= 5000) break;
+	}
+}
+
+/**
+ * Poll pending transactions once and yield newly seen matching events.
+ * @param {any} provider
+ * @param {Set<string>} seenHashes
+ * @param {import('./matchesFilter.js').NormalizedTransactionFilter | undefined} normFilter
+ * @returns {AsyncGenerator<PendingTransactionEvent>}
+ */
+async function* pollPendingTick(provider, seenHashes, normFilter) {
+	const pendingTxs = /** @type {any[]} */ (
+		await provider
+			.request({ method: "eth_pendingTransactions" })
+			.catch(() => [])
+	);
+	const chainHead = await fetchBlockNumber(provider);
+
+	for (const tx of pendingTxs || []) {
+		if (!tx?.hash || seenHashes.has(tx.hash)) continue;
+		seenHashes.add(tx.hash);
+		const parsed = parsePendingTransaction(tx);
+		if (!matchesFilter(parsed, normFilter)) continue;
+		yield/** @type {PendingTransactionEvent} */ ({
+			type: "pending",
+			transaction: parsed,
+			metadata: { chainHead, timestamp: Date.now() },
+		});
+	}
+	pruneSeenHashes(seenHashes);
 }
 
 /**
@@ -201,34 +271,7 @@ async function* runWatchPending(provider, opts) {
 
 	while (!signal?.aborted) {
 		try {
-			const pendingTxs = /** @type {any[]} */ (
-				await provider
-					.request({ method: "eth_pendingTransactions" })
-					.catch(() => [])
-			);
-			const chainHead = await fetchBlockNumber(provider);
-
-			for (const tx of pendingTxs || []) {
-				if (!tx?.hash || seenHashes.has(tx.hash)) continue;
-				seenHashes.add(tx.hash);
-
-				const parsed = parsePendingTransaction(tx);
-				if (!matchesFilter(parsed, normFilter)) continue;
-
-				yield/** @type {PendingTransactionEvent} */ ({
-					type: "pending",
-					transaction: parsed,
-					metadata: { chainHead, timestamp: Date.now() },
-				});
-			}
-
-			if (seenHashes.size > 10000) {
-				let removed = 0;
-				for (const h of seenHashes) {
-					seenHashes.delete(h);
-					if (++removed >= 5000) break;
-				}
-			}
+			yield* pollPendingTick(provider, seenHashes, normFilter);
 		} catch {
 			// Continue polling on transient RPC errors
 		}
@@ -269,6 +312,28 @@ async function* runWatchConfirmed(provider, caps, opts) {
 }
 
 /**
+ * Build a confirmed transaction event from raw tx + receipt.
+ * @param {any} tx
+ * @param {any} rawReceipt
+ * @param {bigint} chainHead
+ * @returns {TransactionStreamEvent}
+ */
+function buildConfirmedTxEvent(tx, rawReceipt, chainHead) {
+	const result = parseReceipt(rawReceipt);
+	return {
+		type: "confirmed",
+		transaction: {
+			...parsePendingTransaction(tx),
+			blockHash: result.blockHash,
+			blockNumber: result.blockNumber,
+			transactionIndex: result.transactionIndex,
+			receipt: result,
+		},
+		metadata: { chainHead, timestamp: Date.now() },
+	};
+}
+
+/**
  * Evaluate one polling tick for a tracked transaction.
  * @param {any} provider
  * @param {string} hashHex
@@ -284,20 +349,20 @@ async function pollTrackedTx(provider, hashHex, confirmations, lastState) {
 	});
 
 	if (!tx) {
-		if (lastState === "pending") {
-			return {
-				done: true,
-				nextState: lastState,
-				chainHead,
-				event: {
-					type: "dropped",
-					hash: /** @type {any} */ (hexToBytes(hashHex)),
-					reason: "unknown",
-					metadata: { chainHead, timestamp: Date.now() },
-				},
-			};
+		if (lastState !== "pending") {
+			return { done: false, nextState: lastState, chainHead };
 		}
-		return { done: false, nextState: lastState, chainHead };
+		return {
+			done: true,
+			nextState: lastState,
+			chainHead,
+			event: {
+				type: "dropped",
+				hash: /** @type {any} */ (hexToBytes(hashHex)),
+				reason: "unknown",
+				metadata: { chainHead, timestamp: Date.now() },
+			},
+		};
 	}
 
 	if (tx.blockNumber) {
@@ -311,41 +376,30 @@ async function pollTrackedTx(provider, hashHex, confirmations, lastState) {
 				rawReceipt &&
 				(!tx.blockHash || rawReceipt.blockHash === tx.blockHash)
 			) {
-				const result = parseReceipt(rawReceipt);
 				return {
 					done: true,
 					nextState: "confirmed",
 					chainHead,
-					event: {
-						type: "confirmed",
-						transaction: {
-							...parsePendingTransaction(tx),
-							blockHash: result.blockHash,
-							blockNumber: result.blockNumber,
-							transactionIndex: result.transactionIndex,
-							receipt: result,
-						},
-						metadata: { chainHead, timestamp: Date.now() },
-					},
+					event: buildConfirmedTxEvent(tx, rawReceipt, chainHead),
 				};
 			}
 		}
 		return { done: false, nextState: lastState, chainHead };
 	}
 
-	if (lastState !== "pending") {
-		return {
-			done: false,
-			nextState: "pending",
-			chainHead,
-			event: {
-				type: "pending",
-				transaction: parsePendingTransaction(tx),
-				metadata: { chainHead, timestamp: Date.now() },
-			},
-		};
+	if (lastState === "pending") {
+		return { done: false, nextState: lastState, chainHead };
 	}
-	return { done: false, nextState: lastState, chainHead };
+	return {
+		done: false,
+		nextState: "pending",
+		chainHead,
+		event: {
+			type: "pending",
+			transaction: parsePendingTransaction(tx),
+			metadata: { chainHead, timestamp: Date.now() },
+		},
+	};
 }
 
 /**

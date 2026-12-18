@@ -628,6 +628,52 @@ export class InMemoryProvider implements Provider {
 		return Hex.fromBytes(digest.slice(12));
 	}
 
+	private handleAccountRpc(method: string, p: unknown[]): unknown {
+		if (method === "eth_accounts") return Array.from(this.accounts.keys());
+		const account = this.accounts.get((p[0] as string).toLowerCase());
+		if (method === "eth_getBalance") {
+			return `0x${(account?.balance ?? 0n).toString(16)}`;
+		}
+		if (method === "eth_getTransactionCount") {
+			return `0x${(account?.nonce ?? 0n).toString(16)}`;
+		}
+		if (method === "eth_getCode") {
+			return Hex.fromBytes(account?.code ?? new Uint8Array(0));
+		}
+		const slot = BigInt(p[1] as string);
+		const val = account?.storage.get(slot.toString(16)) ?? 0n;
+		return `0x${val.toString(16).padStart(64, "0")}`;
+	}
+
+	private handleBlockQueryRpc(method: string, p: unknown[]): unknown {
+		const isByHash =
+			method === "eth_getBlockByHash" ||
+			method === "eth_getBlockTransactionCountByHash" ||
+			method === "eth_getTransactionByBlockHashAndIndex";
+		const block = isByHash
+			? this.blocksByHash.get(p[0] as string)
+			: this.resolveBlock(p[0] as string);
+		if (!block) return null;
+
+		switch (method) {
+			case "eth_getBlockByNumber":
+			case "eth_getBlockByHash":
+				return this.formatBlock(block, p[1] as boolean);
+			case "eth_getBlockTransactionCountByHash":
+			case "eth_getBlockTransactionCountByNumber":
+				return `0x${block.transactions.length.toString(16)}`;
+			case "eth_getTransactionByBlockHashAndIndex":
+			case "eth_getTransactionByBlockNumberAndIndex": {
+				const txHash = block.transactions[Number(p[1])];
+				return txHash ? (this.transactions.get(txHash) ?? null) : null;
+			}
+			default:
+				return block.transactions
+					.map((hash) => this.receipts.get(hash))
+					.filter(Boolean);
+		}
+	}
+
 	private handleBlockOrAccountRpc(method: string, p: unknown[]): unknown {
 		switch (method) {
 			case "net_version":
@@ -638,58 +684,14 @@ export class InMemoryProvider implements Provider {
 				return false;
 			case "eth_blockNumber":
 				return `0x${this.currentBlockNumber.toString(16)}`;
-			case "eth_getBlockByNumber": {
-				const block = this.resolveBlock(p[0] as string);
-				return block ? this.formatBlock(block, p[1] as boolean) : null;
-			}
-			case "eth_getBlockByHash": {
-				const block = this.blocksByHash.get(p[0] as string);
-				return block ? this.formatBlock(block, p[1] as boolean) : null;
-			}
 			case "eth_accounts":
-				return Array.from(this.accounts.keys());
 			case "eth_getBalance":
-				return `0x${(this.accounts.get((p[0] as string).toLowerCase())?.balance ?? 0n).toString(16)}`;
 			case "eth_getTransactionCount":
-				return `0x${(this.accounts.get((p[0] as string).toLowerCase())?.nonce ?? 0n).toString(16)}`;
 			case "eth_getCode":
-				return Hex.fromBytes(
-					this.accounts.get((p[0] as string).toLowerCase())?.code ??
-						new Uint8Array(0),
-				);
-			case "eth_getStorageAt": {
-				const slot = BigInt(p[1] as string);
-				const val =
-					this.accounts
-						.get((p[0] as string).toLowerCase())
-						?.storage.get(slot.toString(16)) ?? 0n;
-				return `0x${val.toString(16).padStart(64, "0")}`;
-			}
-			case "eth_getBlockTransactionCountByHash": {
-				const b = this.blocksByHash.get(p[0] as string);
-				return b ? `0x${b.transactions.length.toString(16)}` : null;
-			}
-			case "eth_getBlockTransactionCountByNumber": {
-				const b = this.resolveBlock(p[0] as string);
-				return b ? `0x${b.transactions.length.toString(16)}` : null;
-			}
-			case "eth_getTransactionByBlockHashAndIndex": {
-				const b = this.blocksByHash.get(p[0] as string);
-				const txHash = b?.transactions[Number(p[1])];
-				return txHash ? (this.transactions.get(txHash) ?? null) : null;
-			}
-			case "eth_getTransactionByBlockNumberAndIndex": {
-				const b = this.resolveBlock(p[0] as string);
-				const txHash = b?.transactions[Number(p[1])];
-				return txHash ? (this.transactions.get(txHash) ?? null) : null;
-			}
-			default: {
-				const block = this.resolveBlock(p[0] as string);
-				if (!block) return null;
-				return block.transactions
-					.map((hash) => this.receipts.get(hash))
-					.filter(Boolean);
-			}
+			case "eth_getStorageAt":
+				return this.handleAccountRpc(method, p);
+			default:
+				return this.handleBlockQueryRpc(method, p);
 		}
 	}
 
@@ -804,7 +806,7 @@ export class InMemoryProvider implements Provider {
 			}
 			case "eth_getFilterChanges": {
 				const filter = this.filters.get(p[0] as string);
-				if (!filter || filter.type !== "block") return [];
+				if (filter?.type !== "block") return [];
 				const changes: string[] = [];
 				while (filter.lastBlock < this.currentBlockNumber) {
 					filter.lastBlock++;

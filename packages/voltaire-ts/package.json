@@ -654,7 +654,7 @@
 		"format": "biome format . --write",
 		"format:check": "biome format .",
 		"lint": "biome check . --write --unsafe",
-		"lint:check": "biome check . --diagnostic-level=error",
+		"lint:check": "biome check . --error-on-warnings",
 		"lint:deps": "pnpm dlx depcheck",
 		"lint:package": "pnpm dlx publint",
 		"test": "vitest --watch",

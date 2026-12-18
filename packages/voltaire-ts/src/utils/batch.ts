@@ -126,70 +126,57 @@ export class BatchQueue<T, R> {
 		}, this.maxWaitTime);
 	}
 
+	private notifyError(error: unknown, items: T[]): void {
+		if (!this.onError) return;
+		try {
+			this.onError(error, items);
+		} catch {
+			// Isolate onError failures from batch rejection
+		}
+	}
+
+	private scheduleNextFlush(): void {
+		if (this.queue.length === 0) {
+			this.notifyDrainWaiters();
+			return;
+		}
+		this.startTimer();
+		if (this.queue.length >= this.maxBatchSize) {
+			void this.flush();
+		}
+	}
+
 	/**
 	 * Flush the current batch
 	 */
 	async flush(): Promise<void> {
-		// Clear timer
 		if (this.timer) {
 			clearTimeout(this.timer);
 			this.timer = null;
 		}
+		if (this.queue.length === 0 || this.processing) return;
 
-		// Nothing to process
-		if (this.queue.length === 0 || this.processing) {
-			return;
-		}
-
-		// Get current batch
 		const batch = this.queue.splice(0, this.maxBatchSize);
 		const items = batch.map((entry) => entry.item);
-
 		this.processing = true;
 
 		try {
-			// Process batch
 			const results = await this.processBatch(items);
-
 			if (results.length !== batch.length) {
 				throw new Error(
 					`processBatch returned ${results.length} results for ${batch.length} items`,
 				);
 			}
-
-			// Resolve individual promises
 			for (let i = 0; i < batch.length; i++) {
 				// biome-ignore lint/style/noNonNullAssertion: results.length === batch.length verified above
 				batch[i]?.resolve(results[i]!);
 			}
 		} catch (error) {
-			// Notify error handler safely so throwing onError never hangs batch callers
-			if (this.onError) {
-				try {
-					this.onError(error, items);
-				} catch {
-					// Isolate onError failures from batch rejection
-				}
-			}
-
-			// Reject all promises in batch
-			for (const entry of batch) {
-				entry.reject(error);
-			}
+			this.notifyError(error, items);
+			for (const entry of batch) entry.reject(error);
 		} finally {
 			this.processing = false;
-
-			// Process remaining items if any
-			if (this.queue.length > 0) {
-				this.startTimer();
-
-				// Flush immediately if batch is full
-				if (this.queue.length >= this.maxBatchSize) {
-					void this.flush();
-				}
-			} else {
-				this.notifyDrainWaiters();
-			}
+			this.scheduleNextFlush();
 		}
 	}
 

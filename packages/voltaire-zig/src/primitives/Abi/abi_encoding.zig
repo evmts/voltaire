@@ -6970,9 +6970,11 @@ test "ABI decode leaks nothing under allocation failure at every step" {
 // ============================================================================
 
 fn testHex32(comptime text: *const [64]u8) [32]u8 {
-    var out: [32]u8 = undefined;
-    _ = std.fmt.hexToBytes(&out, text) catch unreachable;
-    return out;
+    return comptime blk: {
+        var out: [32]u8 = undefined;
+        _ = std.fmt.hexToBytes(&out, text) catch @compileError("invalid test hex literal");
+        break :blk out;
+    };
 }
 
 test "int256 standard encode and decode: 0, -1, minInt, maxInt" {

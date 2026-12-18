@@ -2470,6 +2470,45 @@ const ACCESS_LIST_STORAGE_KEY_SAVINGS = 200n; // 2100 cold storage - 1900 access
  * @param accessList - Access list items
  * @returns Gas cost
  */
+function writeAccessListKeys(
+	storageKeys: Uint8Array[],
+	entryIdx: number,
+): number {
+	if (storageKeys.length === 0) return 0;
+	const keysPtr = malloc(storageKeys.length * 32);
+	for (let j = 0; j < storageKeys.length; j++) {
+		const key = storageKeys[j];
+		if (!key)
+			throw new Error(`Storage key at [${entryIdx}][${j}] is undefined`);
+		assertLength("Storage key", key, 32);
+		writeBytes(key, keysPtr + j * 32);
+	}
+	return keysPtr;
+}
+
+function writeAccessListEntries(
+	accessList: Array<{ address: Uint8Array; storageKeys: Uint8Array[] }>,
+): number {
+	const keyPtrs = accessList.map((item, i) => {
+		if (!item) throw new Error(`Access list item at index ${i} is undefined`);
+		assertLength("Access list address", item.address, 20);
+		return writeAccessListKeys(item.storageKeys, i);
+	});
+	const entriesPtr = malloc(accessList.length * ACCESS_LIST_ENTRY_SIZE);
+	if (!wasmMemory) throw new Error("WASM memory not initialized");
+	const view = new DataView(wasmMemory.buffer);
+	const memory = new Uint8Array(wasmMemory.buffer);
+	for (let i = 0; i < accessList.length; i++) {
+		const item = accessList[i];
+		if (!item) continue;
+		const base = entriesPtr + i * ACCESS_LIST_ENTRY_SIZE;
+		memory.set(item.address, base);
+		view.setUint32(base + 20, keyPtrs[i] ?? 0, true);
+		view.setUint32(base + 24, item.storageKeys.length, true);
+	}
+	return entriesPtr;
+}
+
 export function accessListGasCost(
 	accessList: Array<{ address: Uint8Array; storageKeys: Uint8Array[] }>,
 ): bigint {
@@ -2477,53 +2516,15 @@ export function accessListGasCost(
 	try {
 		const exports = getExports();
 		const outPtr = malloc(8);
-		if (accessList.length === 0) {
-			const result = exports.primitives_access_list_gas_cost(0, 0, outPtr);
-			checkResult(result);
-			if (!wasmMemory) throw new Error("WASM memory not initialized");
-			return new DataView(wasmMemory.buffer).getBigUint64(outPtr, true);
-		}
-
-		// Allocate all storage key arrays first, then the contiguous entry structs
-		const keyPtrs: number[] = new Array(accessList.length);
-		for (let i = 0; i < accessList.length; i++) {
-			const item = accessList[i];
-			if (!item) throw new Error(`Access list item at index ${i} is undefined`);
-			assertLength("Access list address", item.address, 20);
-			if (item.storageKeys.length === 0) {
-				keyPtrs[i] = 0;
-			} else {
-				const keysPtr = malloc(item.storageKeys.length * 32);
-				for (let j = 0; j < item.storageKeys.length; j++) {
-					const key = item.storageKeys[j];
-					if (!key) throw new Error(`Storage key at [${i}][${j}] is undefined`);
-					assertLength("Storage key", key, 32);
-					writeBytes(key, keysPtr + j * 32);
-				}
-				keyPtrs[i] = keysPtr;
-			}
-		}
-
-		const entriesPtr = malloc(accessList.length * ACCESS_LIST_ENTRY_SIZE);
-		if (!wasmMemory) throw new Error("WASM memory not initialized");
-		const view = new DataView(wasmMemory.buffer);
-		const memory = new Uint8Array(wasmMemory.buffer);
-		for (let i = 0; i < accessList.length; i++) {
-			const item = accessList[i];
-			if (!item) continue;
-			const base = entriesPtr + i * ACCESS_LIST_ENTRY_SIZE;
-			memory.set(item.address, base);
-			view.setUint32(base + 20, keyPtrs[i] ?? 0, true);
-			view.setUint32(base + 24, item.storageKeys.length, true);
-		}
-
+		const entriesPtr =
+			accessList.length === 0 ? 0 : writeAccessListEntries(accessList);
 		const result = exports.primitives_access_list_gas_cost(
 			entriesPtr,
 			accessList.length,
 			outPtr,
 		);
 		checkResult(result);
-
+		if (!wasmMemory) throw new Error("WASM memory not initialized");
 		return new DataView(wasmMemory.buffer).getBigUint64(outPtr, true);
 	} finally {
 		memoryOffset = savedOffset;
@@ -3004,15 +3005,44 @@ export function eventLogMatchesTopic(
  * @param filterTopics - Array of filter topics (null entries match any)
  * @returns true if matches
  */
+function writeValidatedLogTopics(logTopics: Uint8Array[]): number {
+	const logTopicsPtr = malloc(logTopics.length * 32);
+	for (let i = 0; i < logTopics.length; i++) {
+		const topic = logTopics[i];
+		if (!topic) throw new Error(`Log topic at index ${i} is undefined`);
+		writeBytes(topic, logTopicsPtr + i * 32);
+	}
+	return logTopicsPtr;
+}
+
+function writeFilterTopics(filterTopics: (Uint8Array | null)[]): {
+	filterTopicsPtr: number;
+	filterNullsPtr: number;
+} {
+	const filterTopicsPtr = malloc(filterTopics.length * 32);
+	const filterNullsPtr = malloc(filterTopics.length * 4);
+	if (!wasmMemory) throw new Error("WASM memory not initialized");
+	const memory = new Int32Array(wasmMemory.buffer);
+	for (let i = 0; i < filterTopics.length; i++) {
+		const filterTopic = filterTopics[i];
+		const idx = filterNullsPtr / 4 + i;
+		if (filterTopic === null || filterTopic === undefined) {
+			memory[idx] = 1;
+		} else {
+			memory[idx] = 0;
+			writeBytes(filterTopic, filterTopicsPtr + i * 32);
+		}
+	}
+	return { filterTopicsPtr, filterNullsPtr };
+}
+
 export function eventLogMatchesTopics(
 	logTopics: Uint8Array[],
 	filterTopics: (Uint8Array | null)[],
 ): boolean {
 	for (let i = 0; i < logTopics.length; i++) {
 		const topic = logTopics[i];
-		if (!topic) {
-			throw new Error(`Log topic at index ${i} is undefined`);
-		}
+		if (!topic) throw new Error(`Log topic at index ${i} is undefined`);
 		assertLength(`Log topic[${i}]`, topic, 32);
 	}
 	for (let i = 0; i < filterTopics.length; i++) {
@@ -3024,36 +3054,8 @@ export function eventLogMatchesTopics(
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
-
-		// Write log topics as contiguous array
-		const logTopicsPtr = malloc(logTopics.length * 32);
-		for (let i = 0; i < logTopics.length; i++) {
-			const topic = logTopics[i];
-			if (!topic) {
-				throw new Error(`Log topic at index ${i} is undefined`);
-			}
-			writeBytes(topic, logTopicsPtr + i * 32);
-		}
-
-		// Write filter topics
-		const filterTopicsPtr = malloc(filterTopics.length * 32);
-		const filterNullsPtr = malloc(filterTopics.length * 4); // c_int array
-
-		if (!wasmMemory) {
-			throw new Error("WASM memory not initialized");
-		}
-		const memory = new Int32Array(wasmMemory.buffer);
-
-		for (let i = 0; i < filterTopics.length; i++) {
-			const filterTopic = filterTopics[i];
-			const idx = filterNullsPtr / 4 + i;
-			if (filterTopic === null || filterTopic === undefined) {
-				memory[idx] = 1;
-			} else {
-				memory[idx] = 0;
-				writeBytes(filterTopic, filterTopicsPtr + i * 32);
-			}
-		}
+		const logTopicsPtr = writeValidatedLogTopics(logTopics);
+		const { filterTopicsPtr, filterNullsPtr } = writeFilterTopics(filterTopics);
 
 		const result = exports.primitives_eventlog_matches_topics(
 			logTopicsPtr,

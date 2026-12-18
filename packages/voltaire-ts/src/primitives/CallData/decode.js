@@ -60,7 +60,7 @@ export function decode(calldata, abi) {
 		return itemSelectorHex === selectorHex;
 	});
 
-	if (!functionItem || functionItem.type !== "function") {
+	if (functionItem?.type !== "function") {
 		throw new AbiItemNotFoundError(
 			`Function not found in ABI for selector ${selectorHex}`,
 			{

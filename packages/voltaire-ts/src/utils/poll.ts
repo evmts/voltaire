@@ -72,84 +72,87 @@ const DEFAULT_POLL_OPTIONS: Required<
  * );
  * ```
  */
+function createPollTimeoutError(timeout: number, lastError: unknown): Error {
+	return new Error(
+		`Polling timeout after ${timeout}ms`,
+		lastError !== undefined ? { cause: lastError } : undefined,
+	);
+}
+
+function isPollResultValid<T>(
+	result: T,
+	validate?: (value: T) => boolean,
+): boolean {
+	return validate
+		? validate(result)
+		: result !== null && result !== undefined && result !== false;
+}
+
+async function tryPollAttempt<T>(
+	fn: () => Promise<T>,
+	remainingMs: number,
+	attempt: number,
+	config: typeof DEFAULT_POLL_OPTIONS & PollOptions<T>,
+	lastError: unknown,
+): Promise<{ done: true; value: T } | { done: false; error: unknown }> {
+	try {
+		const result = await withTimeout(fn(), {
+			ms: remainingMs,
+			message: `Polling timeout after ${config.timeout}ms`,
+			signal: config.signal,
+		});
+		config.onPoll?.(result, attempt);
+		if (isPollResultValid(result, config.validate)) {
+			return { done: true, value: result };
+		}
+		return { done: false, error: lastError };
+	} catch (error) {
+		if (config.signal?.aborted) throw error;
+		if (error instanceof TimeoutError) {
+			throw createPollTimeoutError(config.timeout, lastError);
+		}
+		return { done: false, error };
+	}
+}
+
 export async function poll<T>(
 	fn: () => Promise<T>,
 	options: PollOptions<T> = {},
 ): Promise<T> {
-	const config = {
-		...DEFAULT_POLL_OPTIONS,
-		...options,
-	};
-
+	const config = { ...DEFAULT_POLL_OPTIONS, ...options };
 	const startTime = Date.now();
 	let attempt = 0;
 	let currentInterval = config.interval;
 	let lastError: unknown;
 
 	while (true) {
-		if (config.signal?.aborted) {
-			throw new Error("Operation aborted");
+		if (config.signal?.aborted) throw new Error("Operation aborted");
+		const remainingBefore = config.timeout - (Date.now() - startTime);
+		if (remainingBefore <= 0) {
+			throw createPollTimeoutError(config.timeout, lastError);
 		}
 
-		// Check timeout
-		const remainingBeforeAttempt = config.timeout - (Date.now() - startTime);
-		if (remainingBeforeAttempt <= 0) {
-			throw new Error(
-				`Polling timeout after ${config.timeout}ms`,
-				lastError !== undefined ? { cause: lastError } : undefined,
-			);
-		}
+		const outcome = await tryPollAttempt(
+			fn,
+			remainingBefore,
+			attempt,
+			config,
+			lastError,
+		);
+		if (outcome.done) return outcome.value;
+		lastError = outcome.error;
 
-		try {
-			// Bound each poll invocation by the remaining timeout and AbortSignal
-			const result = await withTimeout(fn(), {
-				ms: remainingBeforeAttempt,
-				message: `Polling timeout after ${config.timeout}ms`,
-				signal: config.signal,
-			});
-
-			// Notify about poll
-			if (config.onPoll) {
-				config.onPoll(result, attempt);
-			}
-
-			// Check if result is valid (allow 0, 0n, "" unless caller supplies validate)
-			const isValid = config.validate
-				? config.validate(result)
-				: result !== null && result !== undefined && result !== false;
-
-			if (isValid) {
-				return result;
-			}
-		} catch (error) {
-			if (config.signal?.aborted) {
-				throw error;
-			}
-			if (error instanceof TimeoutError) {
-				throw new Error(
-					`Polling timeout after ${config.timeout}ms`,
-					lastError !== undefined ? { cause: lastError } : undefined,
-				);
-			}
-			lastError = error;
-		}
-
-		// Wait before next poll
-		const remainingTime = config.timeout - (Date.now() - startTime);
-		const waitTime = Math.min(currentInterval, remainingTime);
-
-		if (waitTime > 0) {
-			await sleep(waitTime, config.signal);
-		}
-
-		// Apply backoff for next iteration
+		const waitTime = Math.min(
+			currentInterval,
+			config.timeout - (Date.now() - startTime),
+		);
+		if (waitTime > 0) await sleep(waitTime, config.signal);
 		if (config.backoff) {
 			currentInterval = Math.min(
 				currentInterval * config.backoffFactor,
 				config.maxInterval,
 			);
 		}
-
 		attempt++;
 	}
 }

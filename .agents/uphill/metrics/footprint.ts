@@ -59,7 +59,11 @@ for (const surface of surfaces) {
   const dir = join(root, "packages/voltaire-ts/src", surface);
   if (!existsSync(dir)) continue;
   const srcFiles = walk(dir).filter(
-    (f) => /\.(ts|js|mjs)$/.test(f) && !/\.(test|spec|bench)\./.test(f) && !f.endsWith(".d.ts"),
+    (f) =>
+      /\.(ts|js|mjs)$/.test(f) &&
+      !/\.(test|test-d|spec|bench)\./.test(f) &&
+      !/(?:^|\/)(?:test-utils|TestData)\./.test(f) &&
+      !f.endsWith(".d.ts"),
   );
   if (srcFiles.length === 0) continue;
   const combined = Buffer.concat(srcFiles.map((f) => readFileSync(f)));

@@ -13,7 +13,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const showStats = process.argv.includes("--stats");
 const checks = [];
+const stats = { workflowsScanned: 0, prWorkflows: 0, agentsToolRefs: 0 };
 
 function addCheck(name, failures) {
   checks.push({ name, failures });
@@ -54,9 +56,21 @@ function addCheck(name, failures) {
   if (fs.existsSync(wfDir)) {
     for (const f of fs.readdirSync(wfDir).sort()) {
       if (!f.endsWith(".yml") && !f.endsWith(".yaml")) continue;
+      stats.workflowsScanned += 1;
       const content = fs.readFileSync(path.join(wfDir, f), "utf8");
-      if (/pull_request(?:_target)?:/m.test(content) && !/^concurrency:/m.test(content)) {
-        failures.push(`.github/workflows/${f}: PR workflow missing concurrency cancel-in-progress group`);
+      if (/pull_request(?:_target)?:/m.test(content)) {
+        stats.prWorkflows += 1;
+        if (!/^concurrency:/m.test(content)) {
+          failures.push(`.github/workflows/${f}: PR workflow missing concurrency group`);
+        } else if (
+          !/cancel-in-progress:\s*(?:true|\$\{\{)/m.test(content) ||
+          /cancel-in-progress:\s*false\b/m.test(content)
+        ) {
+          failures.push(`.github/workflows/${f}: PR workflow concurrency must cancel stale PR runs`);
+        }
+      }
+      if (/^\s*jobs:/m.test(content) && !/timeout-minutes:\s*\d+/m.test(content)) {
+        failures.push(`.github/workflows/${f}: workflow jobs missing timeout-minutes`);
       }
     }
   }
@@ -73,6 +87,7 @@ function addCheck(name, failures) {
     for (const m of text.matchAll(/\b((?:scripts|evals)\/[A-Za-z0-9_.\-\/]+\.(?:sh|mjs|ts|py|js))\b/g)) {
       refs.add(m[1]);
     }
+    stats.agentsToolRefs = refs.size;
     for (const rel of refs) {
       if (!fs.existsSync(path.join(ROOT, rel))) {
         failures.push(`AGENTS.md references missing tool: ${rel}`);
@@ -91,6 +106,11 @@ for (const c of checks) {
     console.log(`  [FAIL (${c.failures.length})] ${c.name}`);
     for (const f of c.failures) console.log(`      - ${f}`);
   }
+}
+if (showStats) {
+  console.log(
+    `  [STATS] checks=${checks.length} workflows=${stats.workflowsScanned} pr_workflows=${stats.prWorkflows} agents_refs=${stats.agentsToolRefs}`,
+  );
 }
 if (failed > 0) process.exit(1);
 console.log("observability-lint: all Voltaire observability & DevX gates passed");

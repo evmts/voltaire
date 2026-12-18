@@ -82,36 +82,72 @@ function findFirstLine(content: string, regex: RegExp): { line: number; match: s
   return null;
 }
 
+function findMatchingDelim(code: string, start: number, open: string, close: string): number {
+  let depth = 0;
+  let inStr: string | null = null;
+  for (let i = start; i < code.length; i++) {
+    const ch = code[i]!;
+    if (inStr) {
+      if (ch === "\\" && i + 1 < code.length) {
+        i++;
+        continue;
+      }
+      if (ch === inStr) inStr = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      inStr = ch;
+      continue;
+    }
+    if (ch === open) depth++;
+    else if (ch === close) {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
 function checkLongFunctions(code: string): { name: string; line: number; length: number } | null {
-  const fnRe = /(?:export\s+)?(?:async\s+)?(?:effect\s+)?function\s+([A-Za-z0-9_]+)/g;
+  const fnRe = /(?:export\s+)?(?:async\s+)?(?:effect\s+)?function\s*\*?\s*([A-Za-z0-9_]+)\s*(?:<[^>]*>)?\s*\(/g;
   let worst: { name: string; line: number; length: number } | null = null;
   let m: RegExpExecArray | null;
   while ((m = fnRe.exec(code)) !== null) {
     const startIdx = m.index;
     const startLine = code.slice(0, startIdx).split("\n").length;
-    const braceIdx = code.indexOf("{", startIdx);
-    if (braceIdx === -1) continue;
-    let depth = 0;
-    let i = braceIdx;
-    let inStr: string | null = null;
-    for (; i < code.length; i++) {
-      const ch = code[i]!;
-      const prev = i > 0 ? code[i - 1] : "";
-      if (inStr) {
-        if (ch === inStr && prev !== "\\") inStr = null;
-        continue;
-      }
-      if (ch === '"' || ch === "'" || ch === "`") {
-        inStr = ch;
-        continue;
-      }
-      if (ch === "{") depth++;
-      else if (ch === "}") {
-        depth--;
-        if (depth === 0) break;
+    const openParen = m.index + m[0].length - 1;
+    const closeParen = findMatchingDelim(code, openParen, "(", ")");
+    if (closeParen === -1) continue;
+
+    // Advance past return type annotation (skipping inline object type braces in `: { ... }`)
+    let braceIdx = -1;
+    let angleDepth = 0;
+    for (let k = closeParen + 1; k < code.length; k++) {
+      const ch = code[k]!;
+      if (ch === ";" && angleDepth === 0) break;
+      if (ch === "<") angleDepth++;
+      else if (ch === ">" && angleDepth > 0) angleDepth--;
+      else if (ch === "(" && angleDepth === 0) {
+        const end = findMatchingDelim(code, k, "(", ")");
+        if (end === -1) break;
+        k = end;
+      } else if (ch === "{" && angleDepth === 0) {
+        // Check if this `{` is an inline return-type object literal followed by another `{` before `;`
+        const end = findMatchingDelim(code, k, "{", "}");
+        if (end === -1) break;
+        const after = code.slice(end + 1, end + 64).trimStart();
+        if (after.startsWith("{") || after.startsWith("|") || after.startsWith("&") || after.startsWith("=>")) {
+          k = end;
+          continue;
+        }
+        braceIdx = k;
+        break;
       }
     }
-    const len = code.slice(startIdx, i + 1).split("\n").length;
+    if (braceIdx === -1) continue;
+    const endBrace = findMatchingDelim(code, braceIdx, "{", "}");
+    if (endBrace === -1) continue;
+    const len = code.slice(startIdx, endBrace + 1).split("\n").length;
     if (len > 70 && (!worst || len > worst.length)) {
       worst = { name: m[1]!, line: startLine, length: len };
     }

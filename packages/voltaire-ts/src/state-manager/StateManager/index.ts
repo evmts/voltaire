@@ -339,8 +339,10 @@ export class StateManager {
 				);
 				const responseBytes = this.textEncoder.encode(JSON.stringify(response));
 
+				const forkBackendHandle = this.forkBackendHandle;
+				if (!forkBackendHandle) return;
 				const continueResult = this.ffi.fork_backend_continue(
-					this.forkBackendHandle!,
+					forkBackendHandle,
 					request.requestId,
 					responseBytes,
 					responseBytes.length,

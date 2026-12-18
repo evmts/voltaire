@@ -193,6 +193,17 @@ export namespace Eip712Wasm {
 		return Keccak256Wasm.hash(concatenated) as Uint8Array;
 	}
 
+	function parseBigIntArg(type: string, value: unknown): bigint {
+		if (typeof value === "bigint") return value;
+		if (typeof value === "number" && Number.isInteger(value)) {
+			return BigInt(value);
+		}
+		if (typeof value === "string" && value.trim() !== "") return BigInt(value);
+		throw new Eip712EncodingError(
+			`Cannot encode value of type ${typeof value} as ${type}`,
+		);
+	}
+
 	function encodeIntValue(
 		type: string,
 		value: unknown,
@@ -204,43 +215,51 @@ export namespace Eip712Wasm {
 				`Invalid ${isUnsigned ? "uint" : "int"} size: ${bits}`,
 			);
 		}
-		let num: bigint;
-		if (typeof value === "bigint") {
-			num = value;
-		} else if (typeof value === "number" && Number.isInteger(value)) {
-			num = BigInt(value);
-		} else if (typeof value === "string" && value.trim() !== "") {
-			num = BigInt(value);
-		} else {
+		let num = parseBigIntArg(type, value);
+		const shift = BigInt(bits);
+		const min = isUnsigned ? 0n : -(1n << (shift - 1n));
+		const max = isUnsigned ? (1n << shift) - 1n : (1n << (shift - 1n)) - 1n;
+		if (num < min || num > max) {
 			throw new Eip712EncodingError(
-				`Cannot encode value of type ${typeof value} as ${type}`,
+				`Value ${num} out of range for ${type} (${min} to ${max})`,
 			);
 		}
-		if (isUnsigned) {
-			const max = (1n << BigInt(bits)) - 1n;
-			if (num < 0n || num > max) {
-				throw new Eip712EncodingError(
-					`Value ${num} out of range for ${type} (0 to ${max})`,
-				);
-			}
-		} else {
-			const min = -(1n << (BigInt(bits) - 1n));
-			const max = (1n << (BigInt(bits) - 1n)) - 1n;
-			if (num < min || num > max) {
-				throw new Eip712EncodingError(
-					`Value ${num} out of range for ${type} (${min} to ${max})`,
-				);
-			}
-			if (num < 0n) {
-				num = (1n << 256n) + num;
-			}
-		}
+		if (!isUnsigned && num < 0n) num = (1n << 256n) + num;
 		const result = new Uint8Array(32);
 		let v = num;
 		for (let i = 31; i >= 0; i--) {
 			result[i] = Number(v & 0xffn);
 			v >>= 8n;
 		}
+		return result;
+	}
+
+	function encodeFixedBytesValue(
+		type: string,
+		value: unknown,
+		size: number,
+	): Uint8Array {
+		if (size < 1 || size > 32) {
+			throw new Eip712EncodingError(`Invalid bytes size: ${type}`);
+		}
+		if (!(value instanceof Uint8Array) || value.length !== size) {
+			throw new Eip712EncodingError(
+				`${type} must be ${size} bytes, got ${value instanceof Uint8Array ? value.length : typeof value}`,
+			);
+		}
+		const result = new Uint8Array(32);
+		result.set(value, 0);
+		return result;
+	}
+
+	function encodeAddressValue(value: unknown): Uint8Array {
+		const addr =
+			typeof value === "string" ? hexToBytes(value) : (value as Uint8Array);
+		if (!(addr instanceof Uint8Array) || addr.length !== 20) {
+			throw new Eip712EncodingError("address must be 20 bytes");
+		}
+		const result = new Uint8Array(32);
+		result.set(addr, 12);
 		return result;
 	}
 
@@ -271,30 +290,13 @@ export namespace Eip712Wasm {
 		}
 		const bytesMatch = type.match(/^bytes(\d+)$/);
 		if (bytesMatch?.[1]) {
-			const size = Number.parseInt(bytesMatch[1], 10);
-			if (size < 1 || size > 32) {
-				throw new Eip712EncodingError(`Invalid bytes size: ${type}`);
-			}
-			const bytes = value as Uint8Array;
-			if (!(bytes instanceof Uint8Array) || bytes.length !== size) {
-				throw new Eip712EncodingError(
-					`${type} must be ${size} bytes, got ${bytes instanceof Uint8Array ? bytes.length : typeof value}`,
-				);
-			}
-			const result = new Uint8Array(32);
-			result.set(bytes, 0);
-			return result;
+			return encodeFixedBytesValue(
+				type,
+				value,
+				Number.parseInt(bytesMatch[1], 10),
+			);
 		}
-		if (type === "address") {
-			const addr =
-				typeof value === "string" ? hexToBytes(value) : (value as Uint8Array);
-			if (!(addr instanceof Uint8Array) || addr.length !== 20) {
-				throw new Eip712EncodingError("address must be 20 bytes");
-			}
-			const result = new Uint8Array(32);
-			result.set(addr, 12);
-			return result;
-		}
+		if (type === "address") return encodeAddressValue(value);
 		if (type === "bool") {
 			if (typeof value !== "boolean") {
 				throw new Eip712EncodingError(

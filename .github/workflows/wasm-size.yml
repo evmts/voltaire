@@ -2,15 +2,28 @@ name: WASM Size
 
 on:
   push:
+    branches: [main]
   pull_request:
+    paths:
+      - 'packages/voltaire-zig/**'
+      - 'build.zig'
+      - 'build.zig.zon'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'scripts/wasm-size.ts'
+      - '.github/workflows/wasm-size.yml'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: read
+
 jobs:
   wasm-size:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,5 +45,13 @@ jobs:
           cache: 'pnpm'
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Measure WASM bundle sizes
+      - name: Measure and enforce WASM bundle size budgets
         run: pnpm dlx tsx scripts/wasm-size.ts
+      - name: Upload WASM size report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasm-size-report
+          path: benchmarks/wasm-size.txt
+          if-no-files-found: ignore
+          retention-days: 14

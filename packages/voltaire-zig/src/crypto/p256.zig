@@ -333,7 +333,7 @@ fn rawKey(x: u256, y: u256) [64]u8 {
 fn smallPoint(odd: bool) struct { x: u256, y: u256 } {
     var x: u256 = 1;
     while (true) : (x += 1) {
-        const fe = P256.Fe.fromBytes(toBytes32(x), .big) catch unreachable;
+        const fe = P256.Fe.fromBytes(toBytes32(x), .big) catch continue;
         const y = P256.recoverY(fe, odd) catch continue;
         return .{ .x = x, .y = std.mem.readInt(u256, &y.toBytes(.big), .big) };
     }

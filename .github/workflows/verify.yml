@@ -9,12 +9,17 @@ on:
       - 'packages/voltaire-zig/lib/*.zig'
       - 'packages/voltaire-ts/src/primitives/**'
       - 'packages/voltaire-ts/src/crypto/**'
+      - 'packages/voltaire-ts/src/evm/**'
       - 'verify/**'
+      - 'formal/**'
       - 'scripts/check-memory-audit.py'
       - 'scripts/check-lean-hygiene.py'
       - 'scripts/test_*.py'
       - 'MEMORY.md'
       - 'build.zig'
+      - 'build.zig.zon'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - '.github/workflows/verify.yml'
   workflow_dispatch:
 
@@ -132,10 +137,17 @@ jobs:
         run: |
           curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain "$(cat verify/lean/lean-toolchain)"
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Cache .lake build
+        uses: actions/cache@v4
+        with:
+          path: verify/lean/.lake
+          key: ${{ runner.os }}-lean-${{ hashFiles('verify/lean/lean-toolchain', 'verify/lean/lakefile.toml', 'verify/lean/**/*.lean') }}
       - name: Build the Lean oracle
         working-directory: verify/lean
         run: lake build voltaire-lean-ref
       - name: Build the Zig oracle
         run: zig build lean-diff-oracle
+      - name: Differential harness self-test
+        run: python3 verify/diff/run_lean_diff.py --self-test
       - name: Three-way byte-for-byte differential (0 mismatches required)
         run: python3 verify/diff/run_lean_diff.py --seed 1 --count 20000

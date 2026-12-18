@@ -303,13 +303,13 @@ test "clone - creates copy" {
 /// Well-known bundler addresses for different networks
 pub const WellKnown = struct {
     /// Flashbots bundler (mainnet)
-    pub const FLASHBOTS_MAINNET = fromHex("0x870B5Cb8E3Bbb5C3bC6e5dB8Ae8c5A5DAf8BCC3d") catch unreachable;
+    pub const FLASHBOTS_MAINNET = fromHex("0x870B5Cb8E3Bbb5C3bC6e5dB8Ae8c5A5DAf8BCC3d") catch @compileError("invalid FLASHBOTS_MAINNET address");
 
     /// Pimlico bundler (mainnet)
-    pub const PIMLICO_MAINNET = fromHex("0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789") catch unreachable;
+    pub const PIMLICO_MAINNET = fromHex("0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789") catch @compileError("invalid PIMLICO_MAINNET address");
 
     /// Stackup bundler (mainnet)
-    pub const STACKUP_MAINNET = fromHex("0x4337001c5be3f8D8b4b1f4f64E3eB4B1e7B4F8A9") catch unreachable;
+    pub const STACKUP_MAINNET = fromHex("0x4337001c5be3f8D8b4b1f4f64E3eB4B1e7B4F8A9") catch @compileError("invalid STACKUP_MAINNET address");
 };
 
 test "WellKnown - flashbots bundler is valid" {

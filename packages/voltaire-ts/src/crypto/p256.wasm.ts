@@ -116,51 +116,53 @@ export namespace P256Wasm {
 	// Verification Operations
 	// ==========================================================================
 
-	export function verify(
+	function readScalarBE(bytes: Uint8Array): bigint {
+		let val = 0n;
+		for (let i = 0; i < 32; i++) {
+			val = (val << 8n) | BigInt(bytes[i] ?? 0);
+		}
+		return val;
+	}
+
+	function validateVerifyInputs(
 		signature: Signature,
 		messageHash: HashType,
 		publicKey: PublicKey,
-	): boolean {
+	): void {
 		if (messageHash.length !== MESSAGE_HASH_SIZE) {
 			throw new P256Error(
 				`Message hash must be ${MESSAGE_HASH_SIZE} bytes, got ${messageHash.length}`,
 			);
 		}
-
 		if (publicKey.length !== PUBLIC_KEY_SIZE) {
 			throw new InvalidPublicKeyError(
 				`Public key must be ${PUBLIC_KEY_SIZE} bytes, got ${publicKey.length}`,
 			);
 		}
-
 		if (signature.r.length !== SIGNATURE_COMPONENT_SIZE) {
 			throw new InvalidSignatureError(
 				`Signature r must be ${SIGNATURE_COMPONENT_SIZE} bytes, got ${signature.r.length}`,
 			);
 		}
-
 		if (signature.s.length !== SIGNATURE_COMPONENT_SIZE) {
 			throw new InvalidSignatureError(
 				`Signature s must be ${SIGNATURE_COMPONENT_SIZE} bytes, got ${signature.s.length}`,
 			);
 		}
+	}
 
-		// Validate signature components
-		let r = 0n;
-		for (let i = 0; i < 32; i++) {
-			r = (r << 8n) | BigInt(signature.r[i] ?? 0);
+	export function verify(
+		signature: Signature,
+		messageHash: HashType,
+		publicKey: PublicKey,
+	): boolean {
+		validateVerifyInputs(signature, messageHash, publicKey);
+
+		const r = readScalarBE(signature.r);
+		const s = readScalarBE(signature.s);
+		if (r === 0n || r >= CURVE_ORDER || s === 0n || s >= CURVE_ORDER) {
+			return false;
 		}
-
-		let s = 0n;
-		for (let i = 0; i < 32; i++) {
-			s = (s << 8n) | BigInt(signature.s[i] ?? 0);
-		}
-
-		// Reject invalid ranges
-		if (r === 0n || r >= CURVE_ORDER) return false;
-		if (s === 0n || s >= CURVE_ORDER) return false;
-
-		// A signature can never be valid under an invalid public key
 		if (!validateP256PublicKey(publicKey)) return false;
 
 		loader.ensureWasmLoaded();

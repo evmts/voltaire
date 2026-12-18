@@ -150,6 +150,30 @@ async function applyReorg(
 }
 
 /**
+ * Fill a gap `[start..end]` in bounded chunks and reconcile each missing block.
+ * @template {import('./BlockStreamType.js').BlockInclude} TInclude
+ * @param {{ unfinalizedBlocks: import('./BlockStreamType.js').LightBlock[] }} state
+ * @param {bigint} start
+ * @param {bigint} end
+ * @param {bigint} chainHead
+ * @param {{ fetchBlocksInRange: (from: bigint, to: bigint) => Promise<any[]>; fetchParent: (hash: string) => Promise<any> }} helpers
+ * @param {{ maxQueuedBlocks: number; signal: AbortSignal | undefined }} opts
+ * @returns {AsyncGenerator<import('./BlockStreamType.js').BlockStreamEvent<TInclude>>}
+ */
+async function* fillBlockGap(state, start, end, chainHead, helpers, opts) {
+	let cursor = start;
+	const step = BigInt(Math.max(1, opts.maxQueuedBlocks));
+	while (cursor <= end) {
+		const batchEnd = cursor + step - 1n > end ? end : cursor + step - 1n;
+		const missing = await helpers.fetchBlocksInRange(cursor, batchEnd);
+		for (const missingBlock of missing) {
+			yield* reconcileBlock(state, missingBlock, chainHead, helpers, opts);
+		}
+		cursor = batchEnd + 1n;
+	}
+}
+
+/**
  * Reconcile a newly fetched block into tracked state, yielding blocks or reorg events.
  * @template {import('./BlockStreamType.js').BlockInclude} TInclude
  * @param {{ unfinalizedBlocks: import('./BlockStreamType.js').LightBlock[] }} state
@@ -191,17 +215,14 @@ export async function* reconcileBlock(state, block, chainHead, helpers, opts) {
 
 	// Case 3: Gap fill (bounded in chunks of maxQueuedBlocks to prevent unbounded memory)
 	if (blockNumber > latest.number + 1n) {
-		let cursor = latest.number + 1n;
-		const end = blockNumber - 1n;
-		const step = BigInt(Math.max(1, opts.maxQueuedBlocks));
-		while (cursor <= end) {
-			const batchEnd = cursor + step - 1n > end ? end : cursor + step - 1n;
-			const missing = await helpers.fetchBlocksInRange(cursor, batchEnd);
-			for (const missingBlock of missing) {
-				yield* reconcileBlock(state, missingBlock, chainHead, helpers, opts);
-			}
-			cursor = batchEnd + 1n;
-		}
+		yield* fillBlockGap(
+			state,
+			latest.number + 1n,
+			blockNumber - 1n,
+			chainHead,
+			helpers,
+			opts,
+		);
 		yield* reconcileBlock(state, block, chainHead, helpers, opts);
 		return;
 	}

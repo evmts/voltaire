@@ -293,8 +293,10 @@ export class Blockchain {
 				);
 				const responseBytes = this.textEncoder.encode(JSON.stringify(response));
 
+				const forkCacheHandle = this.forkCacheHandle;
+				if (!forkCacheHandle) return;
 				const continueResult = this.ffi.fork_block_cache_continue(
-					this.forkCacheHandle!,
+					forkCacheHandle,
 					request.requestId,
 					responseBytes,
 					responseBytes.length,

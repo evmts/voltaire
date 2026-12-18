@@ -146,6 +146,45 @@ function readCanonicalRlpLength(data, start, lenOfLen, limit) {
 }
 
 /**
+ * Decode a single canonical RLP item starting at `pos` within `data[0..end]`.
+ * @param {Uint8Array} data
+ * @param {number} pos
+ * @param {number} end
+ * @returns {{ item: Uint8Array, nextPos: number } | null}
+ */
+function decodeRlpItem(data, pos, end) {
+	const b = /** @type {number} */ (data[pos]);
+	if (b < 0x80) {
+		return { item: data.subarray(pos, pos + 1), nextPos: pos + 1 };
+	}
+	if (b <= 0xb7) {
+		const len = b - 0x80;
+		const nextPos = pos + 1 + len;
+		if (nextPos > end) return null;
+		if (len === 1 && /** @type {number} */ (data[pos + 1]) < 0x80) return null;
+		return { item: data.subarray(pos + 1, nextPos), nextPos };
+	}
+	if (b <= 0xbf) {
+		const lenOfLen = b - 0xb7;
+		const strLen = readCanonicalRlpLength(data, pos + 1, lenOfLen, end);
+		if (strLen === null) return null;
+		const payloadStart = pos + 1 + lenOfLen;
+		const nextPos = payloadStart + strLen;
+		return { item: data.subarray(payloadStart, nextPos), nextPos };
+	}
+	if (b <= 0xf7) {
+		const nextPos = pos + 1 + (b - 0xc0);
+		if (nextPos > end) return null;
+		return { item: data.subarray(pos, nextPos), nextPos };
+	}
+	const lenOfLen = b - 0xf7;
+	const nestedLen = readCanonicalRlpLength(data, pos + 1, lenOfLen, end);
+	if (nestedLen === null) return null;
+	const nextPos = pos + 1 + lenOfLen + nestedLen;
+	return { item: data.subarray(pos, nextPos), nextPos };
+}
+
+/**
  * Simple canonical RLP list decoder — returns array of Uint8Array items.
  * Only handles flat lists (branch = 17 items, leaf/ext = 2 items).
  *
@@ -157,11 +196,8 @@ function decodeRlpList(data) {
 	const prefix = /** @type {number} */ (data[0]);
 	if (prefix < 0xc0) return null;
 
-	/** @type {number} */
 	let listLen;
-	/** @type {number} */
 	let offset;
-
 	if (prefix <= 0xf7) {
 		listLen = prefix - 0xc0;
 		offset = 1;
@@ -179,39 +215,11 @@ function decodeRlpList(data) {
 	/** @type {Uint8Array[]} */
 	const items = [];
 	let pos = offset;
-
 	while (pos < end) {
-		const b = /** @type {number} */ (data[pos]);
-		if (b < 0x80) {
-			items.push(data.subarray(pos, pos + 1));
-			pos++;
-		} else if (b <= 0xb7) {
-			const len = b - 0x80;
-			if (pos + 1 + len > end) return null;
-			if (len === 1 && /** @type {number} */ (data[pos + 1]) < 0x80)
-				return null;
-			items.push(data.subarray(pos + 1, pos + 1 + len));
-			pos += 1 + len;
-		} else if (b <= 0xbf) {
-			const lenOfLen = b - 0xb7;
-			const strLen = readCanonicalRlpLength(data, pos + 1, lenOfLen, end);
-			if (strLen === null) return null;
-			const payloadStart = pos + 1 + lenOfLen;
-			items.push(data.subarray(payloadStart, payloadStart + strLen));
-			pos = payloadStart + strLen;
-		} else if (b <= 0xf7) {
-			const len = b - 0xc0;
-			if (pos + 1 + len > end) return null;
-			items.push(data.subarray(pos, pos + 1 + len));
-			pos += 1 + len;
-		} else {
-			const lenOfLen = b - 0xf7;
-			const nestedLen = readCanonicalRlpLength(data, pos + 1, lenOfLen, end);
-			if (nestedLen === null) return null;
-			const itemEnd = pos + 1 + lenOfLen + nestedLen;
-			items.push(data.subarray(pos, itemEnd));
-			pos = itemEnd;
-		}
+		const decoded = decodeRlpItem(data, pos, end);
+		if (!decoded) return null;
+		items.push(decoded.item);
+		pos = decoded.nextPos;
 	}
 
 	return pos === end ? items : null;

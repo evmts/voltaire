@@ -160,6 +160,26 @@ pub const OpStep = struct {
         return if (self.memory) |m| m.len else 0;
     }
 
+    /// Append a JSON-escaped string body (without surrounding quotes).
+    fn appendJsonEscaped(allocator: Allocator, buf: *std.ArrayList(u8), text: []const u8) !void {
+        const hex_chars = "0123456789abcdef";
+        for (text) |c| {
+            switch (c) {
+                '"' => try buf.appendSlice(allocator, "\\\""),
+                '\\' => try buf.appendSlice(allocator, "\\\\"),
+                '\n' => try buf.appendSlice(allocator, "\\n"),
+                '\r' => try buf.appendSlice(allocator, "\\r"),
+                '\t' => try buf.appendSlice(allocator, "\\t"),
+                0x08 => try buf.appendSlice(allocator, "\\b"),
+                0x0c => try buf.appendSlice(allocator, "\\f"),
+                0x00...0x07, 0x0b, 0x0e...0x1f => {
+                    try buf.appendSlice(allocator, &[_]u8{ '\\', 'u', '0', '0', hex_chars[c >> 4], hex_chars[c & 0x0f] });
+                },
+                else => try buf.append(allocator, c),
+            }
+        }
+    }
+
     /// Encode to JSON
     pub fn toJson(self: Self, allocator: Allocator) ![]u8 {
         var buf = std.ArrayList(u8).empty;
@@ -193,22 +213,7 @@ pub const OpStep = struct {
 
         if (self.err) |err| {
             try buf.appendSlice(allocator, ",\"error\":\"");
-            const hex_chars = "0123456789abcdef";
-            for (err) |c| {
-                switch (c) {
-                    '"' => try buf.appendSlice(allocator, "\\\""),
-                    '\\' => try buf.appendSlice(allocator, "\\\\"),
-                    '\n' => try buf.appendSlice(allocator, "\\n"),
-                    '\r' => try buf.appendSlice(allocator, "\\r"),
-                    '\t' => try buf.appendSlice(allocator, "\\t"),
-                    0x08 => try buf.appendSlice(allocator, "\\b"),
-                    0x0c => try buf.appendSlice(allocator, "\\f"),
-                    0x00...0x07, 0x0b, 0x0e...0x1f => {
-                        try buf.appendSlice(allocator, &[_]u8{ '\\', 'u', '0', '0', hex_chars[c >> 4], hex_chars[c & 0x0f] });
-                    },
-                    else => try buf.append(allocator, c),
-                }
-            }
+            try appendJsonEscaped(allocator, &buf, err);
             try buf.append(allocator, '"');
         }
 

@@ -51,6 +51,14 @@ export function normalizeFilter(filter) {
 }
 
 /**
+ * @param {string | Uint8Array} value
+ * @returns {Uint8Array}
+ */
+function toFilterBytes(value) {
+	return typeof value === "string" ? hexToBytes(value) : value;
+}
+
+/**
  * Check if transaction matches filter
  * @param {PendingTransaction} tx
  * @param {TransactionFilter | NormalizedTransactionFilter | undefined} filter
@@ -58,35 +66,17 @@ export function normalizeFilter(filter) {
  */
 export function matchesFilter(tx, filter) {
 	if (!filter) return true;
-
-	if (filter.from) {
-		const target =
-			typeof filter.from === "string" ? hexToBytes(filter.from) : filter.from;
-		if (!bytesEqual(tx.from, target)) return false;
+	if (filter.from && !bytesEqual(tx.from, toFilterBytes(filter.from))) {
+		return false;
 	}
-
-	if (filter.to) {
-		if (!tx.to) return false;
-		const target =
-			typeof filter.to === "string" ? hexToBytes(filter.to) : filter.to;
-		if (!bytesEqual(tx.to, target)) return false;
+	if (filter.to && (!tx.to || !bytesEqual(tx.to, toFilterBytes(filter.to)))) {
+		return false;
 	}
-
 	if (filter.methodId) {
-		const target =
-			typeof filter.methodId === "string"
-				? hexToBytes(filter.methodId)
-				: filter.methodId;
-		if (
-			tx.input.length < target.length ||
-			!bytesEqual(tx.input, target, target.length)
-		) {
-			return false;
-		}
+		const target = toFilterBytes(filter.methodId);
+		if (!bytesEqual(tx.input, target, target.length)) return false;
 	}
-
 	if (filter.minValue !== undefined && tx.value < filter.minValue) return false;
 	if (filter.maxValue !== undefined && tx.value > filter.maxValue) return false;
-
 	return true;
 }

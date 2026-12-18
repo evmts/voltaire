@@ -150,6 +150,36 @@ export class WebSocketProvider implements Provider {
 		}
 	}
 
+	private handleSubscriptionMessage(params: {
+		subscription: string;
+		result: unknown;
+	}): void {
+		if (
+			params.subscription === "chain_changed" &&
+			typeof params.result === "string"
+		) {
+			this.emit("chainChanged", params.result);
+			return;
+		}
+		if (
+			params.subscription === "accounts_changed" &&
+			Array.isArray(params.result)
+		) {
+			this.emit("accountsChanged", params.result as string[]);
+			return;
+		}
+		this.emit("message", { type: "eth_subscription", data: params });
+		const callbacks = this.subscriptions.get(params.subscription);
+		if (!callbacks) return;
+		for (const sub of callbacks) {
+			try {
+				sub.push(params.result);
+			} catch {
+				// Isolate throwing listener
+			}
+		}
+	}
+
 	/**
 	 * Parse and dispatch an incoming WebSocket message safely.
 	 */
@@ -164,37 +194,9 @@ export class WebSocketProvider implements Provider {
 		}
 
 		if (message.method === "eth_subscription" && message.params) {
-			if (
-				message.params.subscription === "chain_changed" &&
-				typeof message.params.result === "string"
-			) {
-				this.emit("chainChanged", message.params.result);
-				return;
-			}
-			if (
-				message.params.subscription === "accounts_changed" &&
-				Array.isArray(message.params.result)
-			) {
-				this.emit("accountsChanged", message.params.result as string[]);
-				return;
-			}
-			this.emit("message", {
-				type: "eth_subscription",
-				data: message.params,
-			});
-			const callbacks = this.subscriptions.get(message.params.subscription);
-			if (callbacks) {
-				for (const sub of callbacks) {
-					try {
-						sub.push(message.params.result);
-					} catch {
-						// Isolate throwing listener
-					}
-				}
-			}
+			this.handleSubscriptionMessage(message.params);
 			return;
 		}
-
 		if (
 			message.method === "chainChanged" &&
 			typeof message.params === "string"
@@ -206,7 +208,6 @@ export class WebSocketProvider implements Provider {
 			this.emit("accountsChanged", message.params as string[]);
 			return;
 		}
-
 		if (message.id !== undefined) {
 			const callback = this.pending.get(message.id);
 			if (callback) {

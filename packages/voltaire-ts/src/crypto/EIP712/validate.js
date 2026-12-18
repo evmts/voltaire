@@ -248,6 +248,25 @@ function validateStructData(fields, data, types) {
 }
 
 /**
+ * Validate all type definitions in the EIP-712 types map.
+ * @param {import('./EIP712Type.js').TypeDefinitions} types
+ */
+function validateTypesMap(types) {
+	for (const typeName of Object.keys(types)) {
+		validateStructName(typeName);
+		const fields = types[typeName];
+		if (!Array.isArray(fields)) {
+			throw new Eip712Error(`Type "${typeName}" definition must be an array`, {
+				context: { typeName },
+			});
+		}
+		for (const field of fields) {
+			validateFieldType(field.type, types);
+		}
+	}
+}
+
+/**
  * Validate typed data structure against EIP-712 specification.
  *
  * Checks domain, types, primaryType, and message structure.
@@ -272,18 +291,7 @@ export function validate(typedData) {
 		throw new Eip712Error("Typed data must define types");
 	}
 
-	for (const typeName of Object.keys(types)) {
-		validateStructName(typeName);
-		const fields = types[typeName];
-		if (!Array.isArray(fields)) {
-			throw new Eip712Error(`Type "${typeName}" definition must be an array`, {
-				context: { typeName },
-			});
-		}
-		for (const field of fields) {
-			validateFieldType(field.type, types);
-		}
-	}
+	validateTypesMap(types);
 
 	if (types.EIP712Domain && domain !== undefined) {
 		if (!domain || typeof domain !== "object") {

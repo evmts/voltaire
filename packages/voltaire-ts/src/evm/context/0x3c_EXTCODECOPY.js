@@ -19,6 +19,24 @@ function copyGasCost(size) {
 }
 
 /**
+ * Copy `len` bytes from `code[offset..]` into `frame` memory at `dest`, zero-padding past end.
+ * @param {import("../Frame/FrameType.js").BrandedFrame} frame
+ * @param {Uint8Array} code
+ * @param {number} dest
+ * @param {bigint} offset
+ * @param {number} len
+ */
+function copyCodeWithZeroPad(frame, code, dest, offset, len) {
+	const srcBeyond = offset >= BigInt(code.length);
+	const srcOff = srcBeyond ? code.length : Number(offset);
+	for (let i = 0; i < len; i++) {
+		const srcIdx = srcOff + i;
+		const byte = !srcBeyond && srcIdx < code.length ? (code[srcIdx] ?? 0) : 0;
+		writeMemory(frame, dest + i, byte);
+	}
+}
+
+/**
  * EXTCODECOPY opcode (0x3c) - Copy an account's code to memory
  *
  * Stack: [address, destOffset, offset, size] => []
@@ -66,18 +84,7 @@ export function extcodecopy(frame, host) {
 
 	const alignedSize = Math.ceil(endBytes / 32) * 32;
 	if (alignedSize > frame.memorySize) frame.memorySize = alignedSize;
-
-	const code = host.getCode(addr);
-	const srcBeyond = offset >= BigInt(code.length);
-	const srcOff = srcBeyond ? code.length : Number(offset);
-	for (let i = 0; i < len; i++) {
-		const srcIdx = srcOff + i;
-		const byte =
-			!srcBeyond && srcIdx < code.length
-				? /** @type {number} */ (code[srcIdx])
-				: 0;
-		writeMemory(frame, dest + i, byte);
-	}
+	copyCodeWithZeroPad(frame, host.getCode(addr), dest, offset, len);
 
 	frame.pc += 1;
 	return null;

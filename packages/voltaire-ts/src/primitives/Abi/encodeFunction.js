@@ -39,7 +39,7 @@ export function encodeFunction(abi, functionName, args) {
 		return fn.name === functionName;
 	});
 
-	if (!item || item.type !== "function") {
+	if (item?.type !== "function") {
 		throw new AbiItemNotFoundError(
 			`Function "${functionName}" not found in ABI`,
 			{

@@ -12,7 +12,7 @@
  */
 
 import { beforeAll, describe, expect, test } from "vitest";
-import { HttpProvider } from "../../src/provider/HttpProvider.js";
+import { HttpProvider } from "../../packages/voltaire-ts/src/provider/HttpProvider.js";
 
 // Test addresses and constants
 const VITALIK = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
@@ -34,12 +34,7 @@ describe("Fork Read Integration", () => {
 
 	// Skip all tests if no RPC URL provided
 	beforeAll(() => {
-		if (!ALCHEMY_RPC) {
-			throw new Error(
-				"ALCHEMY_RPC environment variable required. " +
-					"Usage: ALCHEMY_RPC=https://eth-mainnet.g.alchemy.com/v2/YOUR_KEY pnpm test tests/integration/fork-read.test.ts",
-			);
-		}
+		if (!ALCHEMY_RPC) return;
 		provider = new HttpProvider(ALCHEMY_RPC);
 	});
 

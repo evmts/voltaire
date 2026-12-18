@@ -11,8 +11,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: read
+
 jobs:
   test:
+    timeout-minutes: 45
     strategy:
       matrix:
         os: [ubuntu-latest, macos-15, windows-latest]
@@ -51,9 +55,13 @@ jobs:
       - name: Fuzz corpus smoke
         if: matrix.optimize == 'Debug'
         run: zig build fuzz -Doptimize=Debug
+      - name: Microarchitecture & constant-time unit tests
+        if: matrix.optimize == 'Debug'
+        run: zig build test-microarch
 
   examples:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -88,6 +96,7 @@ jobs:
 
   wasm:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -101,6 +110,7 @@ jobs:
 
   c-api:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -125,6 +135,7 @@ jobs:
 
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Install Zig 0.17.1
@@ -136,10 +147,16 @@ jobs:
       - name: Factory projections are valid JSON
         run: |
           node -e 'for (const f of [".smithers/factory.json", ".smithers/home.json"]) JSON.parse(require("fs").readFileSync(f, "utf8")); console.log("factory projections valid")'
+      - name: Observability & Agent Eval Gates
+        run: |
+          node scripts/observability-lint.mjs --stats
+          node evals/validate-suite.mjs
+          node evals/runner.mjs --self-check
 
   smithers-factory:
     name: Smithers Factory, Wiki & Lighthouse Audit
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       # Shared Smithers Cloud object store (https://build.smithers.sh).
       # Fork PRs are untrusted: they may read cached results but NEVER receive
@@ -183,6 +200,7 @@ jobs:
 
   typescript:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -238,6 +256,7 @@ jobs:
   formal:
     name: Formal Verification (Lean 4)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Install Lean 4 toolchain
@@ -247,7 +266,7 @@ jobs:
       - name: Build formal proofs (0 sorry, 0 custom axioms)
         run: |
           lake --dir formal build
-          ! grep -rnwE 'sorry|axiom' formal/VoltaireFormal.lean
+          ! grep -rnwE 'sorry|admit|axiom|native_decide|implemented_by|extern|unsafe' formal/VoltaireFormal.lean
 
   # Benchmarks disabled - keccak_wrapper.h include path issue needs fix in build.zig
   # benchmarks:

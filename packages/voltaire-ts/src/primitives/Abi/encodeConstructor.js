@@ -33,7 +33,7 @@ export function encodeConstructor(abi, args) {
 			item.type === "constructor",
 	);
 
-	if (!item || item.type !== "constructor") {
+	if (item?.type !== "constructor") {
 		throw new AbiItemNotFoundError("Constructor not found in ABI", {
 			value: "constructor",
 			expected: "valid constructor item in ABI",

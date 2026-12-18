@@ -24,6 +24,44 @@ import { Blake2Error, Blake2InvalidInputLengthError } from "./errors.js";
 import { readU64LE, writeU64LE } from "./u64.js";
 
 /**
+ * Read `count` little-endian u64 words from `input` starting at `offset`.
+ * @param {Uint8Array} input
+ * @param {number} offset
+ * @param {number} count
+ * @returns {bigint[]}
+ */
+function readU64Words(input, offset, count) {
+	/** @type {bigint[]} */
+	const words = new Array(count);
+	for (let i = 0; i < count; i++) {
+		words[i] = readU64LE(input, offset + i * 8);
+	}
+	return words;
+}
+
+/**
+ * Initialize BLAKE2b 16-word working state from state vector, counters, and final flag.
+ * @param {bigint[]} h
+ * @param {Uint8Array} input
+ * @param {number} finalByte
+ * @returns {bigint[]}
+ */
+function initWorkVector(h, input, finalByte) {
+	/** @type {bigint[]} */
+	const v = new Array(16);
+	for (let i = 0; i < 8; i++) {
+		v[i] = h[i] ?? 0n;
+		v[i + 8] = IV[i] ?? 0n;
+	}
+	v[12] = (v[12] ?? 0n) ^ readU64LE(input, 196);
+	v[13] = (v[13] ?? 0n) ^ readU64LE(input, 204);
+	if (finalByte === 1) {
+		v[14] = ~(v[14] ?? 0n) & MASK_64;
+	}
+	return v;
+}
+
+/**
  * BLAKE2b F compression function (EIP-152 format)
  *
  * @param {Uint8Array} input - 213-byte input in EIP-152 format
@@ -54,25 +92,9 @@ export function compress(input) {
 			(input[3] ?? 0)) >>>
 		0;
 
-	/** @type {bigint[]} */
-	const h = new Array(8);
-	for (let i = 0; i < 8; i++) h[i] = readU64LE(input, 4 + i * 8);
-
-	/** @type {bigint[]} */
-	const m = new Array(16);
-	for (let i = 0; i < 16; i++) m[i] = readU64LE(input, 68 + i * 8);
-
-	/** @type {bigint[]} */
-	const v = new Array(16);
-	for (let i = 0; i < 8; i++) {
-		v[i] = /** @type {bigint} */ (h[i]);
-		v[i + 8] = /** @type {bigint} */ (IV[i]);
-	}
-	v[12] = /** @type {bigint} */ (v[12]) ^ readU64LE(input, 196);
-	v[13] = /** @type {bigint} */ (v[13]) ^ readU64LE(input, 204);
-	if (finalByte === 1) {
-		v[14] = ~(/** @type {bigint} */ (v[14])) & MASK_64;
-	}
+	const h = readU64Words(input, 4, 8);
+	const m = readU64Words(input, 68, 16);
+	const v = initWorkVector(h, input, finalByte);
 
 	for (let round = 0; round < rounds; round++) {
 		blake2bRound(v, m, round);

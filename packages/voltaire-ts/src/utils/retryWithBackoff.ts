@@ -96,16 +96,21 @@ function calculateDelay(
  * );
  * ```
  */
+function canRetryAttempt(
+	error: unknown,
+	attempt: number,
+	config: typeof DEFAULT_RETRY_OPTIONS & RetryOptions,
+): boolean {
+	if (config.signal?.aborted) return false;
+	if (attempt >= config.maxRetries) return false;
+	return !config.shouldRetry || config.shouldRetry(error, attempt);
+}
+
 export async function retryWithBackoff<T>(
 	fn: () => Promise<T>,
 	options: RetryOptions = {},
 ): Promise<T> {
-	// Merge with defaults
-	const config = {
-		...DEFAULT_RETRY_OPTIONS,
-		...options,
-	};
-
+	const config = { ...DEFAULT_RETRY_OPTIONS, ...options };
 	if (!Number.isInteger(config.maxRetries) || config.maxRetries < 0) {
 		throw new RangeError(
 			`maxRetries must be an integer >= 0, got ${config.maxRetries}`,
@@ -113,44 +118,18 @@ export async function retryWithBackoff<T>(
 	}
 
 	let lastError: unknown;
-
 	for (let attempt = 0; attempt <= config.maxRetries; attempt++) {
-		if (config.signal?.aborted) {
-			throw new Error("Operation aborted");
-		}
+		if (config.signal?.aborted) throw new Error("Operation aborted");
 		try {
 			return await fn();
 		} catch (error) {
 			lastError = error;
-
-			if (config.signal?.aborted) {
-				throw error;
-			}
-
-			// Check if we should retry this error
-			if (config.shouldRetry && !config.shouldRetry(error, attempt)) {
-				throw error;
-			}
-
-			// Don't retry if we've exhausted all attempts
-			if (attempt >= config.maxRetries) {
-				throw error;
-			}
-
-			// Calculate delay for next attempt
+			if (!canRetryAttempt(error, attempt, config)) throw error;
 			const delay = calculateDelay(attempt, config);
-
-			// Notify about retry
-			if (config.onRetry) {
-				config.onRetry(error, attempt + 1, delay);
-			}
-
-			// Wait before retrying
+			config.onRetry?.(error, attempt + 1, delay);
 			await sleep(delay, config.signal);
 		}
 	}
-
-	// Should never reach here, but TypeScript needs it
 	throw lastError;
 }
 

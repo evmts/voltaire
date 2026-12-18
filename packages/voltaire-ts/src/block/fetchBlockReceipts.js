@@ -121,6 +121,57 @@ async function fetchReceiptsFallback(
 }
 
 /**
+ * Sleep with AbortSignal mapped to BlockStreamAbortedError.
+ * @param {number} ms
+ * @param {AbortSignal} [signal]
+ */
+async function sleepAbortable(ms, signal) {
+	try {
+		await sleep(ms, signal);
+	} catch {
+		throw new BlockStreamAbortedError();
+	}
+}
+
+/**
+ * Attempt eth_getBlockReceipts with retries; returns null when unsupported.
+ * @param {*} provider
+ * @param {string} blockHash
+ * @param {number} maxAttempts
+ * @param {number} initialDelay
+ * @param {number} maxDelay
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<any[] | null>}
+ */
+async function tryFetchBlockReceiptsRpc(
+	provider,
+	blockHash,
+	maxAttempts,
+	initialDelay,
+	maxDelay,
+	signal,
+) {
+	let delay = initialDelay;
+	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+		if (signal?.aborted) throw new BlockStreamAbortedError();
+		try {
+			const receipts = await /** @type {any} */ (provider).request({
+				method: "eth_getBlockReceipts",
+				params: [blockHash],
+			});
+			return receipts ?? [];
+		} catch (error) {
+			if (signal?.aborted) throw new BlockStreamAbortedError();
+			if (isUnsupportedMethodError(error)) return null;
+			if (attempt >= maxAttempts) throw error;
+			await sleepAbortable(delay, signal);
+			delay = Math.min(delay * 2, maxDelay);
+		}
+	}
+	return null;
+}
+
+/**
  * Create a fetchBlockReceipts function with memoized eth_getBlockReceipts support state
  * @param {*} provider - EIP-1193 provider
  * @returns {(block: *, retryOptions?: RetryOptions, signal?: AbortSignal) => Promise<any[]>}
@@ -144,32 +195,16 @@ export function createFetchBlockReceipts(provider) {
 		const maxDelay = retryOptions?.maxDelay ?? DEFAULT_MAX_DELAY;
 
 		if (isBlockReceiptsSupported) {
-			let attempt = 0;
-			let delay = initialDelay;
-			while (true) {
-				if (signal?.aborted) throw new BlockStreamAbortedError();
-				try {
-					const receipts = await /** @type {any} */ (provider).request({
-						method: "eth_getBlockReceipts",
-						params: [block.hash],
-					});
-					return receipts ?? [];
-				} catch (error) {
-					if (signal?.aborted) throw new BlockStreamAbortedError();
-					if (isUnsupportedMethodError(error)) {
-						isBlockReceiptsSupported = false;
-						break;
-					}
-					attempt++;
-					if (attempt >= maxAttempts) throw error;
-					try {
-						await sleep(delay, signal);
-					} catch {
-						throw new BlockStreamAbortedError();
-					}
-					delay = Math.min(delay * 2, maxDelay);
-				}
-			}
+			const rpcReceipts = await tryFetchBlockReceiptsRpc(
+				provider,
+				block.hash,
+				maxAttempts,
+				initialDelay,
+				maxDelay,
+				signal,
+			);
+			if (rpcReceipts !== null) return rpcReceipts;
+			isBlockReceiptsSupported = false;
 		}
 
 		const transactions = block.body?.transactions ?? block.transactions ?? [];

@@ -611,7 +611,7 @@ describe("Siwe.validate", () => {
 	});
 });
 
-describe("Siwe.validate", () => {
+describe("Siwe.validate public wrapper", () => {
 	it("validates message using public wrapper", () => {
 		const message = createBasicMessage();
 		const result = Siwe.validate(message);

@@ -40,114 +40,92 @@ function parseStrictRfc3339(value) {
 }
 
 /**
- * Validate required string fields & reject CRLF/LF field-smuggling characters.
+ * @param {import('./SiweMessageType.js').ValidationError['type']} type
+ * @param {string} message
+ * @returns {import('./SiweMessageType.js').ValidationResult}
+ */
+function invalid(type, message) {
+	return { valid: false, error: { type, message } };
+}
+
+/**
+ * Validate required SIWE identity fields.
  * @param {import('./SiweMessageType.js').SiweMessageType} message
  * @returns {import('./SiweMessageType.js').ValidationResult | null}
  */
-function validateFields(message) {
+function validateCoreFields(message) {
 	if (
 		!message.domain ||
 		message.domain.length === 0 ||
 		SINGLE_LINE_CONTROL_REGEX.test(message.domain)
 	) {
-		return {
-			valid: false,
-			error: { type: "invalid_domain", message: "Domain is required" },
-		};
+		return invalid("invalid_domain", "Domain is required");
 	}
-
 	if (
-		!message.address ||
 		!(message.address instanceof Uint8Array) ||
 		message.address.length !== 20
 	) {
-		return {
-			valid: false,
-			error: {
-				type: "invalid_address",
-				message: "Invalid Ethereum address format",
-			},
-		};
+		return invalid("invalid_address", "Invalid Ethereum address format");
 	}
-
 	if (!message.uri || SINGLE_LINE_CONTROL_REGEX.test(message.uri)) {
-		return {
-			valid: false,
-			error: { type: "invalid_uri", message: "URI is required" },
-		};
+		return invalid("invalid_uri", "URI is required");
 	}
-
 	if (message.version !== "1") {
-		return {
-			valid: false,
-			error: {
-				type: "invalid_version",
-				message: `Invalid version: expected "1", got "${message.version}"`,
-			},
-		};
+		return invalid(
+			"invalid_version",
+			`Invalid version: expected "1", got "${message.version}"`,
+		);
 	}
-
 	if (!Number.isSafeInteger(message.chainId) || message.chainId < 1) {
-		return {
-			valid: false,
-			error: {
-				type: "invalid_chain_id",
-				message: "Chain ID must be a positive integer",
-			},
-		};
+		return invalid("invalid_chain_id", "Chain ID must be a positive integer");
 	}
-
 	if (!message.nonce || !NONCE_ALNUM_REGEX.test(message.nonce)) {
-		return {
-			valid: false,
-			error: {
-				type: "invalid_nonce",
-				message: "Nonce must be at least 8 characters (alphanumeric)",
-			},
-		};
+		return invalid(
+			"invalid_nonce",
+			"Nonce must be at least 8 characters (alphanumeric)",
+		);
 	}
+	return null;
+}
 
+/**
+ * Validate optional SIWE text fields against CRLF/LF field-smuggling.
+ * @param {import('./SiweMessageType.js').SiweMessageType} message
+ * @returns {import('./SiweMessageType.js').ValidationResult | null}
+ */
+function validateOptionalFields(message) {
 	if (
 		message.statement !== undefined &&
 		(message.statement.includes("\r") || message.statement.includes("\n\n"))
 	) {
-		return {
-			valid: false,
-			error: {
-				type: "invalid_domain",
-				message: "Statement must not contain carriage returns or blank lines",
-			},
-		};
+		return invalid(
+			"invalid_domain",
+			"Statement must not contain carriage returns or blank lines",
+		);
 	}
-
 	if (
 		message.requestId !== undefined &&
 		SINGLE_LINE_CONTROL_REGEX.test(message.requestId)
 	) {
-		return {
-			valid: false,
-			error: {
-				type: "invalid_uri",
-				message: "Request ID must not contain line breaks",
-			},
-		};
+		return invalid("invalid_uri", "Request ID must not contain line breaks");
 	}
-
-	if (message.resources !== undefined) {
-		for (const resource of message.resources) {
-			if (SINGLE_LINE_CONTROL_REGEX.test(resource)) {
-				return {
-					valid: false,
-					error: {
-						type: "invalid_uri",
-						message: "Resources must not contain line breaks",
-					},
-				};
-			}
-		}
+	if (
+		message.resources?.some((resource) =>
+			SINGLE_LINE_CONTROL_REGEX.test(resource),
+		)
+	) {
+		return invalid("invalid_uri", "Resources must not contain line breaks");
 	}
-
 	return null;
+}
+
+/**
+ * Validate required string fields & reject CRLF/LF field-smuggling characters.
+ * @param {import('./SiweMessageType.js').SiweMessageType} message
+ * @returns {import('./SiweMessageType.js').ValidationResult | null}
+ */
+function validateFields(message) {
+	return validateCoreFields(message) ?? validateOptionalFields(message);
 }
 
 /**

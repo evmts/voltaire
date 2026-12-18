@@ -19,6 +19,36 @@ const PRE_LONDON_CLEAR_REFUND = 15000n;
 const ISTANBUL_SLOA_COST = 800n;
 
 /**
+ * Compute refund delta for a dirty storage slot update (EIP-2200 / EIP-3529).
+ * @param {bigint} originalValue
+ * @param {bigint} currentValue
+ * @param {bigint} newValue
+ * @param {bigint} clearRefund
+ * @param {bigint} warmCost
+ * @param {bigint} cleanResetCost
+ * @returns {bigint}
+ */
+function calculateDirtyRefund(
+	originalValue,
+	currentValue,
+	newValue,
+	clearRefund,
+	warmCost,
+	cleanResetCost,
+) {
+	let refundDelta = 0n;
+	if (originalValue !== 0n) {
+		if (currentValue === 0n) refundDelta -= clearRefund;
+		else if (newValue === 0n) refundDelta += clearRefund;
+	}
+	if (originalValue === newValue) {
+		refundDelta +=
+			originalValue === 0n ? SstoreSet - warmCost : cleanResetCost - warmCost;
+	}
+	return refundDelta;
+}
+
+/**
  * Compute EIP-2200 / EIP-2929 / EIP-3529 SSTORE gas cost and refund delta without mutating frame.
  * @param {bigint} originalValue
  * @param {bigint} currentValue
@@ -39,41 +69,60 @@ function calculateSstoreGasAndRefund(
 	const clearRefund = isLondonPlus ? SstoreRefund : PRE_LONDON_CLEAR_REFUND;
 	const warmCost = isBerlinPlus ? WarmStorageRead : ISTANBUL_SLOA_COST;
 	const cleanResetCost = isBerlinPlus ? SstoreReset - ColdSload : SstoreReset;
-
-	let gasCost = isBerlinPlus && isCold ? ColdSload : 0n;
-	let refundDelta = 0n;
+	const coldCost = isBerlinPlus && isCold ? ColdSload : 0n;
 
 	if (currentValue === newValue) {
-		gasCost += warmCost;
-		return { gasCost, refundDelta };
+		return { gasCost: coldCost + warmCost, refundDelta: 0n };
 	}
 
 	if (originalValue === currentValue) {
 		if (originalValue === 0n) {
-			gasCost += SstoreSet;
-		} else {
-			gasCost += cleanResetCost;
-			if (newValue === 0n) {
-				refundDelta += clearRefund;
-			}
+			return { gasCost: coldCost + SstoreSet, refundDelta: 0n };
 		}
-		return { gasCost, refundDelta };
+		return {
+			gasCost: coldCost + cleanResetCost,
+			refundDelta: newValue === 0n ? clearRefund : 0n,
+		};
 	}
 
-	// Dirty slot: already modified earlier in this transaction
-	gasCost += warmCost;
-	if (originalValue !== 0n) {
-		if (currentValue === 0n) {
-			refundDelta -= clearRefund;
-		} else if (newValue === 0n) {
-			refundDelta += clearRefund;
-		}
+	return {
+		gasCost: coldCost + warmCost,
+		refundDelta: calculateDirtyRefund(
+			originalValue,
+			currentValue,
+			newValue,
+			clearRefund,
+			warmCost,
+			cleanResetCost,
+		),
+	};
+}
+
+/**
+ * Record slot warming, original value snapshot, and refund counter after gas succeeds.
+ * @param {import("../../Frame/FrameType.js").BrandedFrame} frame
+ * @param {string} storageKey
+ * @param {bigint} currentValue
+ * @param {boolean} hasOriginal
+ * @param {bigint} refundDelta
+ */
+function commitSstoreTracking(
+	frame,
+	storageKey,
+	currentValue,
+	hasOriginal,
+	refundDelta,
+) {
+	frame.accessedStorageKeys = frame.accessedStorageKeys ?? new Map();
+	frame.accessedStorageKeys.set(storageKey, true);
+	frame.storageOriginalValues = frame.storageOriginalValues ?? new Map();
+	if (!hasOriginal) {
+		frame.storageOriginalValues.set(storageKey, currentValue);
 	}
-	if (originalValue === newValue) {
-		refundDelta +=
-			originalValue === 0n ? SstoreSet - warmCost : cleanResetCost - warmCost;
+	if (refundDelta !== 0n) {
+		const nextRefund = (frame.gasRefunds ?? 0n) + refundDelta;
+		frame.gasRefunds = nextRefund > 0n ? nextRefund : 0n;
 	}
-	return { gasCost, refundDelta };
 }
 
 /**
@@ -84,23 +133,20 @@ function calculateSstoreGasAndRefund(
  * @returns {import("../../Frame/FrameType.js").EvmError | null} Error if any
  */
 export function sstore(frame, host) {
-	if (frame.isStatic) {
-		return { type: "WriteProtection" };
-	}
+	if (frame.isStatic) return { type: "WriteProtection" };
 
 	const keyResult = Frame.popStack(frame);
 	if (keyResult.error) return keyResult.error;
-	const key = keyResult.value;
-
 	const valueResult = Frame.popStack(frame);
 	if (valueResult.error) return valueResult.error;
-	const value = valueResult.value;
 
 	const requiresSentry = !frame.hardfork || isAtLeast(frame.hardfork, ISTANBUL);
 	if (requiresSentry && frame.gasRemaining <= SstoreSentry) {
 		return { type: "OutOfGas" };
 	}
 
+	const key = keyResult.value;
+	const value = valueResult.value;
 	const currentValue = host.getStorage(frame.address, key);
 	const storageKey = getStorageMapKey(frame.address, key);
 	const isCold = !(frame.accessedStorageKeys?.has(storageKey) ?? false);
@@ -116,28 +162,16 @@ export function sstore(frame, host) {
 		isCold,
 		frame.hardfork,
 	);
-
-	// Charge gas BEFORE mutating any frame tracking or storage state
 	const gasError = Frame.consumeGas(frame, gasCost);
 	if (gasError) return gasError;
 
-	if (!frame.accessedStorageKeys) {
-		frame.accessedStorageKeys = new Map();
-	}
-	frame.accessedStorageKeys.set(storageKey, true);
-
-	if (!frame.storageOriginalValues) {
-		frame.storageOriginalValues = new Map();
-	}
-	if (!hasOriginal) {
-		frame.storageOriginalValues.set(storageKey, currentValue);
-	}
-
-	if (refundDelta !== 0n) {
-		const nextRefund = (frame.gasRefunds ?? 0n) + refundDelta;
-		frame.gasRefunds = nextRefund > 0n ? nextRefund : 0n;
-	}
-
+	commitSstoreTracking(
+		frame,
+		storageKey,
+		currentValue,
+		hasOriginal,
+		refundDelta,
+	);
 	host.setStorage(frame.address, key, value);
 	frame.pc += 1;
 	return null;

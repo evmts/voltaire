@@ -45,6 +45,52 @@ function markSeen(seen, key) {
  */
 
 /**
+ * Validate positive safe-integer chunk sizes.
+ * @param {number} chunkSize
+ * @param {number} minChunkSize
+ */
+function validateChunkSizes(chunkSize, minChunkSize) {
+	if (
+		![chunkSize, minChunkSize].every((n) => Number.isSafeInteger(n) && n > 0)
+	) {
+		throw new RangeError("Chunk sizes must be positive safe integers");
+	}
+}
+
+/**
+ * Increase adaptive chunk size after enough consecutive successes.
+ * @param {number} chunkSize
+ * @param {number} maxChunkSize
+ * @param {number} successStreak
+ */
+function nextChunkOnSuccess(chunkSize, maxChunkSize, successStreak) {
+	if (successStreak < SUCCESS_STREAK_THRESHOLD) {
+		return { chunkSize, successStreak };
+	}
+	return {
+		chunkSize: Math.min(
+			Math.floor(chunkSize * CHUNK_INCREASE_FACTOR),
+			maxChunkSize,
+		),
+		successStreak: 0,
+	};
+}
+
+/**
+ * Yield deduplicated decoded logs for one backfill chunk.
+ * @param {any[]} logs
+ * @param {Set<string>} seen
+ * @param {BackfillContext} context
+ * @param {{ chainHead: bigint; fromBlock: bigint; toBlock: bigint }} metadata
+ */
+function* yieldUniqueLogs(logs, seen, context, metadata) {
+	for (const log of logs) {
+		if (markSeen(seen, context.getLogKey(log))) continue;
+		yield { log: context.decodeLog(log), metadata };
+	}
+}
+
+/**
  * Backfill historical events within a block range using dynamic chunking.
  *
  * @template {import('../primitives/Abi/event/EventType.js').EventType} TEvent
@@ -54,17 +100,13 @@ function markSeen(seen, key) {
  * @returns {AsyncGenerator<import('./EventStreamType.js').EventStreamResult<TEvent>>}
  */
 export async function* backfillEvents(context, backfillOptions, knownHead) {
-	const { provider, addressHex, topicsHex, decodeLog, getLogKey } = context;
+	const { provider, addressHex, topicsHex } = context;
 	const { fromBlock, toBlock, signal, retry } = backfillOptions;
 	if (signal?.aborted) throw new EventStreamAbortedError();
 
 	let chunkSize = backfillOptions.chunkSize ?? DEFAULT_CHUNK_SIZE;
 	const minChunkSize = backfillOptions.minChunkSize ?? DEFAULT_MIN_CHUNK_SIZE;
-	if (
-		![chunkSize, minChunkSize].every((n) => Number.isSafeInteger(n) && n > 0)
-	) {
-		throw new RangeError("Chunk sizes must be positive safe integers");
-	}
+	validateChunkSizes(chunkSize, minChunkSize);
 	const maxChunkSize = Math.min(chunkSize * 2, Number.MAX_SAFE_INTEGER);
 	/** @type {Set<string>} */
 	const seen = new Set();
@@ -95,33 +137,24 @@ export async function* backfillEvents(context, backfillOptions, knownHead) {
 		);
 
 		if (shouldReduceChunk) {
+			const span = Number(currentTo - currentFrom + 1n);
 			chunkSize = Math.max(
-				Math.floor(
-					Number(currentTo - currentFrom + 1n) * CHUNK_DECREASE_FACTOR,
-				),
+				Math.floor(span * CHUNK_DECREASE_FACTOR),
 				minChunkSize,
 			);
 			successStreak = 0;
 			continue;
 		}
 
-		successStreak++;
-		if (successStreak >= SUCCESS_STREAK_THRESHOLD) {
-			chunkSize = Math.min(
-				Math.floor(chunkSize * CHUNK_INCREASE_FACTOR),
-				maxChunkSize,
-			);
-			successStreak = 0;
-		}
+		const next = nextChunkOnSuccess(chunkSize, maxChunkSize, successStreak + 1);
+		chunkSize = next.chunkSize;
+		successStreak = next.successStreak;
 
-		for (const log of logs) {
-			if (markSeen(seen, getLogKey(log))) continue;
-			yield {
-				log: decodeLog(log),
-				metadata: { chainHead, fromBlock: currentFrom, toBlock: currentTo },
-			};
-		}
-
+		yield* yieldUniqueLogs(logs, seen, context, {
+			chainHead,
+			fromBlock: currentFrom,
+			toBlock: currentTo,
+		});
 		currentFrom = currentTo + 1n;
 	}
 }

@@ -43,7 +43,7 @@
     "prepublishOnly": "pnpm run build:wasm",
     "test": "cd ../.. && zig build test",
     "format": "cd ../.. && zig fmt build.zig packages/voltaire-zig/src packages/voltaire-zig/lib packages/voltaire-zig/examples",
-    "format:check": "echo 'Zig formatting checked in lint job'",
+    "format:check": "cd ../.. && zig fmt --check build.zig packages/voltaire-zig/src packages/voltaire-zig/lib packages/voltaire-zig/examples",
     "bench": "cd ../.. && zig build bench -Dwith-benches=true"
   }
 }
