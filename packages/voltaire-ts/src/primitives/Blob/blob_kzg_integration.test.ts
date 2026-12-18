@@ -246,9 +246,12 @@ describe.skipIf(!hasNativeKzg)(
 			it("should verify blob validation enforces field element constraints", () => {
 				const blob = new Uint8Array(SIZE);
 
-				// Set invalid field element (high byte non-zero)
-				blob[0] = 0x01;
+				// Values < BLS_MODULUS (0x73eda753...) are valid per EIP-4844
+				blob[0] = 0x72;
+				expect(() => KZG.validateBlob(blob)).not.toThrow();
 
+				// Values >= BLS_MODULUS must be rejected
+				blob[0] = 0x74;
 				expect(() => KZG.validateBlob(blob)).toThrow();
 			});
 
