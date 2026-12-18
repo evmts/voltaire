@@ -179,7 +179,7 @@
         Connect Wallet
       </button>
       {#if $wallet.error}
-        <p class="error">{$wallet.error}</p>
+        <p class="error" role="alert">{$wallet.error}</p>
       {/if}
     {/if}
   </section>
@@ -231,7 +231,7 @@
           {/if}
 
           {#if error}
-            <p class="error">{error}</p>
+            <p class="error" role="alert">{error}</p>
           {/if}
         </div>
       {/if}
@@ -302,7 +302,8 @@
   main {
     max-width: 640px;
     margin: 0 auto;
-    padding: 2rem;
+    padding: clamp(1rem, 4vw, 2rem);
+    overflow-wrap: anywhere;
   }
 
   h1 {
@@ -318,7 +319,7 @@
   }
 
   .subtitle {
-    color: #888;
+    color: #acacb4;
     margin: 0.5rem 0 2rem;
   }
 
@@ -347,13 +348,15 @@
   }
 
   .info-row {
+    flex-wrap: wrap;
+    gap: 0.5rem;
     display: flex;
     justify-content: space-between;
     align-items: center;
   }
 
   .label {
-    color: #888;
+    color: #acacb4;
   }
 
   .value {
@@ -367,7 +370,7 @@
     font-size: 1rem;
     font-weight: 500;
     cursor: pointer;
-    transition: all 0.2s;
+    transition: background-color 0.2s;
   }
 
   button:disabled {
@@ -376,7 +379,7 @@
   }
 
   button.primary {
-    background: #6366f1;
+    background: #5145cd;
     color: white;
   }
 
@@ -394,6 +397,7 @@
   }
 
   .button-group {
+    flex-wrap: wrap;
     display: flex;
     gap: 1rem;
     margin-top: 1rem;
@@ -430,7 +434,7 @@
   }
 
   .address {
-    color: #888;
+    color: #acacb4;
     font-size: 0.85rem;
     margin: 0;
   }
@@ -447,7 +451,7 @@
   }
 
   .count-label {
-    color: #888;
+    color: #acacb4;
   }
 
   .count-value {
@@ -457,7 +461,7 @@
   }
 
   .tx-hash {
-    color: #888;
+    color: #acacb4;
     font-size: 0.85rem;
     margin-top: 1rem;
   }
@@ -502,7 +506,7 @@
   }
 
   .arg-key {
-    color: #888;
+    color: #acacb4;
   }
 
   .arg-value {
@@ -520,5 +524,14 @@
     border-radius: 4px;
     font-family: "SF Mono", Monaco, monospace;
     font-size: 0.9em;
+  }
+
+  button:focus-visible, a:focus-visible {
+    outline: 2px solid #a8b5ff;
+    outline-offset: 3px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    button { transition: none; }
   }
 </style>

@@ -518,7 +518,7 @@ async function init(): Promise<void> {
 
 	// Initialize file tree
 	const fileTreeEl = document.getElementById("file-tree") ?? document.body;
-	new FileTree(fileTreeEl, fileTree, (file) => {
+	const exampleTree = new FileTree(fileTreeEl, fileTree, (file) => {
 		handleFileSelect(file);
 		// Close mobile menu on file select
 		closeMobileMenu();
@@ -533,22 +533,41 @@ async function init(): Promise<void> {
 	mobileHeader.className = "mobile-file-tree-header";
 	mobileHeader.innerHTML = `
 		<h3>Examples</h3>
-		<button class="mobile-file-tree-close" title="Close">×</button>
+		<button class="mobile-file-tree-close" type="button" aria-label="Close file menu">×</button>
 	`;
 	fileTreeEl.insertBefore(mobileHeader, fileTreeEl.firstChild);
 
 	function openMobileMenu(): void {
 		fileTreeEl.classList.add("mobile-open");
 		mobileOverlay?.classList.add("visible");
+		mobileMenuToggle?.setAttribute("aria-expanded", "true");
+		setPanelsInert(true);
+		mobileCloseBtn?.focus();
 	}
 
 	function closeMobileMenu(): void {
+		if (!fileTreeEl.classList.contains("mobile-open")) return;
 		fileTreeEl.classList.remove("mobile-open");
 		mobileOverlay?.classList.remove("visible");
+		mobileMenuToggle?.setAttribute("aria-expanded", "false");
+		setPanelsInert(false);
+		mobileMenuToggle?.focus();
 	}
 
 	// Close button in mobile header
-	const mobileCloseBtn = mobileHeader.querySelector(".mobile-file-tree-close");
+	const mobileCloseBtn = mobileHeader.querySelector<HTMLButtonElement>(".mobile-file-tree-close");
+
+	function setPanelsInert(inert: boolean): void {
+		for (const panel of document.querySelectorAll<HTMLElement>("#editor-container, #console")) {
+			panel.inert = inert;
+		}
+	}
+
+	fileTreeEl.addEventListener("keydown", (event) => {
+		if (event.key === "Escape") closeMobileMenu();
+	});
+	window.matchMedia("(max-width: 768px)").addEventListener("change", closeMobileMenu);
+
 	if (mobileCloseBtn) {
 		mobileCloseBtn.addEventListener("click", closeMobileMenu);
 	}
@@ -573,6 +592,7 @@ async function init(): Promise<void> {
 		? findFileByPath(fileTree, examplePath)
 		: fileTree[0]?.children?.[0] ?? null;
 	if (initialFile) {
+		exampleTree.setActiveFile(initialFile.path);
 		handleFileSelect(initialFile);
 	}
 

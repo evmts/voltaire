@@ -35,19 +35,23 @@ export class FileTree {
 			const folderWrapper = document.createElement("div");
 
 			// Folder header
-			const folder = document.createElement("div");
+			const folder = document.createElement("button");
+			folder.type = "button";
+			folder.setAttribute("aria-expanded", "true");
 			folder.className = "file-tree-folder expanded";
-			folder.innerHTML = `<span class="file-tree-folder-icon"></span>${node.name}`;
+			const icon = document.createElement("span");
+			icon.className = "file-tree-folder-icon";
+			icon.setAttribute("aria-hidden", "true");
+			folder.append(icon, node.name);
 
 			const childrenContainer = document.createElement("div");
 			childrenContainer.className = "file-tree-children";
 
 			folder.addEventListener("click", (e) => {
 				e.stopPropagation();
-				folder.classList.toggle("expanded");
-				childrenContainer.style.display = folder.classList.contains("expanded")
-					? "block"
-					: "none";
+				const expanded = folder.classList.toggle("expanded");
+				folder.setAttribute("aria-expanded", String(expanded));
+				childrenContainer.hidden = !expanded;
 			});
 
 			node.children.forEach((child) => {
@@ -59,7 +63,8 @@ export class FileTree {
 			parent.appendChild(folderWrapper);
 		} else {
 			// File
-			const file = document.createElement("div");
+			const file = document.createElement("button");
+			file.type = "button";
 			file.className = "file-tree-file";
 			file.textContent = node.name;
 			file.dataset.path = node.path;
@@ -77,13 +82,15 @@ export class FileTree {
 		}
 	}
 
-	private setActiveFile(path: string): void {
+	setActiveFile(path: string): void {
 		this.activeFile = path;
 		this.container.querySelectorAll(".file-tree-file").forEach((el) => {
 			if ((el as HTMLElement).dataset.path === path) {
 				el.classList.add("active");
+				el.setAttribute("aria-current", "true");
 			} else {
 				el.classList.remove("active");
+				el.removeAttribute("aria-current");
 			}
 		});
 	}

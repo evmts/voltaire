@@ -14,7 +14,8 @@
 /* Homepage critical styles - prevent layout shift */
 .voltaire-hero {
   text-align: center;
-  padding: 3rem 2rem 6rem;
+  padding: clamp(2rem, 6vw, 3rem) clamp(1rem, 4vw, 2rem) clamp(2.5rem, 9vw, 6rem);
+  overflow-wrap: anywhere;
   max-width: 1280px;
   margin: 0 auto;
 }
@@ -27,7 +28,8 @@
 }
 
 .voltaire-title {
-  font-size: clamp(3rem, 8vw, 6rem);
+  font-size: clamp(2.375rem, 8vw, 6rem);
+  text-wrap: balance;
   font-weight: 800;
   line-height: 1.1;
   margin-bottom: 1.5rem;
@@ -87,7 +89,7 @@
   border-radius: 8px;
   text-decoration: none;
   font-weight: 600;
-  background: linear-gradient(135deg, #E6A23C 0%, #A0522D 100%);
+  background: linear-gradient(135deg, #984B13 0%, #75391C 100%);
   color: white;
   transition: all 0.15s ease;
   border: none;
@@ -144,4 +146,19 @@
   border-radius: 12px 12px 0 0;
   overflow: hidden;
   position: relative;
+}
+
+:is(.voltaire-feature-card, .voltaire-btn-primary, .voltaire-btn-secondary):focus-visible {
+  outline: 3px solid #b76b1b;
+  outline-offset: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #tab-indicator, .voltaire-feature-card, .voltaire-btn-primary, .voltaire-btn-secondary {
+    transition: none;
+  }
+
+  .voltaire-feature-card:hover, .voltaire-btn-primary:hover, .voltaire-btn-secondary:hover {
+    transform: none;
+  }
 }

@@ -22,7 +22,7 @@
   <body>
     <div id="app">
       <div id="mobile-overlay" class="mobile-overlay"></div>
-      <div id="file-tree"></div>
+      <nav id="file-tree" aria-label="Examples"></nav>
       <div id="editor-container">
         <div id="editor-header">
           <div id="editor-tabs">
@@ -31,7 +31,7 @@
             <span id="last-saved-indicator" style="display: none; color: #888; margin-left: 12px; font-size: 12px;"></span>
           </div>
           <div id="editor-controls">
-            <button id="mobile-menu-toggle" class="mobile-menu-toggle" title="Open file menu">☰</button>
+            <button id="mobile-menu-toggle" type="button" aria-label="Open file menu" aria-controls="file-tree" aria-expanded="false" class="mobile-menu-toggle" title="Open file menu">☰</button>
             <div id="api-mode-toggle"></div>
             <span id="diff-indicator" style="display: none; color: #ffa500; margin-right: 8px; font-size: 12px;"></span>
             <span id="vim-status"></span>

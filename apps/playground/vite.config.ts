@@ -6,7 +6,7 @@ import {
 	readFileSync,
 	writeFileSync,
 } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 
@@ -195,6 +195,15 @@ function copyModernMonacoPlugin(): Plugin {
 				const content = readFileSync(tsSrc, "utf-8");
 				const esmContent = `${content}\nexport default ts;\nexport { ts };`;
 				writeFileSync(tsDest, esmContent);
+
+				// Module workers do not inherit the document's import map.
+				const worker = resolve(dest, "lsp/typescript/worker.mjs");
+				const tsUrl = relative(dirname(worker), tsDest).replaceAll("\\", "/");
+				const code = readFileSync(worker, "utf-8");
+				writeFileSync(
+					worker,
+					code.replace(/from ["']typescript["']/g, `from "${tsUrl}"`),
+				);
 			}
 		},
 	};

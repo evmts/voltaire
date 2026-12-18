@@ -80,10 +80,14 @@ export class ApiModeToggle {
 
 		const buttonGroup = document.createElement("div");
 		buttonGroup.className = "api-mode-buttons";
+		buttonGroup.setAttribute("role", "group");
+		buttonGroup.setAttribute("aria-label", "API mode");
 
 		for (const { mode, label, tooltip } of modes) {
 			const button = document.createElement("button");
 			button.className = `api-mode-btn${this.mode === mode ? " active" : ""}`;
+			button.type = "button";
+			button.setAttribute("aria-pressed", String(this.mode === mode));
 			button.textContent = label;
 			button.title = tooltip;
 			button.dataset.mode = mode;
@@ -113,6 +117,7 @@ export class ApiModeToggle {
 		// Update button states
 		for (const [m, button] of this.buttons) {
 			button.classList.toggle("active", m === mode);
+			button.setAttribute("aria-pressed", String(m === mode));
 		}
 
 		this.onChange?.(mode);
