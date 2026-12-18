@@ -50,6 +50,11 @@ pub const BlockStore = struct {
     /// Orphan blocks (no known parent)
     orphans: std.AutoHashMap(Hash.Hash, void),
 
+    /// Cached highest canonical block number paired with the map count at which
+    /// it was recorded (auto-invalidated if callers mutate `canonical_chain` directly).
+    cached_head: ?u64 = null,
+    cached_head_count: usize = 0,
+
     pub fn init(allocator: std.mem.Allocator) !BlockStore {
         return .{
             .allocator = allocator,
@@ -69,6 +74,11 @@ pub const BlockStore = struct {
     /// Get block by hash (checks both canonical and orphans)
     pub fn getBlock(self: *BlockStore, block_hash: Hash.Hash) ?Block.Block {
         return self.blocks.get(block_hash);
+    }
+
+    /// Borrow pointer to stored block by hash without copying the Block struct.
+    pub fn getBlockPtr(self: *const BlockStore, block_hash: Hash.Hash) ?*const Block.Block {
+        return self.blocks.getPtr(block_hash);
     }
 
     /// Get block by number (canonical chain only)
@@ -115,14 +125,15 @@ pub const BlockStore = struct {
         // Store block
         try self.blocks.put(block_hash, block);
 
-        // If not orphan, check for orphan resolution
-        if (!self.orphans.contains(block_hash)) {
+        // If not orphan, check for orphan resolution (skip when no orphans exist)
+        if (self.orphans.count() > 0 and !self.orphans.contains(block_hash)) {
             try self.resolveOrphans(block_hash);
         }
     }
 
     /// Resolve orphans that now have a known parent
     fn resolveOrphans(self: *BlockStore, parent_hash: Hash.Hash) !void {
+        if (self.orphans.count() == 0) return;
         var orphans_to_remove = std.ArrayList(Hash.Hash).empty;
         defer orphans_to_remove.deinit(self.allocator);
 
@@ -141,7 +152,9 @@ pub const BlockStore = struct {
         }
     }
 
-    /// Set canonical head (makes block and ancestors canonical)
+    /// Set canonical head (makes block and ancestors canonical).
+    /// Stops at the first ancestor already canonical at its height, making
+    /// sequential appends O(1) instead of O(chain_height).
     pub fn setCanonicalHead(self: *BlockStore, head_hash: Hash.Hash) !void {
         const head_block = self.blocks.get(head_hash) orelse return error.BlockNotFound;
 
@@ -150,11 +163,14 @@ pub const BlockStore = struct {
             return error.CannotSetOrphanAsHead;
         }
 
-        // Walk back and mark chain as canonical
+        // Walk back and mark chain as canonical until hitting an already-canonical ancestor
         var current_hash = head_hash;
         var current_number = head_block.header.number;
 
         while (true) {
+            if (self.canonical_chain.get(current_number)) |existing| {
+                if (std.mem.eql(u8, &existing, &current_hash)) break;
+            }
             const block = self.blocks.get(current_hash) orelse break;
 
             // Set as canonical
@@ -167,10 +183,29 @@ pub const BlockStore = struct {
             current_hash = block.header.parent_hash;
             current_number -= 1;
         }
+
+        if (self.cached_head) |prev| {
+            if (head_block.header.number >= prev and self.cached_head_count <= self.canonical_chain.count()) {
+                self.cached_head = head_block.header.number;
+                self.cached_head_count = self.canonical_chain.count();
+            } else {
+                self.cached_head = null;
+            }
+        } else if (self.canonical_chain.count() == head_block.header.number + 1) {
+            self.cached_head = head_block.header.number;
+            self.cached_head_count = self.canonical_chain.count();
+        }
     }
 
     /// Get current head block number
     pub fn getHeadBlockNumber(self: *BlockStore) ?u64 {
+        const count = self.canonical_chain.count();
+        if (count == 0) return null;
+        if (self.cached_head) |h| {
+            if (self.cached_head_count == count and self.canonical_chain.contains(h)) {
+                return h;
+            }
+        }
         var max_number: ?u64 = null;
         var it = self.canonical_chain.keyIterator();
         while (it.next()) |number| {
@@ -178,6 +213,8 @@ pub const BlockStore = struct {
                 max_number = number.*;
             }
         }
+        self.cached_head = max_number;
+        self.cached_head_count = count;
         return max_number;
     }
 

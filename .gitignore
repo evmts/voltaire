@@ -269,3 +269,6 @@ tevm-monorepo/
 # Lean 4 / Lake
 formal/.lake/
 verify/lean/.lake/
+
+# Zig package cache
+/zig-pkg/

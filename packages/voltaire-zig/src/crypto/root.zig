@@ -111,6 +111,7 @@ pub const Eip712 = @import("eip712.zig");
 pub const CpuFeatures = @import("cpu_features.zig");
 pub const SHA256_Accel = @import("sha256_accel.zig");
 pub const Keccak256_Accel = @import("keccak256_accel.zig");
+pub const keccak_arm64 = @import("keccak_arm64.zig");
 pub const keccak_asm = @import("keccak_asm.zig");
 
 // Rust FFI wrappers (src/crypto/bn254_wrapper.rs, keccak_wrapper.rs) are linked

@@ -58,6 +58,9 @@ pub const isZero = hash.isZero;
 pub const equal = hash.equal;
 pub const keccak256 = hash.keccak256;
 pub const keccak256Empty = hash.keccak256Empty;
+
+/// Hash two independent messages in parallel on ARMv8.2 with FEAT_SHA3.
+pub const keccak256x2 = @import("keccak_arm64.zig").hash2x;
 pub const eip191HashMessage = hash.eip191HashMessage;
 pub const selectorFromSignature = hash.selectorFromSignature;
 pub const compare = hash.compare;

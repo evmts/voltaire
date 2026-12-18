@@ -26,6 +26,22 @@ const std = @import("std");
 /// Re-export from c_kzg module to avoid duplicate embedding
 pub const data = @import("c_kzg").embedded_trusted_setup;
 
+/// Compact binary ceremony setup (399,456 bytes: Lagrange G1, monomial G2, monomial G1).
+pub const binary_data = @import("c_kzg").embedded_trusted_setup_bin;
+
+pub const EXPECTED_BINARY_SHA256: [32]u8 = .{
+    0x60, 0x8a, 0xc7, 0x20, 0xba, 0x55, 0xfc, 0x77, 0xf6, 0x5d, 0x15, 0x53, 0x91, 0x02, 0x0f, 0xc5,
+    0xb0, 0x50, 0x1d, 0xb2, 0x66, 0xa3, 0xe3, 0x60, 0xe7, 0x34, 0xd6, 0xc0, 0xdb, 0x0d, 0xfa, 0xe3,
+};
+
+pub fn verifyBinaryIntegrity() TrustedSetupError!void {
+    var computed_hash: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(binary_data, &computed_hash, .{});
+    if (!@import("constant_time.zig").eql(&computed_hash, &EXPECTED_BINARY_SHA256)) {
+        return error.IntegrityCheckFailed;
+    }
+}
+
 /// Known-good SHA256 hash of the trusted setup data
 /// This hash is from the official Ethereum KZG Ceremony trusted setup
 /// Hash: d39b9f2d047cc9dca2de58f264b6a09448ccd34db967881a6713eacacf0f26b7
@@ -107,6 +123,31 @@ test "trusted setup embedded" {
 
     // Should start with the expected header format
     try testing.expect(std.mem.startsWith(u8, data, "4096\n65\n"));
+}
+
+test "compact trusted setup SHA256 integrity verification" {
+    try std.testing.expectEqual(@as(usize, 399_456), binary_data.len);
+    try verifyBinaryIntegrity();
+}
+
+test "binary and text trusted setups produce the same commitment and proof" {
+    const c_kzg = @import("c_kzg");
+    var blob: c_kzg.Blob = @splat(0);
+    blob[c_kzg.BYTES_PER_FIELD_ELEMENT - 1] = 1;
+
+    const commitment, const proof = text: {
+        try c_kzg.loadTrustedSetupFromText(data, 0);
+        defer c_kzg.freeTrustedSetup() catch unreachable;
+
+        const commitment = try c_kzg.blobToKZGCommitment(&blob);
+        break :text .{ commitment, try c_kzg.computeBlobKZGProof(&blob, &commitment) };
+    };
+
+    try c_kzg.loadEmbeddedTrustedSetup(0);
+    defer c_kzg.freeTrustedSetup() catch unreachable;
+    try std.testing.expectEqual(commitment, try c_kzg.blobToKZGCommitment(&blob));
+    try std.testing.expectEqual(proof, try c_kzg.computeBlobKZGProof(&blob, &commitment));
+    try std.testing.expect(try c_kzg.verifyBlobKZGProof(&blob, &commitment, &proof));
 }
 
 test "trusted setup SHA256 integrity verification" {
