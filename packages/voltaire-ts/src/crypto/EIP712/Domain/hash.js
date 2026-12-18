@@ -1,4 +1,16 @@
+import { toBytes as hexToBytes } from "../../../primitives/Hex/toBytes.js";
 import { Eip712InvalidDomainError } from "../errors.js";
+
+/**
+ * Canonical EIP-712 domain field order per EIP-712 spec
+ */
+const CANONICAL_DOMAIN_ORDER = [
+	"name",
+	"version",
+	"chainId",
+	"verifyingContract",
+	"salt",
+];
 
 /**
  * All possible EIP-712 domain fields
@@ -176,6 +188,56 @@ function validateDomainField(field, value) {
 }
 
 /**
+ * Normalize a validated domain value into the representation expected by encodeValue.
+ * @param {string} key
+ * @param {unknown} value
+ * @returns {import('../EIP712Type.js').MessageValue}
+ */
+function normalizeDomainValue(key, value) {
+	if (key === "chainId" && value instanceof Uint8Array) {
+		let acc = 0n;
+		for (let i = 0; i < value.length; i++) {
+			acc = (acc << 8n) | BigInt(value[i] ?? 0);
+		}
+		return acc;
+	}
+	if (
+		(key === "verifyingContract" || key === "salt") &&
+		typeof value === "string"
+	) {
+		const expectedLen = key === "verifyingContract" ? 20 : 32;
+		/** @type {Uint8Array} */
+		let bytes;
+		try {
+			bytes = hexToBytes(
+				/** @type {import('../../../primitives/Hex/HexType.js').HexType} */ (
+					value
+				),
+			);
+		} catch {
+			throwInvalidDomain(
+				`Invalid domain field: '${key}' must be a valid ${expectedLen}-byte hex string`,
+				{ field: key, value, expectedLength: expectedLen },
+			);
+			throw new Error("unreachable");
+		}
+		if (bytes.length !== expectedLen) {
+			throwInvalidDomain(
+				`Invalid domain field: '${key}' must be ${expectedLen} bytes, got ${bytes.length} bytes`,
+				{
+					field: key,
+					value,
+					expectedLength: expectedLen,
+					actualLength: bytes.length,
+				},
+			);
+		}
+		return /** @type {import('../EIP712Type.js').MessageValue} */ (bytes);
+	}
+	return /** @type {import('../EIP712Type.js').MessageValue} */ (value);
+}
+
+/**
  * Factory: Hash EIP-712 domain separator.
  *
  * Only includes fields that are defined in the domain object.
@@ -188,33 +250,30 @@ function validateDomainField(field, value) {
  * @returns {(domain: import('../EIP712Type.js').Domain) => import('../../../primitives/Hash/index.js').HashType} Function that hashes domain
  * @throws {Eip712InvalidDomainError} If domain field has invalid type
  * @throws {Eip712TypeNotFoundError} If domain type encoding fails
- * @example
- * ```javascript
- * import { Hash as HashDomain } from './crypto/EIP712/Domain/hash.js';
- * import { HashStruct } from '../hashStruct.js';
- * import { hash as keccak256 } from '../../Keccak256/hash.js';
- * const hashStruct = HashStruct({ keccak256, encodeData });
- * const hashDomain = HashDomain({ hashStruct });
- * const domain = { name: 'MyApp', version: '1', chainId: 1n };
- * const domainHash = hashDomain(domain);
- * ```
  */
 export function Hash({ hashStruct }) {
 	return function hash(domain) {
-		// Filter domain to only included fields
-		/** @type {Record<string, any>} */
+		const record = /** @type {Record<string, unknown>} */ (
+			/** @type {unknown} */ (domain)
+		);
+		// Validate all defined keys (rejecting unknown domain fields)
+		for (const key of Object.keys(record)) {
+			const value = record[key];
+			if (value !== undefined) {
+				validateDomainField(key, value);
+			}
+		}
+
+		// Build EIP712Domain type & values in canonical EIP-712 order
+		/** @type {Record<string, import('../EIP712Type.js').MessageValue>} */
 		const filteredDomain = {};
 		/** @type {Array<{name: string, type: string}>} */
 		const domainFields = [];
 
-		// Build type definition with only present fields
-		for (const key of Object.keys(domain)) {
-			const value = /** @type {Record<string, any>} */ (domain)[key];
+		for (const key of CANONICAL_DOMAIN_ORDER) {
+			const value = record[key];
 			if (value !== undefined) {
-				// Validate field type
-				validateDomainField(key, value);
-
-				filteredDomain[key] = value;
+				filteredDomain[key] = normalizeDomainValue(key, value);
 				const fieldDef = DOMAIN_FIELD_TYPES[key];
 				if (fieldDef) {
 					domainFields.push(fieldDef);
@@ -227,10 +286,6 @@ export function Hash({ hashStruct }) {
 			EIP712Domain: domainFields,
 		};
 
-		return hashStruct(
-			"EIP712Domain",
-			/** @type {import('../EIP712Type.js').Message} */ (filteredDomain),
-			domainTypes,
-		);
+		return hashStruct("EIP712Domain", filteredDomain, domainTypes);
 	};
 }

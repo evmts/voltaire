@@ -10,6 +10,8 @@
 
 import { bls12_381 } from "@noble/curves/bls12-381.js";
 import { SignatureError } from "./errors.js";
+import * as G1 from "./G1/index.js";
+import * as G2 from "./G2/index.js";
 
 // Ethereum consensus uses "short signatures" scheme
 const bls = bls12_381.shortSignatures;
@@ -76,26 +78,39 @@ export function verify(signature, message, publicKey) {
  */
 export function verifyPoint(signaturePoint, messagePoint, publicKeyPoint) {
 	try {
-		// Convert our types to noble's format
+		if (
+			G2.isZero(signaturePoint) ||
+			G2.isZero(messagePoint) ||
+			G1.isZero(publicKeyPoint)
+		) {
+			return false;
+		}
+		// Normalize projective points to affine before converting to noble points
+		const sigAff = G2.toAffine(signaturePoint);
+		const msgAff = G2.toAffine(messagePoint);
+		const pkAff = G1.toAffine(publicKeyPoint);
+
 		const sig = bls12_381.G2.Point.fromAffine({
-			x: { c0: signaturePoint.x.c0, c1: signaturePoint.x.c1 },
-			y: { c0: signaturePoint.y.c0, c1: signaturePoint.y.c1 },
+			x: { c0: sigAff.x.c0, c1: sigAff.x.c1 },
+			y: { c0: sigAff.y.c0, c1: sigAff.y.c1 },
 		});
+		sig.assertValidity();
 
 		const msg = bls12_381.G2.Point.fromAffine({
-			x: { c0: messagePoint.x.c0, c1: messagePoint.x.c1 },
-			y: { c0: messagePoint.y.c0, c1: messagePoint.y.c1 },
+			x: { c0: msgAff.x.c0, c1: msgAff.x.c1 },
+			y: { c0: msgAff.y.c0, c1: msgAff.y.c1 },
 		});
+		msg.assertValidity();
 
 		const pk = bls12_381.G1.Point.fromAffine({
-			x: publicKeyPoint.x,
-			y: publicKeyPoint.y,
+			x: pkAff.x,
+			y: pkAff.y,
 		});
+		pk.assertValidity();
 
 		const g1 = bls12_381.G1.Point.BASE;
 
 		// Pairing check: e(pk, msg) == e(g1, sig)
-		// Equivalent to: e(pk, msg) * e(-g1, sig) == 1
 		const lhs = bls12_381.pairing(pk, msg);
 		const rhs = bls12_381.pairing(g1, sig);
 

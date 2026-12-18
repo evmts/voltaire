@@ -60,8 +60,12 @@ export function ecdh(privateKey, publicKey) {
 		fullPublicKey.set(publicKey, 1);
 
 		const shared = secp256k1.getSharedSecret(privateKey, fullPublicKey, false);
-		// Return x-coordinate only (standard ECDH) - skip 0x04 prefix, take next 32 bytes
-		return shared.slice(1, 33);
+		try {
+			// Return x-coordinate only (standard ECDH) - skip 0x04 prefix, take next 32 bytes
+			return shared.slice(1, 33);
+		} finally {
+			shared.fill(0);
+		}
 	} catch (error) {
 		throw new Secp256k1Error(`ECDH failed: ${error}`, {
 			code: -32000,

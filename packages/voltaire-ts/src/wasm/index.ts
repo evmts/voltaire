@@ -262,6 +262,16 @@ function decodeHexStrict(hex: string, docsPath: string): Uint8Array {
 
 function decodeHexSimple(hex: string): Uint8Array {
 	const normalized = hex.startsWith("0x") ? hex.slice(2) : hex;
+	if (normalized.length % 2 !== 0) {
+		throw new InvalidLengthError(
+			`Invalid hex string length: expected even length, got ${normalized.length}`,
+			{
+				code: -32602,
+				value: hex,
+				expected: "even-length hex string",
+			},
+		);
+	}
 	const bytes = new Uint8Array(normalized.length / 2);
 	for (let i = 0; i < bytes.length; i++) {
 		bytes[i] = parseHexByte(normalized, i * 2);
@@ -270,6 +280,9 @@ function decodeHexSimple(hex: string): Uint8Array {
 }
 
 function nonceToBytes(nonce: bigint): Uint8Array {
+	if (nonce < 0n) {
+		throw new RangeError(`Nonce cannot be negative, got ${nonce}`);
+	}
 	if (nonce === 0n) return new Uint8Array(0);
 	const hex = nonce.toString(16);
 	const padded = hex.length % 2 ? `0${hex}` : hex;
@@ -342,7 +355,10 @@ function keccakContractAddress(sender: Uint8Array, nonce: bigint): Uint8Array {
 			docsPath: "/crypto/keccak256/contract-address#error-handling",
 		});
 	}
-	if (nonce >= 0n && nonce <= MAX_U64) {
+	if (nonce < 0n) {
+		throw new RangeError(`Nonce cannot be negative, got ${nonce}`);
+	}
+	if (nonce <= MAX_U64) {
 		loader.ensureWasmLoaded();
 		return loader.calculateCreateAddress(sender, nonce);
 	}
@@ -601,6 +617,16 @@ function secp256k1Sign(
 	privateKey: PrivateKeyType,
 	options: { extraEntropy?: Uint8Array | boolean } = {},
 ): Secp256k1SignatureType {
+	if (messageHash.length !== 32) {
+		throw new CryptoError(
+			`Message hash must be exactly 32 bytes, got ${messageHash.length}`,
+			{
+				code: "INVALID_HASH_LENGTH",
+				context: { hashLength: messageHash.length, expected: 32 },
+				docsPath: "/crypto/secp256k1/sign#error-handling",
+			},
+		);
+	}
 	if (privateKey.length !== Secp256k1JS.PRIVATE_KEY_SIZE) {
 		throw new InvalidPrivateKeyError("Private key must be 32 bytes", {
 			code: "PRIVATE_KEY_INVALID_LENGTH",
@@ -653,16 +679,24 @@ function secp256k1Verify(
 			},
 		);
 	}
+	if (messageHash.length !== 32) {
+		throw new CryptoError(
+			`Message hash must be exactly 32 bytes, got ${messageHash.length}`,
+			{
+				code: "INVALID_HASH_LENGTH",
+				context: { hashLength: messageHash.length, expected: 32 },
+				docsPath: "/crypto/secp256k1/verify#error-handling",
+			},
+		);
+	}
 	validateSecpSigLengths(signature);
 	if (signature.v !== 27 && signature.v !== 28) {
 		return false;
 	}
-	loader.ensureWasmLoaded();
-	if (
-		!loader.secp256k1Verify(messageHash, signature.r, signature.s, publicKey)
-	) {
+	if (!loader.signatureIsCanonical(signature.r, signature.s)) {
 		return false;
 	}
+	loader.ensureWasmLoaded();
 	try {
 		const recovered = loader.secp256k1RecoverPubkey(
 			messageHash,
@@ -698,6 +732,16 @@ function secp256k1Recover(
 	signature: { r: Uint8Array; s: Uint8Array; v: number },
 	messageHash: HashType,
 ): Secp256k1PublicKeyType {
+	if (messageHash.length !== 32) {
+		throw new CryptoError(
+			`Message hash must be exactly 32 bytes, got ${messageHash.length}`,
+			{
+				code: "INVALID_HASH_LENGTH",
+				context: { hashLength: messageHash.length, expected: 32 },
+				docsPath: "/crypto/secp256k1/recover-public-key#error-handling",
+			},
+		);
+	}
 	validateSecpSigLengths(signature);
 	let ethV: number;
 	if (signature.v === 27 || signature.v === 28) {

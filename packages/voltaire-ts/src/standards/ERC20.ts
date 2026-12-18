@@ -1,7 +1,14 @@
 import type { AddressType } from "../primitives/Address/AddressType.js";
-import { encodeHexDigits } from "../primitives/Hex/encodeHexDigits.js";
-import { parseHexByte } from "../primitives/Hex/parseHexByte.js";
 import type { Uint256Type } from "../primitives/Uint/Uint256Type.js";
+import {
+	assertEventTopic,
+	decodeAbiString,
+	decodeAddressWord,
+	decodeBoolWord,
+	decodeUint256Word,
+	encodeAddressWord,
+	encodeUint256Word,
+} from "./abiHelpers.js";
 
 /**
  * ERC-20 Token Standard
@@ -59,10 +66,7 @@ export const EVENTS = {
  * Encode transfer(address,uint256) calldata
  */
 export function encodeTransfer(to: AddressType, amount: Uint256Type): string {
-	// Convert address (20 bytes) to hex and pad to 32 bytes
-	const toHex = encodeHexDigits(to).padStart(64, "0");
-	const amountHex = amount.toString(16).padStart(64, "0");
-	return `${SELECTORS.transfer}${toHex}${amountHex}`;
+	return `${SELECTORS.transfer}${encodeAddressWord(to)}${encodeUint256Word(amount)}`;
 }
 
 /**
@@ -72,10 +76,7 @@ export function encodeApprove(
 	spender: AddressType,
 	amount: Uint256Type,
 ): string {
-	// Convert address (20 bytes) to hex and pad to 32 bytes
-	const spenderHex = encodeHexDigits(spender).padStart(64, "0");
-	const amountHex = amount.toString(16).padStart(64, "0");
-	return `${SELECTORS.approve}${spenderHex}${amountHex}`;
+	return `${SELECTORS.approve}${encodeAddressWord(spender)}${encodeUint256Word(amount)}`;
 }
 
 /**
@@ -86,20 +87,14 @@ export function encodeTransferFrom(
 	to: AddressType,
 	amount: Uint256Type,
 ): string {
-	// Convert addresses (20 bytes each) to hex and pad to 32 bytes
-	const fromHex = encodeHexDigits(from).padStart(64, "0");
-	const toHex = encodeHexDigits(to).padStart(64, "0");
-	const amountHex = amount.toString(16).padStart(64, "0");
-	return `${SELECTORS.transferFrom}${fromHex}${toHex}${amountHex}`;
+	return `${SELECTORS.transferFrom}${encodeAddressWord(from)}${encodeAddressWord(to)}${encodeUint256Word(amount)}`;
 }
 
 /**
  * Encode balanceOf(address) calldata
  */
 export function encodeBalanceOf(account: AddressType): string {
-	// Convert address (20 bytes) to hex and pad to 32 bytes
-	const accountHex = encodeHexDigits(account).padStart(64, "0");
-	return `${SELECTORS.balanceOf}${accountHex}`;
+	return `${SELECTORS.balanceOf}${encodeAddressWord(account)}`;
 }
 
 /**
@@ -109,10 +104,7 @@ export function encodeAllowance(
 	owner: AddressType,
 	spender: AddressType,
 ): string {
-	// Convert addresses (20 bytes each) to hex and pad to 32 bytes
-	const ownerHex = encodeHexDigits(owner).padStart(64, "0");
-	const spenderHex = encodeHexDigits(spender).padStart(64, "0");
-	return `${SELECTORS.allowance}${ownerHex}${spenderHex}`;
+	return `${SELECTORS.allowance}${encodeAddressWord(owner)}${encodeAddressWord(spender)}`;
 }
 
 /**
@@ -147,7 +139,13 @@ export function encodeTotalSupply(): string {
  * Decode decimals return value (uint8)
  */
 export function decodeDecimals(data: string): number {
-	return Number(BigInt(data));
+	const value = decodeUint256Word(data, "decimals");
+	if (value > 255n) {
+		throw new Error(
+			`Invalid decimals value: expected uint8 (0..255), got ${value}`,
+		);
+	}
+	return Number(value);
 }
 
 /**
@@ -158,9 +156,7 @@ export function decodeTransferEvent(log: { topics: string[]; data: string }): {
 	to: string;
 	value: Uint256Type;
 } {
-	if (log.topics[0] !== EVENTS.Transfer) {
-		throw new Error("Not a Transfer event");
-	}
+	assertEventTopic(log.topics[0], EVENTS.Transfer, "Not a Transfer event");
 
 	// Topics: [event_sig, from, to]
 	const fromTopic = log.topics[1];
@@ -168,9 +164,9 @@ export function decodeTransferEvent(log: { topics: string[]; data: string }): {
 	if (!fromTopic || !toTopic) {
 		throw new Error("Missing Transfer event topics");
 	}
-	const from = `0x${fromTopic.slice(26)}`; // Remove padding
-	const to = `0x${toTopic.slice(26)}`; // Remove padding
-	const value = BigInt(log.data) as Uint256Type;
+	const from = decodeAddressWord(fromTopic, "Transfer.from");
+	const to = decodeAddressWord(toTopic, "Transfer.to");
+	const value = decodeUint256Word(log.data, "Transfer.value");
 
 	return { from, to, value };
 }
@@ -183,9 +179,7 @@ export function decodeApprovalEvent(log: { topics: string[]; data: string }): {
 	spender: string;
 	value: Uint256Type;
 } {
-	if (log.topics[0] !== EVENTS.Approval) {
-		throw new Error("Not an Approval event");
-	}
+	assertEventTopic(log.topics[0], EVENTS.Approval, "Not an Approval event");
 
 	// Topics: [event_sig, owner, spender]
 	const ownerTopic = log.topics[1];
@@ -193,9 +187,9 @@ export function decodeApprovalEvent(log: { topics: string[]; data: string }): {
 	if (!ownerTopic || !spenderTopic) {
 		throw new Error("Missing Approval event topics");
 	}
-	const owner = `0x${ownerTopic.slice(26)}`; // Remove padding
-	const spender = `0x${spenderTopic.slice(26)}`; // Remove padding
-	const value = BigInt(log.data) as Uint256Type;
+	const owner = decodeAddressWord(ownerTopic, "Approval.owner");
+	const spender = decodeAddressWord(spenderTopic, "Approval.spender");
+	const value = decodeUint256Word(log.data, "Approval.value");
 
 	return { owner, spender, value };
 }
@@ -204,42 +198,28 @@ export function decodeApprovalEvent(log: { topics: string[]; data: string }): {
  * Decode uint256 return value
  */
 export function decodeUint256(data: string): Uint256Type {
-	return BigInt(data) as Uint256Type;
+	return decodeUint256Word(data, "uint256");
 }
 
 /**
  * Decode address return value
  */
 export function decodeAddress(data: string): string {
-	// Remove 0x prefix and padding, keep last 40 chars (20 bytes)
-	return `0x${data.slice(-40)}`;
+	return decodeAddressWord(data, "address");
 }
 
 /**
  * Decode bool return value
  */
 export function decodeBool(data: string): boolean {
-	return BigInt(data) !== 0n;
+	return decodeBoolWord(data, "bool");
 }
 
 /**
  * Decode string return value
  */
 export function decodeString(data: string): string {
-	// ABI encoded string: offset (32 bytes) -> length (32 bytes) + UTF-8 data
-	const hex = data.startsWith("0x") ? data.slice(2) : data;
-	const offset = Number.parseInt(hex.slice(0, 64), 16);
-	const lengthStart = offset * 2;
-	const length = Number.parseInt(hex.slice(lengthStart, lengthStart + 64), 16);
-	const dataStart = lengthStart + 64;
-	const stringData = hex.slice(dataStart, dataStart + length * 2);
-
-	// Convert hex to UTF-8 string manually
-	const bytes = new Uint8Array(stringData.length / 2);
-	for (let i = 0; i < stringData.length; i += 2) {
-		bytes[i / 2] = parseHexByte(stringData, i);
-	}
-	return new TextDecoder().decode(bytes);
+	return decodeAbiString(data);
 }
 
 /**

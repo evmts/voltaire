@@ -12,6 +12,7 @@ import * as Hex from "../primitives/Hex/index.js";
 import * as Uint256 from "../primitives/Uint/index.js";
 import * as ERC20 from "./ERC20.js";
 import * as ERC165 from "./ERC165.js";
+import * as ERC721 from "./ERC721.js";
 import * as ERC1155 from "./ERC1155.js";
 
 /**
@@ -176,5 +177,86 @@ describe("Standards & Hardfork Deterministic Fuzz Suite", () => {
 		expect(Hardfork.fromString("paris")).toBe(MERGE);
 		expect(Hardfork.fromString("glamsterdam")).toBe(AMSTERDAM);
 		expect(Hardfork.fromString("hegota")).toBe(BOGOTA);
+	});
+
+	it("ERC-165 detectInterfaces rejects non-compliant fallback returning true for 0xffffffff", async () => {
+		const alwaysTrueProvider = {
+			request: async () =>
+				"0x0000000000000000000000000000000000000000000000000000000000000001",
+		};
+		expect(
+			await ERC165.detectInterfaces(
+				alwaysTrueProvider,
+				"0x1111111111111111111111111111111111111111",
+			),
+		).toEqual([]);
+
+		expect(() => ERC165.encodeSupportsInterface("0x1234")).toThrow();
+		expect(() => ERC165.encodeSupportsInterface("0xzzzzzzzz")).toThrow();
+		expect(() =>
+			ERC165.decodeSupportsInterface(
+				"0x0000000000000000000000000000000000000000000000000000000000000002",
+			),
+		).toThrow();
+		expect(() => ERC165.decodeSupportsInterface("0x01")).toThrow();
+	});
+
+	it("ERC-20 / ERC-721 / ERC-1155 enforce strict ABI words, ranges, and case-insensitive topics", () => {
+		const addr = Address.fromHex("0x1111111111111111111111111111111111111111");
+		// Negative / overflow uint256 encoding rejected
+		expect(() => ERC20.encodeTransfer(addr, -1n as never)).toThrow();
+		expect(() => ERC721.encodeOwnerOf((1n << 256n) as never)).toThrow();
+		expect(() => ERC1155.encodeURI(-5n as never)).toThrow();
+
+		// Case-insensitive event topic0 matching
+		const decoded20 = ERC20.decodeTransferEvent({
+			topics: [
+				ERC20.EVENTS.Transfer.toUpperCase(),
+				"0x0000000000000000000000001111111111111111111111111111111111111111",
+				"0x0000000000000000000000002222222222222222222222222222222222222222",
+			],
+			data: "0x000000000000000000000000000000000000000000000000000000000000000a",
+		});
+		expect(decoded20.value).toBe(10n);
+
+		// Dirty upper 12 bytes in address rejected
+		expect(() =>
+			ERC20.decodeAddress(
+				"0x0000000000000000000000011111111111111111111111111111111111111111",
+			),
+		).toThrow();
+		expect(() => ERC20.decodeAddress("0x1234")).toThrow();
+
+		// Decimals > 255 rejected
+		expect(() =>
+			ERC20.decodeDecimals(
+				"0x0000000000000000000000000000000000000000000000000000000000000100",
+			),
+		).toThrow();
+
+		// Malformed / truncated / huge-offset decodeString rejected
+		expect(() => ERC20.decodeString("0x")).toThrow();
+		expect(() =>
+			ERC20.decodeString(`0x${"ff".repeat(32)}${"00".repeat(32)}`),
+		).toThrow();
+		expect(() =>
+			ERC20.decodeString(
+				"0x0000000000000000000000000000000000000000000000000000000000000020" +
+					"00000000000000000000000000000000000000000000000000000000000000ff",
+			),
+		).toThrow();
+
+		// Truncated TransferSingle data rejected
+		expect(() =>
+			ERC1155.decodeTransferSingleEvent({
+				topics: [
+					ERC1155.EVENTS.TransferSingle,
+					"0x0000000000000000000000001111111111111111111111111111111111111111",
+					"0x0000000000000000000000002222222222222222222222222222222222222222",
+					"0x0000000000000000000000003333333333333333333333333333333333333333",
+				],
+				data: "0x0000000000000000000000000000000000000000000000000000000000000001",
+			}),
+		).toThrow();
 	});
 });

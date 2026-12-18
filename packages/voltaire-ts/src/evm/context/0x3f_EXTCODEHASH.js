@@ -5,6 +5,7 @@ import { popStack } from "../Frame/popStack.js";
 import { pushStack } from "../Frame/pushStack.js";
 import {
 	gasCostAccessAddress,
+	markAddressWarm,
 	supportsConstantinople,
 } from "./gasCostAccessAddress.js";
 
@@ -42,9 +43,10 @@ export function extcodehash(frame, host) {
 	const addr = fromNumber(addrU256);
 
 	// Calculate hardfork-aware gas cost with warm/cold tracking
-	const gasCost = gasCostAccessAddress(frame, addr);
+	const gasCost = gasCostAccessAddress(frame, addr, 400n);
 	const gasErr = consumeGas(frame, gasCost);
 	if (gasErr) return gasErr;
+	markAddressWarm(frame, addr);
 
 	// Get the code from the external address
 	const code = host.getCode(addr);

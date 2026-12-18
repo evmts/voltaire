@@ -1,5 +1,7 @@
 import { sha256 as nobleSha256 } from "@noble/hashes/sha2.js";
 
+const textEncoder = new TextEncoder();
+
 /**
  * Compute SHA256 hash of UTF-8 string
  *
@@ -16,9 +18,7 @@ import { sha256 as nobleSha256 } from "@noble/hashes/sha2.js";
  * ```
  */
 export function hashString(str) {
-	const encoder = new TextEncoder();
-	const data = encoder.encode(str);
 	return /** @type {import('./SHA256HashType.js').SHA256Hash} */ (
-		nobleSha256(data)
+		nobleSha256(textEncoder.encode(str))
 	);
 }

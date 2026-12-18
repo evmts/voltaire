@@ -2,14 +2,26 @@ import { readFile } from "node:fs/promises";
 import { blake2b as nobleBlake2b } from "@noble/hashes/blake2.js";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
+	accessListGasCost,
+	accessListGasSavings,
+	accessListIncludesAddress,
+	accessListIncludesStorageKey,
 	blake2b,
 	blake2Hash,
+	blobFromData,
+	blobToData,
+	bytecodeGetNextPc,
+	ed25519KeypairFromSeed,
+	ed25519Sign,
+	ed25519Verify,
 	getExports,
 	keccak256,
 	loadWasm,
 	p256DerivePublicKey,
 	p256Ecdh,
 	resetMemory,
+	secp256k1Sign,
+	x25519Scalarmult,
 } from "./loader.js";
 
 const WASM_PATH = new URL("../../wasm/primitives.wasm", import.meta.url);
@@ -108,6 +120,90 @@ describe("P256 input lengths", () => {
 		);
 		expect(() => p256Ecdh(new Uint8Array(32), new Uint8Array(65))).toThrow(
 			"P256 public key must be 64 bytes, got 65",
+		);
+	});
+});
+
+describe("WASM FFI export manifest & ABI correctness", () => {
+	beforeAll(async () => {
+		await loadWasm(WASM_PATH, true);
+	});
+
+	it("every non-optional exports.* call in loader.ts exists in primitives.wasm", async () => {
+		const [wasmBuf, loaderSrc] = await Promise.all([
+			bytesOf(WASM_PATH),
+			readFile(new URL("./loader.ts", import.meta.url), "utf8"),
+		]);
+		const mod = new WebAssembly.Module(wasmBuf);
+		const exported = new Set(
+			WebAssembly.Module.exports(mod).map((e) => e.name),
+		);
+		const called = new Set(
+			[...loaderSrc.matchAll(/exports\.([A-Za-z0-9_]+)\s*\(/g)].map(
+				(m) => m[1] ?? "",
+			),
+		);
+		// ed25519KeypairFromSeed is guarded with typeof === "function" fallback
+		called.delete("ed25519KeypairFromSeed");
+		const missing = [...called].filter((name) => !exported.has(name));
+		expect(missing).toEqual([]);
+	});
+
+	it("blobToData reads 32-bit wasm32 usize cleanly even after dirtying scratch", () => {
+		// Dirty scratch with 0xff bytes so any upper-32-bit read would blow up
+		keccak256(new Uint8Array(300_000).fill(0xff));
+		const payload = new TextEncoder().encode("eip-4844-blob-roundtrip");
+		const blob = blobFromData(payload);
+		expect(blobToData(blob)).toEqual(payload);
+		expect(() => blobToData(new Uint8Array(100))).toThrow(
+			"Blob must be 131072 bytes, got 100",
+		);
+	});
+
+	it("bytecodeGetNextPc returns JS number (not bigint)", () => {
+		const code = new Uint8Array([0x60, 0x01, 0x60, 0x02, 0x01]); // PUSH1 1 PUSH1 2 ADD
+		const next = bytecodeGetNextPc(code, 0);
+		expect(typeof next).toBe("number");
+		expect(next).toBe(2);
+		expect(bytecodeGetNextPc(code, 4)).toBe(5);
+		expect(bytecodeGetNextPc(code, 5)).toBeUndefined();
+	});
+
+	it("accessListGasCost/Savings/Includes work via struct ABI without missing-symbol crashes", () => {
+		const addr = new Uint8Array(20).fill(0x11);
+		const otherAddr = new Uint8Array(20).fill(0x22);
+		const key = new Uint8Array(32).fill(0x33);
+		const otherKey = new Uint8Array(32).fill(0x44);
+		const list = [{ address: addr, storageKeys: [key] }];
+
+		expect(accessListGasCost(list)).toBe(2400n + 1900n);
+		expect(accessListGasCost([])).toBe(0n);
+		expect(accessListGasSavings(list)).toBe(400n);
+		expect(accessListIncludesAddress(list, addr)).toBe(true);
+		expect(accessListIncludesAddress(list, otherAddr)).toBe(false);
+		expect(accessListIncludesStorageKey(list, addr, key)).toBe(true);
+		expect(accessListIncludesStorageKey(list, addr, otherKey)).toBe(false);
+	});
+
+	it("ed25519KeypairFromSeed produces a working keypair compatible with ed25519Sign/Verify", () => {
+		const seed = new Uint8Array(32).fill(0x2a);
+		const { secretKey, publicKey } = ed25519KeypairFromSeed(seed);
+		expect(secretKey.length).toBe(64);
+		expect(publicKey.length).toBe(32);
+		const msg = new TextEncoder().encode("ed25519-wasm-manifest");
+		const sig = ed25519Sign(msg, secretKey);
+		expect(ed25519Verify(msg, sig, publicKey)).toBe(true);
+	});
+
+	it("fixed-size crypto wrappers reject wrong input lengths before scratch write", () => {
+		expect(() => secp256k1Sign(new Uint8Array(31), new Uint8Array(32))).toThrow(
+			"Message hash must be 32 bytes, got 31",
+		);
+		expect(() =>
+			x25519Scalarmult(new Uint8Array(32), new Uint8Array(16)),
+		).toThrow("X25519 public key must be 32 bytes, got 16");
+		expect(() => ed25519Sign(new Uint8Array([1]), new Uint8Array(32))).toThrow(
+			"Ed25519 secret key must be 64 bytes, got 32",
 		);
 	});
 });

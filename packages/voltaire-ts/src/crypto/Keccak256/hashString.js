@@ -1,5 +1,7 @@
 import { hash } from "./hash.js";
 
+const textEncoder = new TextEncoder();
+
 /**
  * Hash string with Keccak-256
  *
@@ -17,6 +19,5 @@ import { hash } from "./hash.js";
  * ```
  */
 export function hashString(str) {
-	const encoder = new TextEncoder();
-	return hash(encoder.encode(str));
+	return hash(textEncoder.encode(str));
 }

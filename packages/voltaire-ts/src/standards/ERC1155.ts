@@ -1,6 +1,16 @@
 import type { AddressType } from "../primitives/Address/AddressType.js";
 import { encodeHexDigits } from "../primitives/Hex/encodeHexDigits.js";
 import type { Uint256Type } from "../primitives/Uint/Uint256Type.js";
+import {
+	assertEventTopic,
+	decodeAddressWord,
+	decodeBoolWord,
+	encodeAddressWord,
+	encodeUint256Word,
+	stripHexPrefix,
+} from "./abiHelpers.js";
+
+const HEX_128_RE = /^[0-9a-fA-F]{128}$/;
 
 /**
  * ERC-1155 Multi Token Standard
@@ -53,10 +63,7 @@ export const EVENTS = {
  * Encode balanceOf(address,uint256) calldata
  */
 export function encodeBalanceOf(account: AddressType, id: Uint256Type): string {
-	// Convert address (20 bytes) to hex and pad to 32 bytes
-	const accountHex = encodeHexDigits(account).padStart(64, "0");
-	const idHex = id.toString(16).padStart(64, "0");
-	return `${SELECTORS.balanceOf}${accountHex}${idHex}`;
+	return `${SELECTORS.balanceOf}${encodeAddressWord(account)}${encodeUint256Word(id)}`;
 }
 
 /**
@@ -66,10 +73,8 @@ export function encodeSetApprovalForAll(
 	operator: AddressType,
 	approved: boolean,
 ): string {
-	// Convert address (20 bytes) to hex and pad to 32 bytes
-	const operatorHex = encodeHexDigits(operator).padStart(64, "0");
 	const approvedHex = approved ? "1".padStart(64, "0") : "0".padStart(64, "0");
-	return `${SELECTORS.setApprovalForAll}${operatorHex}${approvedHex}`;
+	return `${SELECTORS.setApprovalForAll}${encodeAddressWord(operator)}${approvedHex}`;
 }
 
 /**
@@ -82,11 +87,10 @@ export function encodeSafeTransferFrom(
 	amount: Uint256Type,
 	data: Uint8Array = new Uint8Array(0),
 ): string {
-	// Convert addresses (20 bytes each) to hex and pad to 32 bytes
-	const fromHex = encodeHexDigits(from).padStart(64, "0");
-	const toHex = encodeHexDigits(to).padStart(64, "0");
-	const idHex = id.toString(16).padStart(64, "0");
-	const amountHex = amount.toString(16).padStart(64, "0");
+	const fromHex = encodeAddressWord(from);
+	const toHex = encodeAddressWord(to);
+	const idHex = encodeUint256Word(id);
+	const amountHex = encodeUint256Word(amount);
 
 	// Encode data as dynamic bytes (offset is a 32-byte word: 5 * 32 = 160 = 0xa0)
 	const dataOffset = "a0".padStart(64, "0");
@@ -106,10 +110,7 @@ export function encodeIsApprovedForAll(
 	account: AddressType,
 	operator: AddressType,
 ): string {
-	// Convert addresses (20 bytes each) to hex and pad to 32 bytes
-	const accountHex = encodeHexDigits(account).padStart(64, "0");
-	const operatorHex = encodeHexDigits(operator).padStart(64, "0");
-	return `${SELECTORS.isApprovedForAll}${accountHex}${operatorHex}`;
+	return `${SELECTORS.isApprovedForAll}${encodeAddressWord(account)}${encodeAddressWord(operator)}`;
 }
 
 /**
@@ -117,8 +118,7 @@ export function encodeIsApprovedForAll(
  */
 // biome-ignore lint/suspicious/noShadowRestrictedNames: Intentional API naming to match ERC-1155 uri() function
 export function encodeURI(id: Uint256Type): string {
-	const idHex = id.toString(16).padStart(64, "0");
-	return `${SELECTORS.uri}${idHex}`;
+	return `${SELECTORS.uri}${encodeUint256Word(id)}`;
 }
 
 /**
@@ -134,9 +134,11 @@ export function decodeTransferSingleEvent(log: {
 	id: Uint256Type;
 	value: Uint256Type;
 } {
-	if (log.topics[0] !== EVENTS.TransferSingle) {
-		throw new Error("Not a TransferSingle event");
-	}
+	assertEventTopic(
+		log.topics[0],
+		EVENTS.TransferSingle,
+		"Not a TransferSingle event",
+	);
 
 	// Topics: [event_sig, operator, from, to]
 	const operatorTopic = log.topics[1];
@@ -145,12 +147,17 @@ export function decodeTransferSingleEvent(log: {
 	if (!operatorTopic || !fromTopic || !toTopic) {
 		throw new Error("Missing TransferSingle event topics");
 	}
-	const operator = `0x${operatorTopic.slice(26)}`; // Remove padding
-	const from = `0x${fromTopic.slice(26)}`; // Remove padding
-	const to = `0x${toTopic.slice(26)}`; // Remove padding
+	const operator = decodeAddressWord(operatorTopic, "TransferSingle.operator");
+	const from = decodeAddressWord(fromTopic, "TransferSingle.from");
+	const to = decodeAddressWord(toTopic, "TransferSingle.to");
 
-	// Data: [id, value]
-	const dataHex = log.data.startsWith("0x") ? log.data.slice(2) : log.data;
+	// Data: [id (32 bytes), value (32 bytes)]
+	const dataHex = stripHexPrefix(log.data);
+	if (!HEX_128_RE.test(dataHex)) {
+		throw new Error(
+			`Invalid TransferSingle data: expected 64 bytes (128 hex chars), got ${dataHex.length}`,
+		);
+	}
 	const id = BigInt(`0x${dataHex.slice(0, 64)}`) as Uint256Type;
 	const value = BigInt(`0x${dataHex.slice(64, 128)}`) as Uint256Type;
 
@@ -168,9 +175,11 @@ export function decodeApprovalForAllEvent(log: {
 	operator: string;
 	approved: boolean;
 } {
-	if (log.topics[0] !== EVENTS.ApprovalForAll) {
-		throw new Error("Not an ApprovalForAll event");
-	}
+	assertEventTopic(
+		log.topics[0],
+		EVENTS.ApprovalForAll,
+		"Not an ApprovalForAll event",
+	);
 
 	// Topics: [event_sig, account, operator]
 	const accountTopic = log.topics[1];
@@ -178,9 +187,9 @@ export function decodeApprovalForAllEvent(log: {
 	if (!accountTopic || !operatorTopic) {
 		throw new Error("Missing ApprovalForAll event topics");
 	}
-	const account = `0x${accountTopic.slice(26)}`; // Remove padding
-	const operator = `0x${operatorTopic.slice(26)}`; // Remove padding
-	const approved = BigInt(log.data) !== 0n;
+	const account = decodeAddressWord(accountTopic, "ApprovalForAll.account");
+	const operator = decodeAddressWord(operatorTopic, "ApprovalForAll.operator");
+	const approved = decodeBoolWord(log.data, "ApprovalForAll.approved");
 
 	return { account, operator, approved };
 }

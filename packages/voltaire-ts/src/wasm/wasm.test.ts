@@ -217,7 +217,8 @@ describe("@tevm/voltaire/wasm — Real Zig WASM Execution Proofs", () => {
 		const sig = Secp256k1.sign(SAMPLE_HASH, SAMPLE_PRIVKEY);
 		expect(signSpy).toHaveBeenCalledTimes(1);
 		expect(Secp256k1.verify(sig, SAMPLE_HASH, pubKey)).toBe(true);
-		expect(verifySpy).toHaveBeenCalledTimes(1);
+		expect(recoverSpy).toHaveBeenCalledTimes(1);
+		expect(verifySpy).not.toHaveBeenCalled();
 		expect(Secp256k1JS.verify(sig, SAMPLE_HASH, pubKey)).toBe(true);
 
 		const recovered = Secp256k1.recoverPublicKey(sig, SAMPLE_HASH);

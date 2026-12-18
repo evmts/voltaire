@@ -42,6 +42,20 @@ export async function encrypt(privateKey, password, options = {}) {
 		} = options;
 		void includeAddress;
 
+		if (kdf !== "scrypt" && kdf !== "pbkdf2") {
+			throw new EncryptionError(`Unsupported KDF: ${kdf}`);
+		}
+		if (!(privateKey instanceof Uint8Array) || privateKey.length !== 32) {
+			throw new EncryptionError(
+				`Private key must be 32 bytes, got ${privateKey instanceof Uint8Array ? privateKey.length : typeof privateKey}`,
+			);
+		}
+		if (!(iv instanceof Uint8Array) || iv.length !== 16) {
+			throw new EncryptionError(
+				`IV must be 16 bytes, got ${iv instanceof Uint8Array ? iv.length : typeof iv}`,
+			);
+		}
+
 		const derivedKey =
 			kdf === "scrypt"
 				? deriveScrypt(password, salt, scryptN, scryptR, scryptP, 32)
@@ -49,8 +63,21 @@ export async function encrypt(privateKey, password, options = {}) {
 
 		const encryptionKey = derivedKey.slice(0, 16);
 		const macKey = derivedKey.slice(16, 32);
-		const ciphertext = encryptAesCtr(privateKey, encryptionKey, iv);
-		const mac = keccak_256(concat(macKey, ciphertext));
+		let macInput;
+		/** @type {Uint8Array} */
+		let ciphertext;
+		/** @type {Uint8Array} */
+		let mac;
+		try {
+			ciphertext = encryptAesCtr(privateKey, encryptionKey, iv);
+			macInput = concat(macKey, ciphertext);
+			mac = keccak_256(macInput);
+		} finally {
+			derivedKey.fill(0);
+			encryptionKey.fill(0);
+			macKey.fill(0);
+			macInput?.fill(0);
+		}
 
 		/** @type {import('./KeystoreType.js').KeystoreV3} */
 		const keystore = {

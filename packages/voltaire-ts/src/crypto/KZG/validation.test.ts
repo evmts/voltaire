@@ -198,17 +198,26 @@ describe.skipIf(!hasNativeKzg)("KZG Validation - Edge Cases", () => {
 			expect(commitment.length).toBe(BYTES_PER_COMMITMENT);
 		});
 
-		it("should throw on blob with invalid field element (high byte non-zero)", () => {
+		it("should accept valid field element with non-zero top byte strictly below BLS_MODULUS", () => {
 			const blob = createValidBlob();
-			blob[0] = 0x01; // Invalid: high byte of first field element
+			blob[0] = 0x01; // 2^248 < BLS_MODULUS (0x73eda753...)
+			blob[BYTES_PER_FIELD_ELEMENT] = 0x72; // < 0x73...
+
+			expect(() => KZG.validateBlob(blob)).not.toThrow();
+		});
+
+		it("should throw on blob with field element >= BLS_MODULUS", () => {
+			const blob = createValidBlob();
+			blob[0] = 0x74; // > 0x73eda753...
 
 			expect(() => KZG.validateBlob(blob)).toThrow(KzgInvalidBlobError);
 		});
 
-		it("should throw on blob with field element at invalid position", () => {
+		it("should throw on blob with field element at invalid position (>= BLS_MODULUS)", () => {
 			const blob = createValidBlob();
 			const midPoint = Math.floor(FIELD_ELEMENTS_PER_BLOB / 2);
-			blob[midPoint * BYTES_PER_FIELD_ELEMENT] = 0x73; // Invalid high byte
+			blob[midPoint * BYTES_PER_FIELD_ELEMENT] = 0x73;
+			blob[midPoint * BYTES_PER_FIELD_ELEMENT + 1] = 0xee; // 0x73ee... > 0x73ed...
 
 			expect(() => KZG.validateBlob(blob)).toThrow(KzgInvalidBlobError);
 		});

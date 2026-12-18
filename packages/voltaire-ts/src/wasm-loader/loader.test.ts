@@ -389,8 +389,9 @@ describe("WASM Loader Infrastructure", () => {
 
 		it("invalid private key length", () => {
 			const shortKey = new Uint8Array(16); // Should be 32
-			// May not validate length, just test it doesn't crash
-			expect(() => secp256k1PubkeyFromPrivate(shortKey)).not.toThrow();
+			expect(() => secp256k1PubkeyFromPrivate(shortKey)).toThrow(
+				"Private key must be 32 bytes, got 16",
+			);
 		});
 	});
 
@@ -812,18 +813,16 @@ describe("WASM Loader Infrastructure", () => {
 			expect(hash).toHaveLength(32);
 		});
 
-		it("handles wrong byte lengths for address", () => {
-			// WASM may not validate length, just handle what's given
+		it("rejects wrong byte lengths for address", () => {
 			const wrong19 = new Uint8Array(19);
-			const hex19 = addressToHex(wrong19);
-			expect(hex19.length).toBeGreaterThan(0);
+			expect(() => addressToHex(wrong19)).toThrow(
+				"Address must be 20 bytes, got 19",
+			);
 		});
 
-		it("handles wrong byte lengths for hash", () => {
-			// WASM may not validate length, just handle what's given
+		it("rejects wrong byte lengths for hash", () => {
 			const wrong31 = new Uint8Array(31);
-			const hex31 = hashToHex(wrong31);
-			expect(hex31.length).toBeGreaterThan(0);
+			expect(() => hashToHex(wrong31)).toThrow("Hash must be 32 bytes, got 31");
 		});
 
 		it("handles edge case nonce values in CREATE", () => {

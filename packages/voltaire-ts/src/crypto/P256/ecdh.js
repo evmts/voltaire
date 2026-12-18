@@ -5,6 +5,7 @@ import {
 	InvalidPublicKeyError,
 	P256Error,
 } from "./errors.js";
+import { validatePrivateKey } from "./validatePrivateKey.js";
 import { validatePublicKey } from "./validatePublicKey.js";
 
 /**
@@ -35,6 +36,9 @@ export function ecdh(privateKey, publicKey) {
 			`Private key must be ${PRIVATE_KEY_SIZE} bytes, got ${privateKey.length}`,
 		);
 	}
+	if (!validatePrivateKey(privateKey)) {
+		throw new InvalidPrivateKeyError("Private key must be in range [1, n-1]");
+	}
 
 	if (publicKey.length !== PUBLIC_KEY_SIZE) {
 		throw new InvalidPublicKeyError(
@@ -57,8 +61,12 @@ export function ecdh(privateKey, publicKey) {
 		fullPublicKey.set(publicKey, 1);
 
 		const shared = p256.getSharedSecret(privateKey, fullPublicKey);
-		// Return x-coordinate only (standard ECDH)
-		return shared.slice(1, 33);
+		try {
+			// Return x-coordinate only (standard ECDH)
+			return shared.slice(1, 33);
+		} finally {
+			shared.fill(0);
+		}
 	} catch (error) {
 		throw new P256Error(`ECDH failed: ${error}`);
 	}

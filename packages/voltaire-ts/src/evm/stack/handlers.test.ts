@@ -115,13 +115,14 @@ describe("PUSH1 (0x60)", () => {
 		expect(frame.pc).toBe(2);
 	});
 
-	it("returns InvalidOpcode when bytecode too short", () => {
+	it("zero-pads truncated immediate bytes at EOF (Yellow Paper §9.4.2)", () => {
 		const bytecode = new Uint8Array([0x60]);
 		const frame = createFrame([], bytecode);
 		const err = handler_0x60_PUSH1(frame);
 
-		expect(err).toEqual({ type: "InvalidOpcode" });
-		expect(frame.pc).toBe(0);
+		expect(err).toBeNull();
+		expect(frame.stack).toEqual([0n]);
+		expect(frame.pc).toBe(2);
 	});
 
 	it("returns StackOverflow when stack at max (1024)", () => {
@@ -193,13 +194,14 @@ describe("PUSH32 (0x7F)", () => {
 		expect(frame.pc).toBe(33);
 	});
 
-	it("returns InvalidOpcode when bytecode too short", () => {
+	it("zero-pads truncated immediate bytes at EOF (Yellow Paper §9.4.2)", () => {
 		const bytecode = new Uint8Array([0x7f, 1, 2, 3]);
 		const frame = createFrame([], bytecode);
 		const err = handler_0x7F_PUSH32(frame);
 
-		expect(err).toEqual({ type: "InvalidOpcode" });
-		expect(frame.pc).toBe(0);
+		expect(err).toBeNull();
+		expect(frame.stack).toEqual([0x010203n << (29n * 8n)]);
+		expect(frame.pc).toBe(33);
 	});
 
 	it("returns StackOverflow when stack at max (1024)", () => {

@@ -1,5 +1,7 @@
 import { AesGcmError } from "./errors.js";
 
+const textEncoder = new TextEncoder();
+
 /**
  * Derive key from password using PBKDF2
  *
@@ -19,12 +21,11 @@ import { AesGcmError } from "./errors.js";
  * ```
  */
 export async function deriveKey(password, salt, iterations, bits) {
+	const encodedPassword = typeof password === "string";
+	const passwordBytes = encodedPassword
+		? textEncoder.encode(password)
+		: password;
 	try {
-		const passwordBytes =
-			typeof password === "string"
-				? new TextEncoder().encode(password)
-				: password;
-
 		const baseKey = await crypto.subtle.importKey(
 			"raw",
 			/** @type {*} */ (passwordBytes),
@@ -52,5 +53,9 @@ export async function deriveKey(password, salt, iterations, bits) {
 			docsPath: "/crypto/aes-gcm/derive-key#error-handling",
 			cause: /** @type {Error} */ (error),
 		});
+	} finally {
+		if (encodedPassword) {
+			passwordBytes.fill(0);
+		}
 	}
 }

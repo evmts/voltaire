@@ -10,7 +10,9 @@ import {
 const MAX_SCRYPT_N = 1 << 20;
 const MAX_SCRYPT_R = 16;
 const MAX_SCRYPT_P = 16;
+const MAX_SCRYPT_MEMORY = 256 * 1024 * 1024; // 256 MiB cap on 128 * N * r
 const MAX_PBKDF2_ITERATIONS = 10_000_000;
+const textEncoder = new TextEncoder();
 
 /**
  * Largest derived key length accepted, in bytes. Keystore v3 uses 32. PBKDF2
@@ -82,14 +84,24 @@ export function deriveScrypt(
 			`scrypt p must be an integer between 1 and ${MAX_SCRYPT_P}, got ${p}`,
 		);
 	}
+	if (128 * n * r > MAX_SCRYPT_MEMORY) {
+		throw new KeystoreError(
+			`scrypt memory cost 128 * N * r (${128 * n * r}) exceeds maximum ${MAX_SCRYPT_MEMORY} bytes`,
+		);
+	}
 	assertDklen(dklen);
 
-	const passwordBytes =
-		typeof password === "string"
-			? new TextEncoder().encode(password)
-			: password;
-
-	return scrypt(passwordBytes, salt, { N: n, r, p, dkLen: dklen });
+	const encodedPassword = typeof password === "string";
+	const passwordBytes = encodedPassword
+		? textEncoder.encode(password)
+		: password;
+	try {
+		return scrypt(passwordBytes, salt, { N: n, r, p, dkLen: dklen });
+	} finally {
+		if (encodedPassword) {
+			passwordBytes.fill(0);
+		}
+	}
 }
 
 /**
@@ -124,10 +136,15 @@ export function derivePbkdf2(password, salt, c = 262144, dklen = 32) {
 	}
 	assertDklen(dklen);
 
-	const passwordBytes =
-		typeof password === "string"
-			? new TextEncoder().encode(password)
-			: password;
-
-	return pbkdf2(sha256, passwordBytes, salt, { c, dkLen: dklen });
+	const encodedPassword = typeof password === "string";
+	const passwordBytes = encodedPassword
+		? textEncoder.encode(password)
+		: password;
+	try {
+		return pbkdf2(sha256, passwordBytes, salt, { c, dkLen: dklen });
+	} finally {
+		if (encodedPassword) {
+			passwordBytes.fill(0);
+		}
+	}
 }

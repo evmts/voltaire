@@ -21,15 +21,14 @@ export function handle(frame) {
 		return { type: "InvalidOpcode" };
 	}
 
-	// Consume gas (GasFastStep = 5)
-	frame.gasRemaining -= CLZ_GAS;
-	if (frame.gasRemaining < 0n) {
+	if (frame.stack.length < 1) return { type: "StackUnderflow" };
+
+	if (frame.gasRemaining < CLZ_GAS) {
 		frame.gasRemaining = 0n;
 		return { type: "OutOfGas" };
 	}
+	frame.gasRemaining -= CLZ_GAS;
 
-	// Pop operand
-	if (frame.stack.length < 1) return { type: "StackUnderflow" };
 	const value = /** @type {bigint} */ (frame.stack.pop());
 
 	// Bit length of a positive value is the length of its binary string.

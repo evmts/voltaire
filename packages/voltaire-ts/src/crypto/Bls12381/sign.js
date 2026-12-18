@@ -13,6 +13,7 @@
 import { bls12_381 } from "@noble/curves/bls12-381.js";
 import { constantTimeIsZero } from "../ConstantTime/constantTimeIsZero.js";
 import { InvalidScalarError, SignatureError } from "./errors.js";
+import * as G2 from "./G2/index.js";
 import { isValidPrivateKey } from "./randomPrivateKey.js";
 
 // Ethereum consensus uses "short signatures" scheme
@@ -106,10 +107,14 @@ export function signPoint(messagePoint, privateKey) {
 	}
 
 	try {
-		// Convert our G2PointType to noble's format and multiply
+		// Normalize projective G2PointType to affine before constructing noble point
+		if (G2.isZero(messagePoint)) {
+			return G2.infinity();
+		}
+		const affineMsg = G2.toAffine(messagePoint);
 		const noblePoint = bls12_381.G2.Point.fromAffine({
-			x: { c0: messagePoint.x.c0, c1: messagePoint.x.c1 },
-			y: { c0: messagePoint.y.c0, c1: messagePoint.y.c1 },
+			x: { c0: affineMsg.x.c0, c1: affineMsg.x.c1 },
+			y: { c0: affineMsg.y.c0, c1: affineMsg.y.c1 },
 		});
 		const sigPoint = noblePoint.multiply(scalar);
 		const affine = sigPoint.toAffine();

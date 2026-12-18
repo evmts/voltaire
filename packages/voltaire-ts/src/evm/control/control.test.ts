@@ -77,7 +77,7 @@ describe("Control Flow Opcodes", () => {
 			expect(err).toEqual({ type: "StackUnderflow" });
 		});
 
-		test("fails on out of bounds destination", () => {
+		test("fails with InvalidJump on out of bounds destination", () => {
 			const frame = createFrame({
 				bytecode: new Uint8Array([0x56]),
 				gas: 1000n,
@@ -87,9 +87,9 @@ describe("Control Flow Opcodes", () => {
 				calldata: new Uint8Array(),
 			});
 
-			frame.stack.push(0x100000000n); // > u32::MAX
+			frame.stack.push(0x100000000n); // > bytecode.length
 			const err = handler_0x56_JUMP(frame);
-			expect(err).toEqual({ type: "OutOfBounds" });
+			expect(err).toEqual({ type: "InvalidJump" });
 		});
 
 		test("consumes gas", () => {

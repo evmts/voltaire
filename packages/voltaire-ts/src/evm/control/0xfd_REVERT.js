@@ -1,3 +1,4 @@
+import { BYZANTIUM, isAtLeast } from "../../primitives/Hardfork/index.js";
 import { consumeGas } from "../Frame/consumeGas.js";
 import { memoryExpansionCost } from "../Frame/memoryExpansionCost.js";
 import { popStack } from "../Frame/popStack.js";
@@ -23,49 +24,55 @@ function wordAlignedSize(bytes) {
 }
 
 /**
- * REVERT opcode (0xfd) - Halt execution and revert state changes
- *
- * Note: REVERT was introduced in Byzantium hardfork (EIP-140).
- * Hardfork validation should be handled by the EVM executor.
+ * REVERT opcode (0xfd) - Halt execution and revert state changes (EIP-140, Byzantium+)
  *
  * @param {import("../Frame/FrameType.js").BrandedFrame} frame - Frame instance
  * @returns {import("../Frame/FrameType.js").EvmError | null} Error if operation fails
  */
 export function handler_0xfd_REVERT(frame) {
+	if (frame.hardfork && !isAtLeast(frame.hardfork, BYZANTIUM)) {
+		return { type: "InvalidOpcode" };
+	}
+
 	const offsetResult = popStack(frame);
 	if (offsetResult.error) return offsetResult.error;
-	const offset = offsetResult.value;
-
 	const lengthResult = popStack(frame);
 	if (lengthResult.error) return lengthResult.error;
+
+	const offset = offsetResult.value;
 	const length = lengthResult.value;
 
-	// Check if offset + length fits in u32
+	if (length === 0n) {
+		frame.output = new Uint8Array(0);
+		frame.reverted = true;
+		return null;
+	}
+
 	if (offset > 0xffffffffn || length > 0xffffffffn) {
 		return { type: "OutOfBounds" };
 	}
 
 	const off = Number(offset);
 	const len = Number(length);
+	const endBytes = off + len;
+	if (endBytes > 0xffffffff) {
+		return { type: "OutOfBounds" };
+	}
 
-	if (length > 0n) {
-		// Charge memory expansion
-		const endBytes = off + len;
-		const memCost = memoryExpansionCost(frame, endBytes);
-		const gasErr = consumeGas(frame, memCost);
-		if (gasErr) return gasErr;
+	// Charge memory expansion
+	const memCost = memoryExpansionCost(frame, endBytes);
+	const gasErr = consumeGas(frame, memCost);
+	if (gasErr) return gasErr;
 
-		const alignedSize = wordAlignedSize(endBytes);
-		if (alignedSize > frame.memorySize) {
-			frame.memorySize = alignedSize;
-		}
+	const alignedSize = wordAlignedSize(endBytes);
+	if (alignedSize > frame.memorySize) {
+		frame.memorySize = alignedSize;
+	}
 
-		// Copy memory to output
-		frame.output = new Uint8Array(len);
-		for (let idx = 0; idx < len; idx++) {
-			const addr = off + idx;
-			frame.output[idx] = readMemory(frame, addr);
-		}
+	// Copy memory to output
+	frame.output = new Uint8Array(len);
+	for (let idx = 0; idx < len; idx++) {
+		frame.output[idx] = readMemory(frame, off + idx);
 	}
 
 	frame.reverted = true;

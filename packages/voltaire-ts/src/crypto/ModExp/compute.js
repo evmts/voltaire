@@ -27,6 +27,15 @@
  * ```
  */
 export function modexp(base, exp, modulus) {
+	if (base < 0n) {
+		throw new RangeError("Base cannot be negative");
+	}
+	if (exp < 0n) {
+		throw new RangeError("Exponent cannot be negative");
+	}
+	if (modulus < 0n) {
+		throw new RangeError("Modulus cannot be negative");
+	}
 	if (modulus === 0n) {
 		throw new Error("Division by zero: modulus cannot be zero");
 	}

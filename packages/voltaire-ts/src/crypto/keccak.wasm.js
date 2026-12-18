@@ -6,6 +6,8 @@
 import { Hash } from "../primitives/Hash/index.js";
 import * as Keccak256Wasm from "./keccak256.wasm.js";
 
+const textEncoder = new TextEncoder();
+
 // Re-export Hash type
 export { Hash };
 
@@ -16,8 +18,7 @@ export { Hash };
  */
 export async function keccak256(data) {
 	await Keccak256Wasm.init();
-	const bytes =
-		typeof data === "string" ? new TextEncoder().encode(data) : data;
+	const bytes = typeof data === "string" ? textEncoder.encode(data) : data;
 	return Keccak256Wasm.hash(bytes);
 }
 
@@ -28,11 +29,12 @@ export async function keccak256(data) {
  */
 export async function eip191HashMessage(message) {
 	await Keccak256Wasm.init();
-	// EIP-191 format: "\x19Ethereum Signed Message:\n" + len(message) + message
-	const prefix = `\x19Ethereum Signed Message:\n${message.length}`;
-	const prefixBytes = new TextEncoder().encode(prefix);
+	// EIP-191 format: "\x19Ethereum Signed Message:\n" + byteLength(message) + message
 	const messageBytes =
-		typeof message === "string" ? new TextEncoder().encode(message) : message;
+		typeof message === "string" ? textEncoder.encode(message) : message;
+	const prefixBytes = textEncoder.encode(
+		`\x19Ethereum Signed Message:\n${messageBytes.length}`,
+	);
 
 	const combined = new Uint8Array(prefixBytes.length + messageBytes.length);
 	combined.set(prefixBytes, 0);

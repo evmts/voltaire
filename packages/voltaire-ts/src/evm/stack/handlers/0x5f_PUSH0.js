@@ -1,4 +1,5 @@
 import { QuickStep } from "../../../primitives/GasConstants/constants.js";
+import { isAtLeast, SHANGHAI } from "../../../primitives/Hardfork/index.js";
 import { consumeGas } from "../../Frame/consumeGas.js";
 import { pushStack } from "../../Frame/pushStack.js";
 
@@ -10,10 +11,9 @@ import { pushStack } from "../../Frame/pushStack.js";
  * @returns {import("../../Frame/FrameType.js").EvmError | null} Error if operation fails
  */
 export function handler_0x5f_PUSH0(frame) {
-	// Note: Add hardfork validation when Hardfork module is available
-	// if (evm.hardfork.isBefore(.SHANGHAI)) {
-	//   return { type: "InvalidOpcode" };
-	// }
+	if (frame.hardfork && !isAtLeast(frame.hardfork, SHANGHAI)) {
+		return { type: "InvalidOpcode" };
+	}
 
 	const gasErr = consumeGas(frame, QuickStep);
 	if (gasErr) return gasErr;

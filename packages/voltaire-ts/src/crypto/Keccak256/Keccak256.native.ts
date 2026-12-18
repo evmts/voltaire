@@ -153,7 +153,10 @@ export function contractAddress(sender: Uint8Array, nonce: bigint): Uint8Array {
 			docsPath: "/crypto/keccak256/contract-address#error-handling",
 		});
 	}
-	if (nonce >= 0n && nonce <= MAX_U64) {
+	if (nonce < 0n) {
+		throw new RangeError(`Nonce cannot be negative, got ${nonce}`);
+	}
+	if (nonce <= MAX_U64) {
 		const lib = loadNativeSync();
 		const output = allocateOutput(20);
 		const code = lib.primitives_calculate_create_address(sender, nonce, output);

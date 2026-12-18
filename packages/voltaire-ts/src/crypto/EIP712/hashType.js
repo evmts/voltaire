@@ -1,5 +1,7 @@
 import { encodeType } from "./encodeType.js";
 
+const textEncoder = new TextEncoder();
+
 /**
  * Factory: Hash type string according to EIP-712.
  *
@@ -23,7 +25,7 @@ import { encodeType } from "./encodeType.js";
 export function HashType({ keccak256 }) {
 	return function hashType(primaryType, types) {
 		const encoded = encodeType(primaryType, types);
-		const encodedBytes = new TextEncoder().encode(encoded);
+		const encodedBytes = textEncoder.encode(encoded);
 		return /** @type {import('../../primitives/Hash/index.js').HashType} */ (
 			keccak256(encodedBytes)
 		);

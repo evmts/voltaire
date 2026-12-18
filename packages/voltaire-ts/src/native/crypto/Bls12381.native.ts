@@ -281,9 +281,42 @@ export const G2: typeof G2JS = {
 	mul: g2MulNative,
 };
 
+function verifySignatureNative(
+	signature: G1PointType,
+	publicKey: G2PointType,
+	messagePoint: G1PointType,
+): boolean {
+	return pairingCheckNative([
+		[signature, G2JS.generator()],
+		[G1JS.negate(messagePoint), publicKey],
+	]);
+}
+
+function batchVerifyPairingNative(
+	items: Array<{
+		signature: G1PointType;
+		publicKey: G2PointType;
+		messagePoint: G1PointType;
+	}>,
+): boolean {
+	if (items.length === 0) return true;
+	let aggSig = G1JS.infinity();
+	for (const item of items) {
+		aggSig = g1AddNative(aggSig, item.signature);
+	}
+	const pairs: Array<[G1PointType, G2PointType]> = [[aggSig, G2JS.generator()]];
+	for (const item of items) {
+		pairs.push([G1JS.negate(item.messagePoint), item.publicKey]);
+	}
+	return pairingCheckNative(pairs);
+}
+
 export const Pairing: typeof PairingJS = {
 	...PairingJS,
 	pairingCheck: pairingCheckNative,
+	verifySignature: verifySignatureNative,
+	verifyAggregateSignature: verifySignatureNative,
+	batchVerify: batchVerifyPairingNative,
 };
 
 export {

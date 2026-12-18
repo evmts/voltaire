@@ -15,9 +15,55 @@
  * @since 0.0.0
  */
 
+import { bls12_381 } from "@noble/curves/bls12-381.js";
 import { PairingError } from "../errors.js";
 import * as G1 from "../G1/index.js";
 import * as G2 from "../G2/index.js";
+
+/**
+ * Convert G1PointType (projective) to noble G1 Point with subgroup check.
+ * @param {import('../G1PointType.js').G1PointType} p
+ */
+function toNobleG1(p) {
+	if (!G1.isOnCurve(p)) {
+		throw new PairingError("G1 point not on curve");
+	}
+	if (G1.isZero(p)) return bls12_381.G1.Point.ZERO;
+	const aff = G1.toAffine(p);
+	const pt = bls12_381.G1.Point.fromAffine({ x: aff.x, y: aff.y });
+	try {
+		pt.assertValidity();
+	} catch (error) {
+		throw new PairingError(
+			`G1 point not in prime-order subgroup: ${error instanceof Error ? error.message : String(error)}`,
+		);
+	}
+	return pt;
+}
+
+/**
+ * Convert G2PointType (projective) to noble G2 Point with subgroup check.
+ * @param {import('../G2PointType.js').G2PointType} q
+ */
+function toNobleG2(q) {
+	if (!G2.isOnCurve(q)) {
+		throw new PairingError("G2 point not on curve");
+	}
+	if (G2.isZero(q)) return bls12_381.G2.Point.ZERO;
+	const aff = G2.toAffine(q);
+	const pt = bls12_381.G2.Point.fromAffine({
+		x: { c0: aff.x.c0, c1: aff.x.c1 },
+		y: { c0: aff.y.c0, c1: aff.y.c1 },
+	});
+	try {
+		pt.assertValidity();
+	} catch (error) {
+		throw new PairingError(
+			`G2 point not in prime-order subgroup: ${error instanceof Error ? error.message : String(error)}`,
+		);
+	}
+	return pt;
+}
 
 /**
  * Pairing check: verify that product of pairings equals identity
@@ -30,57 +76,49 @@ import * as G2 from "../G2/index.js";
  * @throws {PairingError} If any point is invalid
  */
 export function pairingCheck(pairs) {
-	// Validate all points
-	for (const [p1, p2] of pairs) {
-		if (!G1.isOnCurve(p1)) {
-			throw new PairingError("G1 point not on curve");
-		}
-		if (!G2.isOnCurve(p2)) {
-			throw new PairingError("G2 point not on curve");
-		}
-	}
-
-	// Empty pairing check returns true (identity)
 	if (pairs.length === 0) {
 		return true;
 	}
 
-	// For full implementation, we would:
-	// 1. Compute Miller loop for each pair
-	// 2. Multiply the results in Fp12
-	// 3. Apply final exponentiation
-	// 4. Check if result equals 1 in GT
+	/** @type {Array<{ g1: ReturnType<typeof toNobleG1>; g2: ReturnType<typeof toNobleG2> }>} */
+	const nonZeroPairs = [];
+	for (const [p1, p2] of pairs) {
+		const g1 = toNobleG1(p1);
+		const g2 = toNobleG2(p2);
+		if (
+			!g1.equals(bls12_381.G1.Point.ZERO) &&
+			!g2.equals(bls12_381.G2.Point.ZERO)
+		) {
+			nonZeroPairs.push({ g1, g2 });
+		}
+	}
 
-	// This is a placeholder that indicates pairing check is not implemented in pure JS
-	// For production, use native blst bindings
-	throw new PairingError(
-		"Full pairing not implemented in pure JS. Use native blst bindings for production.",
-	);
+	if (nonZeroPairs.length === 0) {
+		return true;
+	}
+
+	const product = bls12_381.pairingBatch(nonZeroPairs);
+	return bls12_381.fields.Fp12.eql(product, bls12_381.fields.Fp12.ONE);
 }
 
 /**
- * Compute single pairing e(P, Q)
+ * Compute single pairing e(P, Q) in GT (Fp12)
  *
  * @param {import('../G1PointType.js').G1PointType} p - G1 point
  * @param {import('../G2PointType.js').G2PointType} q - G2 point
- * @returns {never} Throws - not implemented in pure JS
- * @throws {PairingError}
+ * @returns {ReturnType<typeof bls12_381.pairing>} Pairing result in GT (Fp12)
+ * @throws {PairingError} If either point is invalid
  */
 export function pair(p, q) {
-	if (!G1.isOnCurve(p)) {
-		throw new PairingError("G1 point not on curve");
+	const g1 = toNobleG1(p);
+	const g2 = toNobleG2(q);
+	if (
+		g1.equals(bls12_381.G1.Point.ZERO) ||
+		g2.equals(bls12_381.G2.Point.ZERO)
+	) {
+		return bls12_381.fields.Fp12.ONE;
 	}
-	if (!G2.isOnCurve(q)) {
-		throw new PairingError("G2 point not on curve");
-	}
-
-	// Full pairing requires:
-	// 1. Miller loop computation
-	// 2. Final exponentiation
-
-	throw new PairingError(
-		"Full pairing not implemented in pure JS. Use native blst bindings for production.",
-	);
+	return bls12_381.pairing(g1, g2);
 }
 
 /**

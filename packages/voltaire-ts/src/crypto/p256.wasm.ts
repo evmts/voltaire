@@ -95,6 +95,9 @@ export namespace P256Wasm {
 				`Private key must be ${PRIVATE_KEY_SIZE} bytes, got ${privateKey.length}`,
 			);
 		}
+		if (!validatePrivateKey(privateKey)) {
+			throw new InvalidPrivateKeyError("Private key must be in range [1, n-1]");
+		}
 
 		loader.ensureWasmLoaded();
 		try {
@@ -209,6 +212,9 @@ export namespace P256Wasm {
 			throw new InvalidPrivateKeyError(
 				`Private key must be ${PRIVATE_KEY_SIZE} bytes, got ${privateKey.length}`,
 			);
+		}
+		if (!validatePrivateKey(privateKey)) {
+			throw new InvalidPrivateKeyError("Private key must be in range [1, n-1]");
 		}
 
 		if (publicKey.length !== PUBLIC_KEY_SIZE) {

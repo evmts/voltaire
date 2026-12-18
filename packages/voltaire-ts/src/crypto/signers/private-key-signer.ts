@@ -13,6 +13,9 @@ import * as primitives from "../../wasm-loader/loader.js";
 import type { TypedData } from "../EIP712/index.js";
 import { Keccak256Wasm } from "../keccak256.wasm.js";
 
+const textEncoder = new TextEncoder();
+const HEX_64_RE = /^[0-9a-fA-F]{64}$/;
+
 /**
  * Options for creating a private key signer.
  *
@@ -86,8 +89,9 @@ export class PrivateKeySignerImpl implements Signer {
 	private constructor(privateKey: Uint8Array) {
 		// Private key only exists in this closure
 		this.signWithPrivateKey = (hash: Uint8Array) => {
+			primitives.ensureWasmLoaded();
 			const sig = primitives.secp256k1Sign(hash, privateKey);
-			// Return 65-byte signature: r[32] + s[32] + v[1]
+			// Return 65-byte signature: r[32] + s[32] + yParity[1] (0 or 1)
 			const result = new Uint8Array(65);
 			result.set(sig.r, 0);
 			result.set(sig.s, 32);
@@ -144,12 +148,15 @@ export class PrivateKeySignerImpl implements Signer {
 			const hex = options.privateKey.startsWith("0x")
 				? options.privateKey.slice(2)
 				: options.privateKey;
-			if (hex.length !== 64) {
-				throw new Error("Private key must be 32 bytes (64 hex characters)");
+			if (!HEX_64_RE.test(hex)) {
+				throw new Error(
+					"Private key must be 32 bytes (64 valid hex characters)",
+				);
 			}
-			privateKeyBytes = new Uint8Array(
-				hex.match(/.{1,2}/g)?.map((byte) => Number.parseInt(byte, 16)) ?? [],
-			);
+			privateKeyBytes = new Uint8Array(32);
+			for (let i = 0; i < 32; i++) {
+				privateKeyBytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+			}
 		} else {
 			privateKeyBytes = new Uint8Array(options.privateKey);
 		}
@@ -191,8 +198,8 @@ export class PrivateKeySignerImpl implements Signer {
 	async signMessage(message: string | Uint8Array): Promise<string> {
 		// Hash message with EIP-191 prefix
 		const msgBytes =
-			typeof message === "string" ? new TextEncoder().encode(message) : message;
-		const prefix = new TextEncoder().encode(
+			typeof message === "string" ? textEncoder.encode(message) : message;
+		const prefix = textEncoder.encode(
 			`\x19Ethereum Signed Message:\n${msgBytes.length}`,
 		);
 		const combined = new Uint8Array(prefix.length + msgBytes.length);
@@ -200,8 +207,9 @@ export class PrivateKeySignerImpl implements Signer {
 		combined.set(msgBytes, prefix.length);
 		const messageHash = Keccak256Wasm.hash(combined);
 
-		// Sign the hash
+		// Sign the hash and encode Ethereum v = 27 + yParity (0x1b / 0x1c)
 		const signature: Uint8Array = this.signWithPrivateKey(messageHash);
+		signature[64] = 27 + (signature[64] ?? 0);
 		return `0x${encodeHexDigits(signature)}`;
 	}
 
@@ -264,12 +272,15 @@ export class PrivateKeySignerImpl implements Signer {
 
 		// Convert v from 0-1 to appropriate format based on tx type
 		if (transaction.type === 0) {
-			// Legacy: v includes chain ID
+			// Legacy: EIP-155 when chainId is present, pre-EIP-155 (27/28) otherwise
 			const chainId =
 				"chainId" in transaction
-					? ((transaction.chainId as bigint | undefined) ?? 0n)
-					: 0n;
-			const vValue = BigInt(v) + 35n + chainId * 2n;
+					? (transaction.chainId as bigint | undefined)
+					: undefined;
+			const vValue =
+				chainId !== undefined
+					? BigInt(v) + 35n + chainId * 2n
+					: BigInt(v) + 27n;
 			return { ...transaction, v: vValue, r, s };
 		}
 		// EIP-2930, EIP-1559, EIP-4844, EIP-7702: use yParity
@@ -319,8 +330,9 @@ export class PrivateKeySignerImpl implements Signer {
 		// Hash typed data according to EIP-712
 		const hash = Eip712Wasm.hashTypedData(typedData);
 
-		// Sign the hash
+		// Sign the hash and encode Ethereum v = 27 + yParity (0x1b / 0x1c)
 		const signature: Uint8Array = this.signWithPrivateKey(hash);
+		signature[64] = 27 + (signature[64] ?? 0);
 
 		// Return as hex string (0x + r + s + v)
 		return `0x${encodeHexDigits(signature)}`;

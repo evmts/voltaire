@@ -1,6 +1,13 @@
 import type { AddressType } from "../primitives/Address/AddressType.js";
-import { encodeHexDigits } from "../primitives/Hex/encodeHexDigits.js";
 import type { Uint256Type } from "../primitives/Uint/Uint256Type.js";
+import {
+	assertEventTopic,
+	decodeAddressWord,
+	decodeBoolWord,
+	decodeUint256Word,
+	encodeAddressWord,
+	encodeUint256Word,
+} from "./abiHelpers.js";
 
 /**
  * ERC-721 Non-Fungible Token Standard
@@ -72,11 +79,7 @@ export function encodeTransferFrom(
 	to: AddressType,
 	tokenId: Uint256Type,
 ): string {
-	// Convert addresses (20 bytes each) to hex and pad to 32 bytes
-	const fromHex = encodeHexDigits(from).padStart(64, "0");
-	const toHex = encodeHexDigits(to).padStart(64, "0");
-	const tokenIdHex = tokenId.toString(16).padStart(64, "0");
-	return `${SELECTORS.transferFrom}${fromHex}${toHex}${tokenIdHex}`;
+	return `${SELECTORS.transferFrom}${encodeAddressWord(from)}${encodeAddressWord(to)}${encodeUint256Word(tokenId)}`;
 }
 
 /**
@@ -87,21 +90,14 @@ export function encodeSafeTransferFrom(
 	to: AddressType,
 	tokenId: Uint256Type,
 ): string {
-	// Convert addresses (20 bytes each) to hex and pad to 32 bytes
-	const fromHex = encodeHexDigits(from).padStart(64, "0");
-	const toHex = encodeHexDigits(to).padStart(64, "0");
-	const tokenIdHex = tokenId.toString(16).padStart(64, "0");
-	return `${SELECTORS.safeTransferFrom}${fromHex}${toHex}${tokenIdHex}`;
+	return `${SELECTORS.safeTransferFrom}${encodeAddressWord(from)}${encodeAddressWord(to)}${encodeUint256Word(tokenId)}`;
 }
 
 /**
  * Encode approve(address,uint256) calldata
  */
 export function encodeApprove(to: AddressType, tokenId: Uint256Type): string {
-	// Convert address (20 bytes) to hex and pad to 32 bytes
-	const toHex = encodeHexDigits(to).padStart(64, "0");
-	const tokenIdHex = tokenId.toString(16).padStart(64, "0");
-	return `${SELECTORS.approve}${toHex}${tokenIdHex}`;
+	return `${SELECTORS.approve}${encodeAddressWord(to)}${encodeUint256Word(tokenId)}`;
 }
 
 /**
@@ -111,26 +107,22 @@ export function encodeSetApprovalForAll(
 	operator: AddressType,
 	approved: boolean,
 ): string {
-	// Convert address (20 bytes) to hex and pad to 32 bytes
-	const operatorHex = encodeHexDigits(operator).padStart(64, "0");
 	const approvedHex = approved ? "1".padStart(64, "0") : "0".padStart(64, "0");
-	return `${SELECTORS.setApprovalForAll}${operatorHex}${approvedHex}`;
+	return `${SELECTORS.setApprovalForAll}${encodeAddressWord(operator)}${approvedHex}`;
 }
 
 /**
  * Encode ownerOf(uint256) calldata
  */
 export function encodeOwnerOf(tokenId: Uint256Type): string {
-	const tokenIdHex = tokenId.toString(16).padStart(64, "0");
-	return `${SELECTORS.ownerOf}${tokenIdHex}`;
+	return `${SELECTORS.ownerOf}${encodeUint256Word(tokenId)}`;
 }
 
 /**
  * Encode tokenURI(uint256) calldata
  */
 export function encodeTokenURI(tokenId: Uint256Type): string {
-	const tokenIdHex = tokenId.toString(16).padStart(64, "0");
-	return `${SELECTORS.tokenURI}${tokenIdHex}`;
+	return `${SELECTORS.tokenURI}${encodeUint256Word(tokenId)}`;
 }
 
 /**
@@ -141,9 +133,7 @@ export function decodeTransferEvent(log: { topics: string[]; data: string }): {
 	to: string;
 	tokenId: Uint256Type;
 } {
-	if (log.topics[0] !== EVENTS.Transfer) {
-		throw new Error("Not a Transfer event");
-	}
+	assertEventTopic(log.topics[0], EVENTS.Transfer, "Not a Transfer event");
 
 	// Topics: [event_sig, from, to, tokenId]
 	const fromTopic = log.topics[1];
@@ -152,9 +142,9 @@ export function decodeTransferEvent(log: { topics: string[]; data: string }): {
 	if (!fromTopic || !toTopic || !tokenIdTopic) {
 		throw new Error("Missing Transfer event topics");
 	}
-	const from = `0x${fromTopic.slice(26)}`; // Remove padding
-	const to = `0x${toTopic.slice(26)}`; // Remove padding
-	const tokenId = BigInt(tokenIdTopic) as Uint256Type;
+	const from = decodeAddressWord(fromTopic, "Transfer.from");
+	const to = decodeAddressWord(toTopic, "Transfer.to");
+	const tokenId = decodeUint256Word(tokenIdTopic, "Transfer.tokenId");
 
 	return { from, to, tokenId };
 }
@@ -167,9 +157,7 @@ export function decodeApprovalEvent(log: { topics: string[]; data: string }): {
 	approved: string;
 	tokenId: Uint256Type;
 } {
-	if (log.topics[0] !== EVENTS.Approval) {
-		throw new Error("Not an Approval event");
-	}
+	assertEventTopic(log.topics[0], EVENTS.Approval, "Not an Approval event");
 
 	// Topics: [event_sig, owner, approved, tokenId]
 	const ownerTopic = log.topics[1];
@@ -178,9 +166,9 @@ export function decodeApprovalEvent(log: { topics: string[]; data: string }): {
 	if (!ownerTopic || !approvedTopic || !tokenIdTopic) {
 		throw new Error("Missing Approval event topics");
 	}
-	const owner = `0x${ownerTopic.slice(26)}`; // Remove padding
-	const approved = `0x${approvedTopic.slice(26)}`; // Remove padding
-	const tokenId = BigInt(tokenIdTopic) as Uint256Type;
+	const owner = decodeAddressWord(ownerTopic, "Approval.owner");
+	const approved = decodeAddressWord(approvedTopic, "Approval.approved");
+	const tokenId = decodeUint256Word(tokenIdTopic, "Approval.tokenId");
 
 	return { owner, approved, tokenId };
 }
@@ -196,9 +184,11 @@ export function decodeApprovalForAllEvent(log: {
 	operator: string;
 	approved: boolean;
 } {
-	if (log.topics[0] !== EVENTS.ApprovalForAll) {
-		throw new Error("Not an ApprovalForAll event");
-	}
+	assertEventTopic(
+		log.topics[0],
+		EVENTS.ApprovalForAll,
+		"Not an ApprovalForAll event",
+	);
 
 	// Topics: [event_sig, owner, operator]
 	const ownerTopic = log.topics[1];
@@ -206,9 +196,9 @@ export function decodeApprovalForAllEvent(log: {
 	if (!ownerTopic || !operatorTopic) {
 		throw new Error("Missing ApprovalForAll event topics");
 	}
-	const owner = `0x${ownerTopic.slice(26)}`; // Remove padding
-	const operator = `0x${operatorTopic.slice(26)}`; // Remove padding
-	const approved = BigInt(log.data) !== 0n;
+	const owner = decodeAddressWord(ownerTopic, "ApprovalForAll.owner");
+	const operator = decodeAddressWord(operatorTopic, "ApprovalForAll.operator");
+	const approved = decodeBoolWord(log.data, "ApprovalForAll.approved");
 
 	return { owner, operator, approved };
 }

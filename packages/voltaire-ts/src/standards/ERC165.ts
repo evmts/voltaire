@@ -1,9 +1,18 @@
+import { decodeBoolWord, stripHexPrefix } from "./abiHelpers.js";
+
 /**
  * ERC-165 Standard Interface Detection
  * Ethereum Improvement Proposal 165 (EIP-165)
  *
  * Standard method for detecting which interfaces a smart contract implements.
  */
+
+const BYTES4_HEX_RE = /^[0-9a-fA-F]{8}$/;
+
+/**
+ * EIP-165 invalid interface sentinel: compliant contracts MUST return false for this ID.
+ */
+export const INVALID_INTERFACE_ID = "0xffffffff";
 
 /**
  * ERC-165 function selector
@@ -38,18 +47,22 @@ export const INTERFACE_IDS = {
  * Encode supportsInterface(bytes4) calldata
  */
 export function encodeSupportsInterface(interfaceId: string): string {
-	// Remove 0x prefix if present
-	const id = interfaceId.startsWith("0x") ? interfaceId.slice(2) : interfaceId;
+	const id = stripHexPrefix(interfaceId);
+	if (!BYTES4_HEX_RE.test(id)) {
+		throw new Error(
+			`Invalid ERC-165 interfaceId: expected 4-byte hex (8 hex chars), got "${interfaceId}"`,
+		);
+	}
 	// Solidity ABI right-pads fixed-size bytesN values to 32 bytes (64 hex chars)
-	const paddedId = id.padEnd(64, "0");
+	const paddedId = id.toLowerCase().padEnd(64, "0");
 	return `${SELECTOR}${paddedId}`;
 }
 
 /**
- * Decode supportsInterface return value
+ * Decode supportsInterface return value (strict 32-byte ABI bool)
  */
 export function decodeSupportsInterface(data: string): boolean {
-	return BigInt(data) !== 0n;
+	return decodeBoolWord(data, "supportsInterface result");
 }
 
 /**
@@ -80,13 +93,14 @@ export async function supportsInterface(
 
 		return decodeSupportsInterface(result);
 	} catch (_error) {
-		// Contract doesn't support ERC-165 or call failed
+		// Contract doesn't support ERC-165, returned malformed data, or call failed
 		return false;
 	}
 }
 
 /**
- * Detect which standard interfaces a contract supports
+ * Detect which standard interfaces a contract supports per EIP-165.
+ * Verifies both supportsInterface(0x01ffc9a7) === true and supportsInterface(0xffffffff) === false.
  */
 export async function detectInterfaces(
 	provider: {
@@ -96,14 +110,13 @@ export async function detectInterfaces(
 ): Promise<string[]> {
 	const supported: string[] = [];
 
-	// Check ERC-165 first
-	const supportsERC165 = await supportsInterface(
-		provider,
-		contract,
-		INTERFACE_IDS.ERC165,
-	);
-	if (!supportsERC165) {
-		return supported; // Contract doesn't implement ERC-165
+	// EIP-165 mandatory two-step check: 0x01ffc9a7 must be true AND 0xffffffff must be false
+	const [supportsERC165, supportsInvalid] = await Promise.all([
+		supportsInterface(provider, contract, INTERFACE_IDS.ERC165),
+		supportsInterface(provider, contract, INVALID_INTERFACE_ID),
+	]);
+	if (!supportsERC165 || supportsInvalid) {
+		return supported; // Contract does not conform to ERC-165
 	}
 
 	supported.push("ERC165");

@@ -1,5 +1,5 @@
 import { p256 } from "@noble/curves/nist.js";
-import { PUBLIC_KEY_SIZE } from "./constants.js";
+import { PUBLIC_KEY_SIZE, SIGNATURE_COMPONENT_SIZE } from "./constants.js";
 import { InvalidPublicKeyError } from "./errors.js";
 import { validatePublicKey } from "./validatePublicKey.js";
 
@@ -33,8 +33,16 @@ export function verify(signature, messageHash, publicKey) {
 		);
 	}
 
-	// A signature can never be valid under an invalid public key
-	if (!validatePublicKey(publicKey)) {
+	// A signature can never be valid under an invalid public key or malformed inputs
+	if (
+		!validatePublicKey(publicKey) ||
+		!(messageHash instanceof Uint8Array) ||
+		messageHash.length !== 32 ||
+		!(signature.r instanceof Uint8Array) ||
+		signature.r.length !== SIGNATURE_COMPONENT_SIZE ||
+		!(signature.s instanceof Uint8Array) ||
+		signature.s.length !== SIGNATURE_COMPONENT_SIZE
+	) {
 		return false;
 	}
 

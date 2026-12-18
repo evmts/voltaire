@@ -6,6 +6,7 @@
  * @since 0.0.0
  */
 
+import { ed25519 } from "@noble/curves/ed25519.js";
 import type { Secp256k1PublicKeyType } from "../crypto/Secp256k1/Secp256k1PublicKeyType.js";
 import type { AddressType as BrandedAddress } from "../primitives/Address/AddressType.js";
 import type { HashType } from "../primitives/Hash/HashType.js";
@@ -52,6 +53,9 @@ let scratch: Scratch | null = null; // JS-owned region above module memory
 let memoryOffset = 0; // Bump pointer inside `scratch`
 let loadedWasmPath: string | null = null; // Track loaded WASM file or URL
 let loadedWasmBuffer: ArrayBuffer | Uint8Array | null = null; // Track loaded buffer by identity
+let pendingLoad: Promise<void> | null = null;
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
 
 /**
  * Default URL for the unified primitives.wasm module.
@@ -135,15 +139,15 @@ function wasiFdWrite(
 ): number {
 	try {
 		if (!wasmMemory) return -1;
-		const memU32 = new Uint32Array(wasmMemory.buffer);
+		const view = new DataView(wasmMemory.buffer);
 		let bytes = 0;
 		for (let i = 0; i < iovs_len; i++) {
-			bytes += memU32[(iovs >> 2) + i * 2 + 1] ?? 0;
+			bytes += view.getUint32(iovs + i * 8 + 4, true);
 		}
-		new DataView(wasmMemory.buffer).setUint32(nwritten, bytes, true);
+		view.setUint32(nwritten, bytes, true);
 		return 0;
 	} catch {
-		return 0;
+		return -1;
 	}
 }
 
@@ -246,19 +250,19 @@ type WasmImportObject = NonNullable<
 function createWasmImports(): WasmImportObject {
 	return {
 		env: {
-			// BIP-39 / libwally-core stubs (not implemented in WASM)
-			bip39_mnemonic_from_bytes: (): number => 0,
-			bip39_mnemonic_to_seed: (): number => 0,
-			bip39_mnemonic_to_seed512: (): number => 0,
-			bip39_mnemonic_validate: (): number => 0,
-			bip39_validate_mnemonic: (): number => 0,
-			bip32_key_from_seed_alloc: (): number => 0,
-			bip32_key_from_parent_path_alloc: (): number => 0,
+			// BIP-39 / libwally-core stubs (not implemented in WASM — fail closed)
+			bip39_mnemonic_from_bytes: (): number => -1,
+			bip39_mnemonic_to_seed: (): number => -1,
+			bip39_mnemonic_to_seed512: (): number => -1,
+			bip39_mnemonic_validate: (): number => -1,
+			bip39_validate_mnemonic: (): number => -1,
+			bip32_key_from_seed_alloc: (): number => -1,
+			bip32_key_from_parent_path_alloc: (): number => -1,
 			bip32_key_free: (): void => {},
 			wally_free_string: (): void => {},
-			// HD Wallet stubs (not implemented in WASM)
-			hdwallet_derive_child: (): number => 0,
-			hdwallet_derive_path: (): number => 0,
+			// HD Wallet stubs (not implemented in WASM — fail closed)
+			hdwallet_derive_child: (): number => -1,
+			hdwallet_derive_path: (): number => -1,
 			// KZG (c-kzg-4844) stubs for WASM builds that expect env imports
 			load_trusted_setup: (): number => -1,
 			load_trusted_setup_file: (): number => -1,
@@ -278,25 +282,29 @@ function finalizeWasmInstance(
 	instance: WebAssembly.Instance,
 	source: WasmInput,
 ): void {
-	wasmInstance = instance;
-	wasmExports = instance.exports as unknown as WasmExports;
-
-	wasmMemory = wasmExports.memory as WebAssembly.Memory;
-	if (!wasmMemory) {
-		resetWasmState();
+	const nextExports = instance.exports as unknown as WasmExports;
+	const nextMemory = nextExports.memory as WebAssembly.Memory;
+	if (!nextMemory) {
 		throw new Error("WASM module does not export memory");
 	}
 
 	// The module owns all of its initial memory (stack, static data, heap).
 	// Reserve JS scratch strictly above it; see scratch.ts.
-	scratch = createScratch(wasmMemory);
-	memoryOffset = scratch.base;
+	const nextScratch = createScratch(nextMemory);
+	wasmInstance = instance;
+	wasmExports = nextExports;
+	wasmMemory = nextMemory;
+	scratch = nextScratch;
+	memoryOffset = nextScratch.base;
+	kzgInitialized = false;
 
 	const pathStr = getSourcePathString(source);
 	if (pathStr === null) {
 		loadedWasmBuffer = source as ArrayBuffer | Uint8Array;
+		loadedWasmPath = null;
 	} else {
 		loadedWasmPath = pathStr;
+		loadedWasmBuffer = null;
 	}
 }
 
@@ -418,17 +426,31 @@ export async function loadWasm(
 	if (wasmInstance && !forceReload && isSameSource(source)) {
 		return;
 	}
+	if (!forceReload && pendingLoad) {
+		await pendingLoad;
+		if (wasmInstance && isSameSource(source)) {
+			return;
+		}
+	}
 
-	resetWasmState();
-	const importObject = createWasmImports();
+	const loadPromise = (async () => {
+		const importObject = createWasmImports();
+		const instance =
+			source instanceof ArrayBuffer || source instanceof Uint8Array
+				? (await WebAssembly.instantiate(toArrayBuffer(source), importObject))
+						.instance
+				: await instantiateFromUrlOrPath(source, importObject);
+		finalizeWasmInstance(instance, source);
+	})();
 
-	const instance =
-		source instanceof ArrayBuffer || source instanceof Uint8Array
-			? (await WebAssembly.instantiate(toArrayBuffer(source), importObject))
-					.instance
-			: await instantiateFromUrlOrPath(source, importObject);
-
-	finalizeWasmInstance(instance, source);
+	pendingLoad = loadPromise;
+	try {
+		await loadPromise;
+	} finally {
+		if (pendingLoad === loadPromise) {
+			pendingLoad = null;
+		}
+	}
 }
 
 /**
@@ -446,7 +468,6 @@ export function loadWasmSync(wasmPath?: WasmInput, forceReload = false): void {
 		return;
 	}
 
-	resetWasmState();
 	const bytes = readWasmBytesSync(source);
 	const mod = new WebAssembly.Module(bytes);
 	const instance = new WebAssembly.Instance(mod, createWasmImports());
@@ -558,6 +579,18 @@ function writeBytes(data: Uint8Array, ptr: number): void {
 }
 
 /**
+ * Zero a scratch memory slice before rewinding `memoryOffset` (for secret keys/seeds/shared secrets).
+ */
+function zeroScratch(start: number, end: number): void {
+	if (!wasmMemory || end <= start) return;
+	const mem = new Uint8Array(wasmMemory.buffer);
+	const clampedEnd = Math.min(end, mem.length);
+	if (start >= 0 && clampedEnd > start) {
+		mem.fill(0, start, clampedEnd);
+	}
+}
+
+/**
  * Read bytes from WASM memory
  * @param ptr - Pointer to read from
  * @param length - Number of bytes to read
@@ -571,7 +604,7 @@ function readBytes(ptr: number, length: number): Uint8Array {
 	const memory = new Uint8Array(wasmMemory.buffer);
 
 	// Validate bounds
-	if (ptr < 0 || ptr + length > memory.length) {
+	if (ptr < 0 || length < 0 || ptr + length > memory.length) {
 		throw new Error(
 			`Read out of bounds: ptr=${ptr}, length=${length}, memory.length=${memory.length}`,
 		);
@@ -586,8 +619,7 @@ function readBytes(ptr: number, length: number): Uint8Array {
  * @returns Pointer to string in WASM memory
  */
 function writeString(str: string): number {
-	const encoder = new TextEncoder();
-	const bytes = encoder.encode(`${str}\0`); // Null-terminated
+	const bytes = textEncoder.encode(`${str}\0`); // Null-terminated
 	const ptr = malloc(bytes.length);
 	writeBytes(bytes, ptr);
 	return ptr;
@@ -607,14 +639,13 @@ function readFixedString(ptr: number, length: number): string {
 	const memory = new Uint8Array(wasmMemory.buffer);
 
 	// Validate bounds
-	if (ptr < 0 || ptr + length > memory.length) {
+	if (ptr < 0 || length < 0 || ptr + length > memory.length) {
 		throw new Error(
 			`Read string out of bounds: ptr=${ptr}, length=${length}, memory.length=${memory.length}`,
 		);
 	}
 
-	const decoder = new TextDecoder();
-	return decoder.decode(memory.slice(ptr, ptr + length));
+	return textDecoder.decode(memory.subarray(ptr, ptr + length));
 }
 
 /**
@@ -677,6 +708,7 @@ export function addressFromHex(hex: string): BrandedAddress {
  * ```
  */
 export function addressToHex(address: Uint8Array): string {
+	assertLength("Address", address, 20);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -706,6 +738,7 @@ export function addressToHex(address: Uint8Array): string {
  * ```
  */
 export function addressToChecksumHex(address: Uint8Array): string {
+	assertLength("Address", address, 20);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -736,6 +769,7 @@ export function addressToChecksumHex(address: Uint8Array): string {
  * ```
  */
 export function addressIsZero(address: Uint8Array): boolean {
+	assertLength("Address", address, 20);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -763,6 +797,8 @@ export function addressIsZero(address: Uint8Array): boolean {
  * ```
  */
 export function addressEquals(a: Uint8Array, b: Uint8Array): boolean {
+	assertLength("Address a", a, 20);
+	assertLength("Address b", b, 20);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -821,6 +857,7 @@ export function calculateCreateAddress(
 	sender: Uint8Array,
 	nonce: number | bigint,
 ): BrandedAddress {
+	assertLength("Sender address", sender, 20);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -861,6 +898,8 @@ export function calculateCreate2Address(
 	salt: Uint8Array,
 	initCode: Uint8Array,
 ): BrandedAddress {
+	assertLength("Sender address", sender, 20);
+	assertLength("Salt", salt, 32);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -926,6 +965,7 @@ export function keccak256(data: Uint8Array): HashType {
  * @returns Hex string with 0x prefix
  */
 export function hashToHex(hash: Uint8Array): string {
+	assertLength("Hash", hash, 32);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -968,6 +1008,8 @@ export function hashFromHex(hex: string): HashType {
  * @returns True if equal
  */
 export function hashEquals(a: Uint8Array, b: Uint8Array): boolean {
+	assertLength("Hash a", a, 32);
+	assertLength("Hash b", b, 32);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -1220,6 +1262,7 @@ export function rlpEncodeBytes(data: Uint8Array): Uint8Array {
  * @returns RLP-encoded data
  */
 export function rlpEncodeUint(value: Uint8Array): Uint8Array {
+	assertLength("Uint256 value", value, 32);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -1435,7 +1478,8 @@ export function bytecodeGetNextPc(
 			code.length,
 			currentPc,
 		);
-		return nextPc < 0 ? undefined : nextPc;
+		const nextPcBig = typeof nextPc === "bigint" ? nextPc : BigInt(nextPc);
+		return nextPcBig < 0n ? undefined : Number(nextPcBig);
 	} finally {
 		memoryOffset = savedOffset;
 	}
@@ -1607,6 +1651,7 @@ export function u256FromHex(hex: string): Uint8Array {
  * @returns Hex string with 0x prefix (66 chars)
  */
 export function u256ToHex(value: Uint8Array): string {
+	assertLength("U256 value", value, 32);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -1731,6 +1776,7 @@ export function generatePrivateKey(): PrivateKeyType {
 		checkResult(result);
 		return readBytes(outPtr, 32) as PrivateKeyType;
 	} finally {
+		zeroScratch(savedOffset, memoryOffset);
 		memoryOffset = savedOffset;
 	}
 }
@@ -1741,6 +1787,7 @@ export function generatePrivateKey(): PrivateKeyType {
  * @returns 33-byte compressed public key (0x02/0x03 prefix + x coordinate)
  */
 export function compressPublicKey(uncompressed: Uint8Array): Uint8Array {
+	assertLength("Uncompressed public key", uncompressed, 64);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -1782,6 +1829,8 @@ export function secp256k1Sign(
 	messageHash: Uint8Array,
 	privateKey: Uint8Array,
 ): { r: Uint8Array; s: Uint8Array; v: number } {
+	assertLength("Message hash", messageHash, 32);
+	assertLength("Private key", privateKey, 32);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -1807,6 +1856,7 @@ export function secp256k1Sign(
 			v: recid[0] ?? 0,
 		};
 	} finally {
+		zeroScratch(savedOffset, memoryOffset);
 		memoryOffset = savedOffset;
 	}
 }
@@ -1825,6 +1875,10 @@ export function secp256k1Verify(
 	s: Uint8Array,
 	publicKey: Uint8Array,
 ): boolean {
+	assertLength("Message hash", messageHash, 32);
+	assertLength("Signature r", r, 32);
+	assertLength("Signature s", s, 32);
+	assertLength("Public key", publicKey, 64);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -1860,6 +1914,9 @@ export function secp256k1RecoverPubkey(
 	s: Uint8Array,
 	v: number,
 ): Secp256k1PublicKeyType {
+	assertLength("Message hash", messageHash, 32);
+	assertLength("Signature r", r, 32);
+	assertLength("Signature s", s, 32);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -1900,6 +1957,9 @@ export function secp256k1RecoverAddress(
 	s: Uint8Array,
 	v: number,
 ): BrandedAddress {
+	assertLength("Message hash", messageHash, 32);
+	assertLength("Signature r", r, 32);
+	assertLength("Signature s", s, 32);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -1934,6 +1994,7 @@ export function secp256k1RecoverAddress(
 export function secp256k1PubkeyFromPrivate(
 	privateKey: Uint8Array,
 ): Secp256k1PublicKeyType {
+	assertLength("Private key", privateKey, 32);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -1949,6 +2010,7 @@ export function secp256k1PubkeyFromPrivate(
 		checkResult(result);
 		return readBytes(outPtr, 64) as Secp256k1PublicKeyType;
 	} finally {
+		zeroScratch(savedOffset, memoryOffset);
 		memoryOffset = savedOffset;
 	}
 }
@@ -1963,6 +2025,8 @@ export function secp256k1ValidateSignature(
 	r: Uint8Array,
 	s: Uint8Array,
 ): boolean {
+	assertLength("Signature r", r, 32);
+	assertLength("Signature s", s, 32);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -1988,6 +2052,8 @@ export function signatureNormalize(
 	r: Uint8Array,
 	s: Uint8Array,
 ): [Uint8Array, Uint8Array] {
+	assertLength("Signature r", r, 32);
+	assertLength("Signature s", s, 32);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -2016,6 +2082,8 @@ export function signatureNormalize(
  * @returns True if signature is canonical
  */
 export function signatureIsCanonical(r: Uint8Array, s: Uint8Array): boolean {
+	assertLength("Signature r", r, 32);
+	assertLength("Signature s", s, 32);
 	// Avoid WASM differences by performing canonicality check in JS:
 	// 1 <= r < n and 1 <= s <= n/2 where n is secp256k1 curve order
 	const SECP256K1_N =
@@ -2086,6 +2154,8 @@ export function signatureSerialize(
 	v: number,
 	includeV: boolean,
 ): Uint8Array {
+	assertLength("Signature r", r, 32);
+	assertLength("Signature s", s, 32);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -2103,6 +2173,9 @@ export function signatureSerialize(
 			includeV ? 1 : 0,
 			outPtr,
 		);
+		if (resultLen < 0) {
+			checkResult(resultLen);
+		}
 
 		return readBytes(outPtr, resultLen);
 	} finally {
@@ -2388,6 +2461,10 @@ export function abiEstimateGas(data: Uint8Array): bigint {
 // Access List API (EIP-2930)
 // ============================================================================
 
+const ACCESS_LIST_ENTRY_SIZE = 28; // wasm32 extern struct: [20]u8 + u32 ptr + u32 len
+const ACCESS_LIST_ADDRESS_SAVINGS = 200n; // 2600 cold account - 2400 access list
+const ACCESS_LIST_STORAGE_KEY_SAVINGS = 200n; // 2100 cold storage - 1900 access list
+
 /**
  * Calculate gas cost for access list
  * @param accessList - Access list items
@@ -2399,25 +2476,55 @@ export function accessListGasCost(
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
-		const jsonStr = JSON.stringify(
-			accessList.map((item) => ({
-				address: Array.from(item.address),
-				storageKeys: item.storageKeys.map((k) => Array.from(k)),
-			})),
-		);
-
-		const jsonPtr = writeString(jsonStr);
 		const outPtr = malloc(8);
-
-		if (!wasmMemory) {
-			throw new Error("WASM memory not initialized");
+		if (accessList.length === 0) {
+			const result = exports.primitives_access_list_gas_cost(0, 0, outPtr);
+			checkResult(result);
+			if (!wasmMemory) throw new Error("WASM memory not initialized");
+			return new DataView(wasmMemory.buffer).getBigUint64(outPtr, true);
 		}
 
-		const result = exports.primitives_access_list_gas_cost(jsonPtr, outPtr);
+		// Allocate all storage key arrays first, then the contiguous entry structs
+		const keyPtrs: number[] = new Array(accessList.length);
+		for (let i = 0; i < accessList.length; i++) {
+			const item = accessList[i];
+			if (!item) throw new Error(`Access list item at index ${i} is undefined`);
+			assertLength("Access list address", item.address, 20);
+			if (item.storageKeys.length === 0) {
+				keyPtrs[i] = 0;
+			} else {
+				const keysPtr = malloc(item.storageKeys.length * 32);
+				for (let j = 0; j < item.storageKeys.length; j++) {
+					const key = item.storageKeys[j];
+					if (!key) throw new Error(`Storage key at [${i}][${j}] is undefined`);
+					assertLength("Storage key", key, 32);
+					writeBytes(key, keysPtr + j * 32);
+				}
+				keyPtrs[i] = keysPtr;
+			}
+		}
+
+		const entriesPtr = malloc(accessList.length * ACCESS_LIST_ENTRY_SIZE);
+		if (!wasmMemory) throw new Error("WASM memory not initialized");
+		const view = new DataView(wasmMemory.buffer);
+		const memory = new Uint8Array(wasmMemory.buffer);
+		for (let i = 0; i < accessList.length; i++) {
+			const item = accessList[i];
+			if (!item) continue;
+			const base = entriesPtr + i * ACCESS_LIST_ENTRY_SIZE;
+			memory.set(item.address, base);
+			view.setUint32(base + 20, keyPtrs[i] ?? 0, true);
+			view.setUint32(base + 24, item.storageKeys.length, true);
+		}
+
+		const result = exports.primitives_access_list_gas_cost(
+			entriesPtr,
+			accessList.length,
+			outPtr,
+		);
 		checkResult(result);
 
-		const view = new DataView(wasmMemory.buffer);
-		return view.getBigUint64(outPtr, true);
+		return new DataView(wasmMemory.buffer).getBigUint64(outPtr, true);
 	} finally {
 		memoryOffset = savedOffset;
 	}
@@ -2431,31 +2538,18 @@ export function accessListGasCost(
 export function accessListGasSavings(
 	accessList: Array<{ address: Uint8Array; storageKeys: Uint8Array[] }>,
 ): bigint {
-	const savedOffset = memoryOffset;
-	try {
-		const exports = getExports();
-		const jsonStr = JSON.stringify(
-			accessList.map((item) => ({
-				address: Array.from(item.address),
-				storageKeys: item.storageKeys.map((k) => Array.from(k)),
-			})),
-		);
-
-		const jsonPtr = writeString(jsonStr);
-		const outPtr = malloc(8);
-
-		if (!wasmMemory) {
-			throw new Error("WASM memory not initialized");
+	getExports();
+	let savings = 0n;
+	for (const item of accessList) {
+		assertLength("Access list address", item.address, 20);
+		savings += ACCESS_LIST_ADDRESS_SAVINGS;
+		for (const key of item.storageKeys) {
+			assertLength("Storage key", key, 32);
 		}
-
-		const result = exports.primitives_access_list_gas_savings(jsonPtr, outPtr);
-		checkResult(result);
-
-		const view = new DataView(wasmMemory.buffer);
-		return view.getBigUint64(outPtr, true);
-	} finally {
-		memoryOffset = savedOffset;
+		savings +=
+			BigInt(item.storageKeys.length) * ACCESS_LIST_STORAGE_KEY_SAVINGS;
 	}
+	return savings;
 }
 
 /**
@@ -2468,28 +2562,15 @@ export function accessListIncludesAddress(
 	accessList: Array<{ address: Uint8Array; storageKeys: Uint8Array[] }>,
 	address: Uint8Array,
 ): boolean {
-	const savedOffset = memoryOffset;
-	try {
-		const exports = getExports();
-		const jsonStr = JSON.stringify(
-			accessList.map((item) => ({
-				address: Array.from(item.address),
-				storageKeys: item.storageKeys.map((k) => Array.from(k)),
-			})),
-		);
-
-		const jsonPtr = writeString(jsonStr);
-		const addrPtr = malloc(20);
-		writeBytes(address, addrPtr);
-
-		const result = exports.primitives_access_list_includes_address(
-			jsonPtr,
-			addrPtr,
-		);
-		return result !== 0;
-	} finally {
-		memoryOffset = savedOffset;
+	assertLength("Address", address, 20);
+	getExports();
+	for (const item of accessList) {
+		assertLength("Access list address", item.address, 20);
+		if (addressEquals(item.address, address)) {
+			return true;
+		}
 	}
+	return false;
 }
 
 /**
@@ -2504,31 +2585,20 @@ export function accessListIncludesStorageKey(
 	address: Uint8Array,
 	storageKey: Uint8Array,
 ): boolean {
-	const savedOffset = memoryOffset;
-	try {
-		const exports = getExports();
-		const jsonStr = JSON.stringify(
-			accessList.map((item) => ({
-				address: Array.from(item.address),
-				storageKeys: item.storageKeys.map((k) => Array.from(k)),
-			})),
-		);
-
-		const jsonPtr = writeString(jsonStr);
-		const addrPtr = malloc(20);
-		const keyPtr = malloc(32);
-		writeBytes(address, addrPtr);
-		writeBytes(storageKey, keyPtr);
-
-		const result = exports.primitives_access_list_includes_storage_key(
-			jsonPtr,
-			addrPtr,
-			keyPtr,
-		);
-		return result !== 0;
-	} finally {
-		memoryOffset = savedOffset;
+	assertLength("Address", address, 20);
+	assertLength("Storage key", storageKey, 32);
+	getExports();
+	for (const item of accessList) {
+		assertLength("Access list address", item.address, 20);
+		if (!addressEquals(item.address, address)) continue;
+		for (const key of item.storageKeys) {
+			assertLength("Storage key", key, 32);
+			if (hashEquals(key, storageKey)) {
+				return true;
+			}
+		}
 	}
+	return false;
 }
 
 // ============================================================================
@@ -2548,6 +2618,7 @@ export function authorizationValidate(auth: {
 	r: bigint;
 	s: bigint;
 }): void {
+	assertLength("Authorization address", auth.address, 20);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -2606,6 +2677,7 @@ export function authorizationSigningHash(
 	address: Uint8Array,
 	nonce: bigint,
 ): Uint8Array {
+	assertLength("Authorization address", address, 20);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -2641,6 +2713,7 @@ export function authorizationAuthority(auth: {
 	r: bigint;
 	s: bigint;
 }): Uint8Array {
+	assertLength("Authorization address", auth.address, 20);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -2754,23 +2827,24 @@ export function blobFromData(data: Uint8Array): Uint8Array {
  * @returns Original data
  */
 export function blobToData(blob: Uint8Array): Uint8Array {
+	assertLength("Blob", blob, BLOB_SIZE);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
 		const blobPtr = malloc(BLOB_SIZE);
 		const outPtr = malloc(BLOB_SIZE); // Max size
-		const outLenPtr = malloc(8); // usize pointer
+		const outLenPtr = malloc(4); // wasm32 usize pointer (4 bytes)
 
 		writeBytes(blob, blobPtr);
 		const result = exports.primitives_blob_to_data(blobPtr, outPtr, outLenPtr);
 		checkResult(result);
 
-		// Read length
+		// Read length (wasm32 usize = 32-bit little-endian unsigned int)
 		if (!wasmMemory) {
 			throw new Error("WASM memory not initialized");
 		}
 		const memory = new DataView(wasmMemory.buffer);
-		const dataLen = Number(memory.getBigUint64(outLenPtr, true));
+		const dataLen = memory.getUint32(outLenPtr, true);
 
 		return readBytes(outPtr, dataLen);
 	} finally {
@@ -2846,6 +2920,14 @@ export function eventLogMatchesAddress(
 	logAddress: Uint8Array,
 	filterAddresses: Uint8Array[],
 ): boolean {
+	assertLength("Log address", logAddress, 20);
+	for (let i = 0; i < filterAddresses.length; i++) {
+		const addr = filterAddresses[i];
+		if (!addr) {
+			throw new Error(`Filter address at index ${i} is undefined`);
+		}
+		assertLength(`Filter address[${i}]`, addr, 20);
+	}
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -2886,6 +2968,10 @@ export function eventLogMatchesTopic(
 	logTopic: Uint8Array,
 	filterTopic: Uint8Array | null,
 ): boolean {
+	assertLength("Log topic", logTopic, 32);
+	if (filterTopic !== null) {
+		assertLength("Filter topic", filterTopic, 32);
+	}
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -2922,6 +3008,19 @@ export function eventLogMatchesTopics(
 	logTopics: Uint8Array[],
 	filterTopics: (Uint8Array | null)[],
 ): boolean {
+	for (let i = 0; i < logTopics.length; i++) {
+		const topic = logTopics[i];
+		if (!topic) {
+			throw new Error(`Log topic at index ${i} is undefined`);
+		}
+		assertLength(`Log topic[${i}]`, topic, 32);
+	}
+	for (let i = 0; i < filterTopics.length; i++) {
+		const filterTopic = filterTopics[i];
+		if (filterTopic !== null && filterTopic !== undefined) {
+			assertLength(`Filter topic[${i}]`, filterTopic, 32);
+		}
+	}
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -2980,6 +3079,7 @@ export function eventLogMatchesTopics(
  * @returns 32-byte public key
  */
 export function x25519DerivePublicKey(secretKey: Uint8Array): Uint8Array {
+	assertLength("X25519 secret key", secretKey, 32);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -2995,6 +3095,7 @@ export function x25519DerivePublicKey(secretKey: Uint8Array): Uint8Array {
 
 		return readBytes(pubKeyPtr, 32);
 	} finally {
+		zeroScratch(savedOffset, memoryOffset);
 		memoryOffset = savedOffset;
 	}
 }
@@ -3009,6 +3110,8 @@ export function x25519Scalarmult(
 	secretKey: Uint8Array,
 	publicKey: Uint8Array,
 ): Uint8Array {
+	assertLength("X25519 secret key", secretKey, 32);
+	assertLength("X25519 public key", publicKey, 32);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -3026,6 +3129,7 @@ export function x25519Scalarmult(
 
 		return readBytes(sharedPtr, 32);
 	} finally {
+		zeroScratch(savedOffset, memoryOffset);
 		memoryOffset = savedOffset;
 	}
 }
@@ -3039,6 +3143,7 @@ export function x25519KeypairFromSeed(seed: Uint8Array): {
 	secretKey: Uint8Array;
 	publicKey: Uint8Array;
 } {
+	assertLength("X25519 seed", seed, 32);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -3058,6 +3163,7 @@ export function x25519KeypairFromSeed(seed: Uint8Array): {
 			publicKey: readBytes(pubKeyPtr, 32),
 		};
 	} finally {
+		zeroScratch(savedOffset, memoryOffset);
 		memoryOffset = savedOffset;
 	}
 }
@@ -3076,6 +3182,7 @@ export function ed25519Sign(
 	message: Uint8Array,
 	secretKey: Uint8Array,
 ): Uint8Array {
+	assertLength("Ed25519 secret key", secretKey, 64);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -3098,6 +3205,7 @@ export function ed25519Sign(
 
 		return readBytes(sigPtr, 64);
 	} finally {
+		zeroScratch(savedOffset, memoryOffset);
 		memoryOffset = savedOffset;
 	}
 }
@@ -3114,6 +3222,8 @@ export function ed25519Verify(
 	signature: Uint8Array,
 	publicKey: Uint8Array,
 ): boolean {
+	assertLength("Ed25519 signature", signature, 64);
+	assertLength("Ed25519 public key", publicKey, 32);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -3143,6 +3253,7 @@ export function ed25519Verify(
  * @returns 32-byte public key
  */
 export function ed25519DerivePublicKey(secretKey: Uint8Array): Uint8Array {
+	assertLength("Ed25519 secret key", secretKey, 64);
 	const savedOffset = memoryOffset;
 	try {
 		const exports = getExports();
@@ -3158,6 +3269,7 @@ export function ed25519DerivePublicKey(secretKey: Uint8Array): Uint8Array {
 
 		return readBytes(pubKeyPtr, 32);
 	} finally {
+		zeroScratch(savedOffset, memoryOffset);
 		memoryOffset = savedOffset;
 	}
 }
@@ -3171,31 +3283,41 @@ export function ed25519KeypairFromSeed(seed: Uint8Array): {
 	secretKey: Uint8Array;
 	publicKey: Uint8Array;
 } {
-	const savedOffset = memoryOffset;
-	try {
-		const exports = getExports();
-		const seedPtr = malloc(32);
-		const secretPtr = malloc(64);
-		const pubKeyPtr = malloc(32);
+	assertLength("Ed25519 seed", seed, 32);
+	const exports = getExports();
+	if (typeof exports.ed25519KeypairFromSeed === "function") {
+		const savedOffset = memoryOffset;
+		try {
+			const seedPtr = malloc(32);
+			const secretPtr = malloc(64);
+			const pubKeyPtr = malloc(32);
 
-		writeBytes(seed, seedPtr);
+			writeBytes(seed, seedPtr);
 
-		const result = exports.ed25519KeypairFromSeed(
-			seedPtr,
-			secretPtr,
-			pubKeyPtr,
-		);
-		if (result !== 0) {
-			throw new Error("Ed25519 keypair generation failed");
+			const result = exports.ed25519KeypairFromSeed(
+				seedPtr,
+				secretPtr,
+				pubKeyPtr,
+			);
+			if (result !== 0) {
+				throw new Error("Ed25519 keypair generation failed");
+			}
+
+			return {
+				secretKey: readBytes(secretPtr, 64),
+				publicKey: readBytes(pubKeyPtr, 32),
+			};
+		} finally {
+			zeroScratch(savedOffset, memoryOffset);
+			memoryOffset = savedOffset;
 		}
-
-		return {
-			secretKey: readBytes(secretPtr, 64),
-			publicKey: readBytes(pubKeyPtr, 32),
-		};
-	} finally {
-		memoryOffset = savedOffset;
 	}
+
+	const publicKey = ed25519.getPublicKey(seed);
+	const secretKey = new Uint8Array(64);
+	secretKey.set(seed, 0);
+	secretKey.set(publicKey, 32);
+	return { secretKey, publicKey };
 }
 
 // ============================================================================
@@ -3245,6 +3367,7 @@ export function p256Sign(
 
 		return readBytes(sigPtr, 64);
 	} finally {
+		zeroScratch(savedOffset, memoryOffset);
 		memoryOffset = savedOffset;
 	}
 }
@@ -3306,6 +3429,7 @@ export function p256DerivePublicKey(privateKey: Uint8Array): Uint8Array {
 
 		return readBytes(pubKeyPtr, 64);
 	} finally {
+		zeroScratch(savedOffset, memoryOffset);
 		memoryOffset = savedOffset;
 	}
 }
@@ -3339,6 +3463,7 @@ export function p256Ecdh(
 
 		return readBytes(sharedPtr, 32);
 	} finally {
+		zeroScratch(savedOffset, memoryOffset);
 		memoryOffset = savedOffset;
 	}
 }

@@ -2,7 +2,10 @@ import { fromNumber } from "../../primitives/Address/fromNumber.js";
 import { consumeGas } from "../Frame/consumeGas.js";
 import { popStack } from "../Frame/popStack.js";
 import { pushStack } from "../Frame/pushStack.js";
-import { gasCostAccessAddress } from "./gasCostAccessAddress.js";
+import {
+	gasCostAccessAddress,
+	markAddressWarm,
+} from "./gasCostAccessAddress.js";
 
 /**
  * EXTCODESIZE opcode (0x3b) - Get size of an account's code
@@ -31,10 +34,11 @@ export function extcodesize(frame, host) {
 
 	const addr = fromNumber(addrU256);
 
-	// Calculate hardfork-aware gas cost with warm/cold tracking
-	const gasCost = gasCostAccessAddress(frame, addr);
+	// Calculate hardfork-aware gas cost with warm/cold tracking (EIP-150: 700 gas)
+	const gasCost = gasCostAccessAddress(frame, addr, 700n);
 	const gasErr = consumeGas(frame, gasCost);
 	if (gasErr) return gasErr;
+	markAddressWarm(frame, addr);
 
 	const code = host.getCode(addr);
 	const pushErr = pushStack(frame, BigInt(code.length));

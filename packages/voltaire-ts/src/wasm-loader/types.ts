@@ -179,7 +179,7 @@ export interface WasmExports {
 		codePtr: number,
 		codeLen: number,
 		currentPc: number,
-	) => number;
+	) => bigint;
 	primitives_bytecode_scan: (
 		codePtr: number,
 		codeLen: number,
@@ -313,7 +313,7 @@ export interface WasmExports {
 		pubPtr: number,
 	) => number;
 	ed25519DerivePublicKey: (secretPtr: number, pubPtr: number) => number;
-	ed25519KeypairFromSeed: (
+	ed25519KeypairFromSeed?: (
 		seedPtr: number,
 		secretPtr: number,
 		pubPtr: number,
@@ -439,21 +439,9 @@ export interface WasmExports {
 
 	// Access List functions (EIP-2930)
 	primitives_access_list_gas_cost: (
-		jsonPtr: number,
+		entriesPtr: number,
+		entriesLen: number,
 		outCostPtr: number,
-	) => number;
-	primitives_access_list_gas_savings: (
-		jsonPtr: number,
-		outSavingsPtr: number,
-	) => number;
-	primitives_access_list_includes_address: (
-		jsonPtr: number,
-		addressPtr: number,
-	) => number;
-	primitives_access_list_includes_storage_key: (
-		jsonPtr: number,
-		addressPtr: number,
-		keyPtr: number,
 	) => number;
 
 	// Authorization functions (EIP-7702)

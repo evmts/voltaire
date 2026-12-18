@@ -204,6 +204,9 @@ export type CreateResult = {
 	/** Runtime code or revert reason */
 	output: Uint8Array;
 
+	/** Logs emitted during constructor execution */
+	logs?: CallResult["logs"];
+
 	/** Gas refund */
 	gasRefund: bigint;
 };

@@ -159,6 +159,8 @@ export namespace Eip712Wasm {
 	// Value Encoding
 	// ==========================================================================
 
+	const textEncoder = new TextEncoder();
+
 	function encodeArrayValue(
 		type: string,
 		value: unknown,
@@ -167,7 +169,19 @@ export namespace Eip712Wasm {
 		if (!Array.isArray(value)) {
 			throw new Eip712EncodingError(`Expected array for type ${type}`);
 		}
-		const baseType = type.replace(/\[.*\]$/, "");
+		const match = type.match(/^(.+)\[(\d*)\]$/);
+		if (!match?.[1]) {
+			throw new Eip712EncodingError(`Invalid array type: ${type}`);
+		}
+		const baseType = match[1];
+		if (match[2]) {
+			const expectedLen = Number.parseInt(match[2], 10);
+			if (value.length !== expectedLen) {
+				throw new Eip712EncodingError(
+					`Expected ${expectedLen} elements for ${type}, got ${value.length}`,
+				);
+			}
+		}
 		const encodedElements = value.map((item) =>
 			encodeValue(baseType, item, types),
 		);
@@ -179,6 +193,57 @@ export namespace Eip712Wasm {
 		return Keccak256Wasm.hash(concatenated) as Uint8Array;
 	}
 
+	function encodeIntValue(
+		type: string,
+		value: unknown,
+		isUnsigned: boolean,
+		bits: number,
+	): Uint8Array {
+		if (bits < 8 || bits > 256 || bits % 8 !== 0) {
+			throw new Eip712EncodingError(
+				`Invalid ${isUnsigned ? "uint" : "int"} size: ${bits}`,
+			);
+		}
+		let num: bigint;
+		if (typeof value === "bigint") {
+			num = value;
+		} else if (typeof value === "number" && Number.isInteger(value)) {
+			num = BigInt(value);
+		} else if (typeof value === "string" && value.trim() !== "") {
+			num = BigInt(value);
+		} else {
+			throw new Eip712EncodingError(
+				`Cannot encode value of type ${typeof value} as ${type}`,
+			);
+		}
+		if (isUnsigned) {
+			const max = (1n << BigInt(bits)) - 1n;
+			if (num < 0n || num > max) {
+				throw new Eip712EncodingError(
+					`Value ${num} out of range for ${type} (0 to ${max})`,
+				);
+			}
+		} else {
+			const min = -(1n << (BigInt(bits) - 1n));
+			const max = (1n << (BigInt(bits) - 1n)) - 1n;
+			if (num < min || num > max) {
+				throw new Eip712EncodingError(
+					`Value ${num} out of range for ${type} (${min} to ${max})`,
+				);
+			}
+			if (num < 0n) {
+				num = (1n << 256n) + num;
+			}
+		}
+		const result = new Uint8Array(32);
+		let v = num;
+		for (let i = 31; i >= 0; i--) {
+			result[i] = Number(v & 0xffn);
+			v >>= 8n;
+		}
+		return result;
+	}
+
 	/**
 	 * Encode single value
 	 *
@@ -187,7 +252,6 @@ export namespace Eip712Wasm {
 	 * @param types - Type definitions (for structs)
 	 * @returns 32-byte encoded value
 	 */
-	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: EIP-712 encoding inherently complex
 	export function encodeValue(
 		type: string,
 		value: unknown,
@@ -198,36 +262,53 @@ export namespace Eip712Wasm {
 			return hashStruct(type, value as Message, types) as Uint8Array;
 		}
 		if (type === "string") {
-			const bytes = new TextEncoder().encode(value as string);
-			return Keccak256Wasm.hash(bytes) as Uint8Array;
+			return Keccak256Wasm.hash(
+				textEncoder.encode(value as string),
+			) as Uint8Array;
 		}
 		if (type === "bytes") {
 			return Keccak256Wasm.hash(value as Uint8Array) as Uint8Array;
 		}
-		const result = new Uint8Array(32);
-		if (type.startsWith("bytes")) {
-			const size = Number.parseInt(type.slice(5), 10);
-			result.set((value as Uint8Array).slice(0, size), 0);
+		const bytesMatch = type.match(/^bytes(\d+)$/);
+		if (bytesMatch?.[1]) {
+			const size = Number.parseInt(bytesMatch[1], 10);
+			if (size < 1 || size > 32) {
+				throw new Eip712EncodingError(`Invalid bytes size: ${type}`);
+			}
+			const bytes = value as Uint8Array;
+			if (!(bytes instanceof Uint8Array) || bytes.length !== size) {
+				throw new Eip712EncodingError(
+					`${type} must be ${size} bytes, got ${bytes instanceof Uint8Array ? bytes.length : typeof value}`,
+				);
+			}
+			const result = new Uint8Array(32);
+			result.set(bytes, 0);
 			return result;
 		}
 		if (type === "address") {
 			const addr =
 				typeof value === "string" ? hexToBytes(value) : (value as Uint8Array);
+			if (!(addr instanceof Uint8Array) || addr.length !== 20) {
+				throw new Eip712EncodingError("address must be 20 bytes");
+			}
+			const result = new Uint8Array(32);
 			result.set(addr, 12);
 			return result;
 		}
 		if (type === "bool") {
-			result[31] = (value as boolean) ? 1 : 0;
+			if (typeof value !== "boolean") {
+				throw new Eip712EncodingError(
+					`Expected boolean for bool, got ${typeof value}`,
+				);
+			}
+			const result = new Uint8Array(32);
+			result[31] = value ? 1 : 0;
 			return result;
 		}
-		if (type.startsWith("uint") || type.startsWith("int")) {
-			const num = value as bigint | number;
-			const bigNum = typeof num === "bigint" ? num : BigInt(num);
-			const hex = bigNum.toString(16).padStart(64, "0");
-			for (let i = 0; i < 32; i++) {
-				result[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-			}
-			return result;
+		const intMatch = type.match(/^(u?)int(\d*)$/);
+		if (intMatch) {
+			const bits = intMatch[2] ? Number.parseInt(intMatch[2], 10) : 256;
+			return encodeIntValue(type, value, intMatch[1] === "u", bits);
 		}
 		throw new Eip712EncodingError(`Unsupported type: ${type}`);
 	}

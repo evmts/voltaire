@@ -119,10 +119,24 @@ export function batchVerify(aggregatedSignature, messages, publicKeys) {
 	}
 
 	try {
-		// Deserialize signature
-		const sig = bls.Signature.fromBytes(aggregatedSignature);
-		// Build items array for verifyBatch
+		// IETF BLS CoreAggregateVerify requires distinct messages when Proof-of-Possession
+		// is not verified, preventing rogue-key forgery where an attacker cancels an
+		// honest key with pk2 = pk_evil - pk_honest on the same message.
+		const seenMessages = new Set();
 		const items = messages.map((msg, i) => {
+			if (!(msg instanceof Uint8Array)) {
+				throw new SignatureError(`Message at index ${i} must be Uint8Array`);
+			}
+			let key = "";
+			for (let j = 0; j < msg.length; j++) {
+				key += (msg[j] ?? 0).toString(16).padStart(2, "0");
+			}
+			if (seenMessages.has(key)) {
+				throw new SignatureError(
+					"Duplicate message in batchVerify violates distinct-message requirement",
+				);
+			}
+			seenMessages.add(key);
 			const pk = publicKeys[i];
 			if (!pk) {
 				throw new SignatureError(`Missing public key at index ${i}`);
@@ -132,7 +146,8 @@ export function batchVerify(aggregatedSignature, messages, publicKeys) {
 				publicKey: bls12_381.G2.Point.fromBytes(pk),
 			};
 		});
-		// noble provides verifyBatch for this use case
+		// Deserialize signature
+		const sig = bls.Signature.fromBytes(aggregatedSignature);
 		return bls.verifyBatch(sig, items);
 	} catch (_error) {
 		return false;
