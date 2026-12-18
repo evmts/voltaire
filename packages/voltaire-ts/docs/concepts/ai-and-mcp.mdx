@@ -70,6 +70,19 @@ flowchart LR
   </Tab>
 </Tabs>
 
+## Install the Agent Skills
+
+An agent skill is a `SKILL.md` file that teaches a coding agent how to use a library. Voltaire's are maintained in [evmts/skills](https://github.com/evmts/skills):
+
+```bash
+npx skills add evmts/skills --skill voltaire          # @tevm/voltaire
+npx skills add evmts/skills --skill voltaire-effect   # voltaire-effect
+```
+
+This site also serves a short entry skill at [`/skill.md`](https://voltaire.tevm.sh/skill.md), which `npx skills add https://voltaire.tevm.sh` installs. It covers hashing, addresses, ABI encoding and the imports agents most often get wrong, and it points to the full skills.
+
+Agent skills are not the copyable [Skills](/concepts/skills) in this site's catalog.
+
 ## Plain-Text Context (`llms.txt`)
 
 For agents or tools without MCP support, fetch the static plain-text indexes directly:
