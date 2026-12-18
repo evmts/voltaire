@@ -1,5 +1,4 @@
 import { InvalidFormatError, InvalidLengthError } from "../errors/index.js";
-import { fromBytes } from "./fromBytes.js";
 import { hexCharToValue } from "./utils.js";
 
 /**
@@ -36,7 +35,7 @@ export function trim(hex) {
 			docsPath: "/primitives/hex#error-handling",
 		});
 
-	const bytes = new Uint8Array(hexDigits.length / 2);
+	let firstNonZero = hexDigits.length;
 	for (let i = 0; i < hexDigits.length; i += 2) {
 		const charHigh = hexDigits[i];
 		const charLow = hexDigits[i + 1];
@@ -56,9 +55,9 @@ export function trim(hex) {
 					docsPath: "/primitives/hex#error-handling",
 				},
 			);
-		bytes[i / 2] = high * 16 + low;
+		if (firstNonZero === hexDigits.length && (high !== 0 || low !== 0)) {
+			firstNonZero = i;
+		}
 	}
-	let start = 0;
-	while (start < bytes.length && bytes[start] === 0) start++;
-	return fromBytes(bytes.slice(start));
+	return `0x${hexDigits.slice(firstNonZero).toLowerCase()}`;
 }

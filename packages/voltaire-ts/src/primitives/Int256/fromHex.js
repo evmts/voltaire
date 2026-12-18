@@ -41,8 +41,18 @@ export function fromHex(hex) {
 		});
 	}
 
-	// Parse as unsigned
+	// Parse as unsigned and reject values outside [0, 2^256 - 1]
 	const unsigned = BigInt(`0x${cleanHex}`);
+	if (unsigned >= MODULO) {
+		throw new IntegerOverflowError(
+			`Int256 hex value exceeds 256 bits: ${hex}`,
+			{
+				value: unsigned,
+				max: MAX,
+				type: "int256",
+			},
+		);
+	}
 
 	// Convert from two's complement if high bit is set
 	const highBit = 2n ** BigInt(BITS - 1);

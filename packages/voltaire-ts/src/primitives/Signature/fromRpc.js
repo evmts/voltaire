@@ -61,20 +61,40 @@ export function fromRpc(rpc) {
 	// Parse v - prefer explicit v if provided, otherwise derive from yParity
 	let vValue;
 	if (v !== undefined) {
-		vValue = typeof v === "string" ? Number.parseInt(v, 16) : v;
-		if (!Number.isInteger(vValue)) {
+		if (typeof v === "string") {
+			if (!/^(?:0x|0X)?[0-9a-fA-F]+$/.test(v)) {
+				throw new InvalidSignatureFormatError(`Invalid RPC signature v: ${v}`, {
+					value: v,
+					expected: "integer or hex string",
+				});
+			}
+			vValue = Number.parseInt(v, 16);
+		} else {
+			vValue = v;
+		}
+		if (!Number.isSafeInteger(vValue) || vValue < 0) {
 			throw new InvalidSignatureFormatError(`Invalid RPC signature v: ${v}`, {
 				value: v,
 				expected: "integer or hex string",
 			});
 		}
 	} else if (yParity !== undefined) {
-		const yParityNum =
-			typeof yParity === "string" ? Number.parseInt(yParity, 16) : yParity;
-		if (!Number.isInteger(yParityNum)) {
+		let yParityNum;
+		if (typeof yParity === "string") {
+			if (!/^(?:0x|0X)?[0-9a-fA-F]+$/.test(yParity)) {
+				throw new InvalidSignatureFormatError(
+					`Invalid RPC signature yParity: ${yParity}`,
+					{ value: yParity, expected: "0 or 1" },
+				);
+			}
+			yParityNum = Number.parseInt(yParity, 16);
+		} else {
+			yParityNum = yParity;
+		}
+		if (yParityNum !== 0 && yParityNum !== 1) {
 			throw new InvalidSignatureFormatError(
 				`Invalid RPC signature yParity: ${yParity}`,
-				{ value: yParity, expected: "integer or hex string" },
+				{ value: yParity, expected: "0 or 1" },
 			);
 		}
 		vValue = 27 + yParityNum;

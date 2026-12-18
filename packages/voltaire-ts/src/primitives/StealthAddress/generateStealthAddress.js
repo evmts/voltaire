@@ -1,6 +1,6 @@
+import { secp256k1 } from "@noble/curves/secp256k1.js";
 import * as Keccak256 from "../../crypto/Keccak256/index.js";
 import * as Secp256k1 from "../../crypto/Secp256k1/index.js";
-import * as BrandedAddress from "../Address/internal-index.js";
 import { compressPublicKey } from "./compressPublicKey.js";
 import { computeViewTag } from "./computeViewTag.js";
 import { PRIVATE_KEY_SIZE } from "./constants.js";
@@ -68,49 +68,37 @@ export function generateStealthAddress(metaAddress, ephemeralPrivateKey) {
 				compressPublicKey(ephemeralPublicKeyUncompressed)
 			);
 
-		// 3. Decompress viewing public key for ECDH
-		const viewingPubKeyUncompressed = decompressPublicKey(viewingPubKey);
-
-		// 4. Compute shared secret: ECDH(ephemeralPrivKey, viewingPubKey)
-		const sharedSecret = Secp256k1.ecdh(
-			/** @type {*} */ (ephemeralPrivateKey),
-			/** @type {*} */ (viewingPubKeyUncompressed),
+		// 3. Compute shared secret per ERC-5564 Scheme ID 1:
+		// 33-byte compressed SEC1 point S = p_ephemeral * P_view
+		const sharedSecret = secp256k1.getSharedSecret(
+			ephemeralPrivateKey,
+			viewingPubKey,
+			true,
 		);
 
-		// 5. Hash shared secret
+		// 4. Hash compressed shared secret: s_h = keccak256(compress(S))
 		const hashedSecret = Keccak256.hash(sharedSecret);
 
-		// 6. Compute view tag
+		// 5. Compute view tag (first byte of s_h)
 		const viewTag = computeViewTag(hashedSecret);
 
-		// 7. Compute stealth point: hashedSecret * G
+		// 6. Compute stealth point: hashedSecret * G
 		const stealthPoint = Secp256k1.scalarMultiply(hashedSecret);
 
-		// 8. Decompress spending public key for point addition
+		// 7. Decompress spending public key for point addition
 		const spendingPubKeyUncompressed = decompressPublicKey(spendingPubKey);
 
-		// 9. Compute stealth public key: spendingPubKey + stealthPoint
+		// 8. Compute stealth public key: spendingPubKey + stealthPoint
 		const stealthPubKey = Secp256k1.addPoints(
 			/** @type {*} */ (spendingPubKeyUncompressed),
 			stealthPoint,
 		);
 
-		// 10. Derive address from stealth public key
-		// Split into x and y coordinates
-		const x = stealthPubKey.slice(0, 32);
-		const y = stealthPubKey.slice(32, 64);
-
-		// Convert to bigint
-		let xBigInt = 0n;
-		for (let i = 0; i < 32; i++) {
-			xBigInt = (xBigInt << 8n) | BigInt(/** @type {number} */ (x[i]));
-		}
-		let yBigInt = 0n;
-		for (let i = 0; i < 32; i++) {
-			yBigInt = (yBigInt << 8n) | BigInt(/** @type {number} */ (y[i]));
-		}
-
-		const stealthAddress = BrandedAddress.fromPublicKey(xBigInt, yBigInt);
+		// 9. Derive 20-byte Ethereum address directly from 64-byte uncompressed pubkey
+		const stealthAddress =
+			/** @type {import('../Address/AddressType.js').AddressType} */ (
+				Keccak256.hash(stealthPubKey).slice(12)
+			);
 
 		return {
 			stealthAddress,

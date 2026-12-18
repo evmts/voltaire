@@ -1,6 +1,6 @@
+import { hash as keccak256 } from "../../crypto/Keccak256/hash.js";
 import { Secp256k1 } from "../../crypto/Secp256k1/index.js";
 import type { AddressType as BrandedAddress } from "../Address/AddressType.js";
-import { fromPublicKey } from "../Address/internal-index.js";
 import {
 	DecodingError,
 	InvalidFormatError,
@@ -115,6 +115,17 @@ export function decodeYParity(field: BrandedRlp | undefined): 0 | 1 {
  * @internal
  */
 export function encodeBigintCompact(value: bigint): Uint8Array {
+	if (value < 0n) {
+		throw new InvalidFormatError(
+			`Cannot RLP-encode negative bigint: ${value}`,
+			{
+				code: -32602,
+				value,
+				expected: "non-negative bigint",
+				docsPath: DOCS,
+			},
+		);
+	}
 	if (value === 0n) {
 		return new Uint8Array(0);
 	}
@@ -274,17 +285,7 @@ export function recoverAddress(
 	messageHash: HashType,
 ): BrandedAddress {
 	const publicKey = Secp256k1.recoverPublicKey(signature, messageHash);
-
-	let x = 0n;
-	let y = 0n;
-	for (let i = 0; i < 32; i++) {
-		// biome-ignore lint/style/noNonNullAssertion: loop bounds checked
-		x = (x << 8n) | BigInt(publicKey[i]!);
-		// biome-ignore lint/style/noNonNullAssertion: loop bounds checked
-		y = (y << 8n) | BigInt(publicKey[32 + i]!);
-	}
-
-	return fromPublicKey(x, y);
+	return keccak256(publicKey).slice(12) as BrandedAddress;
 }
 
 /**

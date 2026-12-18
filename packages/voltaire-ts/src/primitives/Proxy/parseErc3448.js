@@ -16,13 +16,19 @@ export function parseErc3448(bytecode) {
 		return null;
 	}
 
-	// Read metadata length from last 32 bytes (big-endian uint256)
-	let metadataLength = 0;
-	for (let i = 0; i < 32; i++) {
-		metadataLength =
-			(metadataLength << 8) |
-			/** @type {*} */ (bytecode[bytecode.length - 32 + i]);
+	// Read metadata length from last 32 bytes (big-endian uint256).
+	// Any non-zero byte in the upper 28 bytes cannot fit in a valid bytecode buffer.
+	const lenStart = bytecode.length - 32;
+	for (let i = 0; i < 28; i++) {
+		if (bytecode[lenStart + i] !== 0) {
+			return null;
+		}
 	}
+	const metadataLength =
+		/** @type {number} */ (bytecode[lenStart + 28]) * 16_777_216 +
+		/** @type {number} */ (bytecode[lenStart + 29]) * 65_536 +
+		/** @type {number} */ (bytecode[lenStart + 30]) * 256 +
+		/** @type {number} */ (bytecode[lenStart + 31]);
 
 	// Validate total length matches expected size
 	const expectedLength = 55 + metadataLength + 32;

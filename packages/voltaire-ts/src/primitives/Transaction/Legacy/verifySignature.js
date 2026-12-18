@@ -67,17 +67,19 @@ export function VerifySignature({
 			if (chainId !== null) {
 				// EIP-155: v = chainId * 2 + 35 + recoveryBit
 				const recoveryBit = Number(this.v - chainId * 2n - 35n);
+				if (recoveryBit !== 0 && recoveryBit !== 1) return false;
 				v = recoveryBit + 27;
 			} else {
-				// Pre-EIP-155: v = 27 + recoveryBit
+				// Pre-EIP-155: v must be 27 or 28 (0/1 are illegal for Legacy txs)
+				if (this.v !== 27n && this.v !== 28n) return false;
 				v = Number(this.v);
 			}
 
 			// Create HashType for r and s
 			const sBytes = this.s;
-			// EIP-2: Reject high-s signatures to prevent malleability
+			// EIP-2: Reject zero and high-s signatures to prevent malleability
 			const sValue = BigInt(`0x${encodeHexDigits(sBytes)}`);
-			if (sValue > SECP256K1_HALF_N) {
+			if (sValue === 0n || sValue > SECP256K1_HALF_N) {
 				return false;
 			}
 

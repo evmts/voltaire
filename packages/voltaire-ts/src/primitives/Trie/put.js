@@ -226,7 +226,8 @@ export function Put(deps) {
 	return function put(trie, key, value) {
 		const nodes = new Map(trie.nodes);
 		const nibbles = keyToNibbles(key);
-		const root = insertAt(nodes, trie.root, nibbles, value);
+		const storedValue = value.slice();
+		const root = insertAt(nodes, trie.root, nibbles, storedValue);
 		return { nodes, root };
 	};
 }

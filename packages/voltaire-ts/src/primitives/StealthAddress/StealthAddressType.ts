@@ -92,4 +92,5 @@ export interface GenerateStealthAddressResult {
 export interface CheckStealthAddressResult {
 	isForRecipient: boolean;
 	stealthPrivateKey?: Uint8Array;
+	hashedSecret?: Uint8Array;
 }

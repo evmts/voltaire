@@ -11,14 +11,14 @@
 ;; This file asserts ONLY the hypotheses. Expected `sat`: the hypotheses
 ;; are consistent, so the companion `unsat` proof is not vacuous.
 ;; Modelled production source (pinned in verify/smt/model_pins.json):
-;; --- [ts] packages/voltaire-ts/src/primitives/Abi/decodeValue.js:16 (decodeUint256)
+;; --- [ts] packages/voltaire-ts/src/primitives/Abi/decodeValue.js:36 (decodeUint256)
 ;;   | export function decodeUint256(data, offset) {
 ;;   | 	if (offset + 32 > data.length) {
 ;;   | 		throw new AbiDecodingError("Data too small for uint256");
 ;;   | 	}
 ;;   | 	return Uint.toBigInt(Uint.fromAbiEncoded(data.subarray(offset, offset + 32)));
 ;;   | }
-;; --- [ts] packages/voltaire-ts/src/primitives/Abi/decodeValue.js:31 (safeToNumber)
+;; --- [ts] packages/voltaire-ts/src/primitives/Abi/decodeValue.js:51 (safeToNumber)
 ;;   | function safeToNumber(value, context) {
 ;;   | 	if (value > BigInt(Number.MAX_SAFE_INTEGER)) {
 ;;   | 		throw new AbiDecodingError(
@@ -27,7 +27,7 @@
 ;;   | 	}
 ;;   | 	return Number(value);
 ;;   | }
-;; --- [ts] packages/voltaire-ts/src/primitives/Abi/decodeValue.js:178 (decodeValue)
+;; --- [ts] packages/voltaire-ts/src/primitives/Abi/decodeValue.js:198 (decodeValue)
 ;;   | export function decodeValue(
 ;;   | 	type,
 ;;   | 	data,
@@ -46,6 +46,11 @@
 ;;   | 				decodeUint256(data, offset),
 ;;   | 				"Tuple data offset",
 ;;   | 			);
+;;   | 			if (dataOffset > data.length) {
+;;   | 				throw new AbiDecodingError(
+;;   | 					`Tuple data offset ${dataOffset} out of bounds (data length ${data.length})`,
+;;   | 				);
+;;   | 			}
 ;;   | 			const value = decodeParameters(
 ;;   | 				components,
 ;;   | 				data.subarray(dataOffset),
@@ -103,7 +108,7 @@
 ;;   | 		return { value, newOffset: offset + 32 };
 ;;   | 	}
 ;;   | 
-;;   | 	const fixedArrayMatch = type.match(/^(.+)\[(\d+)\]$/);
+;;   | 	const fixedArrayMatch = FIXED_ARRAY_REGEX.exec(type);
 ;;   | 	if (fixedArrayMatch?.[1] && fixedArrayMatch[2]) {
 ;;   | 		const elementType = /** @type {Parameter["type"]} */ (fixedArrayMatch[1]);
 ;;   | 		const arraySize = Number.parseInt(fixedArrayMatch[2], 10);
@@ -113,6 +118,11 @@
 ;;   | 				decodeUint256(data, offset),
 ;;   | 				"Fixed array data offset",
 ;;   | 			);
+;;   | 			if (dataOffset > data.length) {
+;;   | 				throw new AbiDecodingError(
+;;   | 					`Fixed array data offset ${dataOffset} out of bounds (data length ${data.length})`,
+;;   | 				);
+;;   | 			}
 ;;   | 			const value = decodeArray(
 ;;   | 				elementType,
 ;;   | 				components,
@@ -134,8 +144,9 @@
 ;;   | 		return { value, newOffset: offset + staticSize(type, components) };
 ;;   | 	}
 ;;   | 
-;;   | 	if (type.startsWith("uint")) {
-;;   | 		const bits = type === "uint" ? 256 : Number.parseInt(type.slice(4), 10);
+;;   | 	const uintMatch = UINT_TYPE_REGEX.exec(type);
+;;   | 	if (uintMatch) {
+;;   | 		const bits = parseIntBits(uintMatch[1], type);
 ;;   | 		const value = decodeUint256(data, offset);
 ;;   | 		const max = (1n << BigInt(bits)) - 1n;
 ;;   | 		if (value > max) {
@@ -144,8 +155,9 @@
 ;;   | 		return { value, newOffset: offset + 32 };
 ;;   | 	}
 ;;   | 
-;;   | 	if (type.startsWith("int")) {
-;;   | 		const bits = type === "int" ? 256 : Number.parseInt(type.slice(3), 10);
+;;   | 	const intMatch = INT_TYPE_REGEX.exec(type);
+;;   | 	if (intMatch) {
+;;   | 		const bits = parseIntBits(intMatch[1], type);
 ;;   | 		const unsigned = decodeUint256(data, offset);
 ;;   | 		if (bits === 256) {
 ;;   | 			const value = unsigned >= 1n << 255n ? unsigned - (1n << 256n) : unsigned;
@@ -210,8 +222,9 @@
 ;;   | 		return decodeFixedBytes(type, 24, data, offset, budget);
 ;;   | 	}
 ;;   | 
-;;   | 	if (type.startsWith("bytes") && type.length > 5) {
-;;   | 		const size = Number.parseInt(type.slice(5), 10);
+;;   | 	const bytesMatch = BYTES_N_REGEX.exec(type);
+;;   | 	if (bytesMatch?.[1]) {
+;;   | 		const size = Number(bytesMatch[1]);
 ;;   | 		if (size >= 1 && size <= 32) {
 ;;   | 			return decodeFixedBytes(type, size, data, offset, budget);
 ;;   | 		}
@@ -248,7 +261,7 @@
 ;;   | 		}
 ;;   | 		chargeBytes(length, budget);
 ;;   | 		const bytes = data.subarray(dataOffset + 32, dataOffset + 32 + length);
-;;   | 		const value = new TextDecoder().decode(bytes);
+;;   | 		const value = textDecoder.decode(bytes);
 ;;   | 		return { value, newOffset: offset + 32 };
 ;;   | 	}
 ;;   | 

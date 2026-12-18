@@ -1,4 +1,3 @@
-import { ZERO } from "./constants.js";
 import { Keccak256 } from "./keccak256.js";
 
 /**
@@ -30,19 +29,24 @@ export function MerkleRoot({ keccak256 }) {
 	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: merkle tree algorithm requires branching
 	return function merkleRoot(hashes) {
 		if (hashes.length === 0) {
-			return ZERO;
+			return /** @type {import('./HashType.js').HashType} */ (
+				new Uint8Array(32)
+			);
 		}
 
 		if (hashes.length === 1) {
 			const first = hashes[0];
 			if (!first) {
-				return ZERO;
+				return /** @type {import('./HashType.js').HashType} */ (
+					new Uint8Array(32)
+				);
 			}
 			return first;
 		}
 
-		// Work with a copy to avoid mutating input
+		// Work with a copy to avoid mutating input; reuse a 64-byte scratch buffer
 		let currentLevel = [...hashes];
+		const combined64 = new Uint8Array(64);
 
 		while (currentLevel.length > 1) {
 			const nextLevel = [];
@@ -58,8 +62,11 @@ export function MerkleRoot({ keccak256 }) {
 				if (!right) {
 					// Odd number of nodes, promote the last one
 					nextLevel.push(left);
+				} else if (left.length === 32 && right.length === 32) {
+					combined64.set(left, 0);
+					combined64.set(right, 32);
+					nextLevel.push(hash(combined64));
 				} else {
-					// Combine left and right
 					const combined = new Uint8Array(left.length + right.length);
 					combined.set(left, 0);
 					combined.set(right, left.length);
@@ -71,6 +78,9 @@ export function MerkleRoot({ keccak256 }) {
 		}
 
 		const root = currentLevel[0];
-		return root ?? ZERO;
+		return (
+			root ??
+			/** @type {import('./HashType.js').HashType} */ (new Uint8Array(32))
+		);
 	};
 }

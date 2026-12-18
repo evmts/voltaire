@@ -2,6 +2,28 @@ import { Address } from "../Address/index.js";
 import * as Hex from "../Hex/index.js";
 import { AbiEncodingError, AbiParameterMismatchError } from "./Errors.js";
 
+const textEncoder = new TextEncoder();
+const FIXED_ARRAY_REGEX = /^(.+)\[(\d+)\]$/;
+const UINT_TYPE_REGEX = /^uint(\d+)?$/;
+const INT_TYPE_REGEX = /^int(\d+)?$/;
+const BYTES_N_REGEX = /^bytes(\d+)$/;
+
+/**
+ * Parse and validate Solidity integer bit width (8..256, multiple of 8).
+ * @param {string | undefined} raw
+ * @param {string} type
+ * @returns {number}
+ */
+function parseIntBits(raw, type) {
+	const bits = raw === undefined ? 256 : Number(raw);
+	if (bits < 8 || bits > 256 || bits % 8 !== 0) {
+		throw new AbiEncodingError(`Invalid integer bit width in type: ${type}`, {
+			context: { type, bits },
+		});
+	}
+	return bits;
+}
+
 /**
  * ABI encodePacked - compact encoding without padding
  * Used for hash computations where standard ABI encoding would waste space
@@ -88,7 +110,7 @@ function encodePackedValue(type, value, isArrayElement = false) {
 	}
 
 	// Fixed arrays - also check early
-	const fixedArrayMatch = type.match(/^(.+)\[(\d+)\]$/);
+	const fixedArrayMatch = FIXED_ARRAY_REGEX.exec(type);
 	if (fixedArrayMatch?.[1] && fixedArrayMatch[2]) {
 		const elementType = fixedArrayMatch[1];
 		const length = Number.parseInt(fixedArrayMatch[2], 10);
@@ -144,7 +166,7 @@ function encodePackedValue(type, value, isArrayElement = false) {
 
 	// String - UTF-8 bytes, no length prefix
 	if (type === "string") {
-		return new TextEncoder().encode(/** @type {string} */ (value));
+		return textEncoder.encode(/** @type {string} */ (value));
 	}
 
 	// Bytes - raw bytes, no length prefix
@@ -156,8 +178,9 @@ function encodePackedValue(type, value, isArrayElement = false) {
 	}
 
 	// Fixed bytes are right-padded only inside arrays.
-	if (type.startsWith("bytes")) {
-		const size = Number.parseInt(type.slice(5), 10);
+	const bytesMatch = BYTES_N_REGEX.exec(type);
+	if (bytesMatch?.[1]) {
+		const size = Number(bytesMatch[1]);
 		if (size >= 1 && size <= 32) {
 			const bytes =
 				typeof value === "string"
@@ -181,8 +204,9 @@ function encodePackedValue(type, value, isArrayElement = false) {
 	}
 
 	// Uint - minimal bytes needed normally, 32 bytes when array element
-	if (type.startsWith("uint")) {
-		const bits = type === "uint" ? 256 : Number.parseInt(type.slice(4), 10);
+	const uintMatch = UINT_TYPE_REGEX.exec(type);
+	if (uintMatch) {
+		const bits = parseIntBits(uintMatch[1], type);
 		const bytes = isArrayElement ? 32 : bits / 8;
 		let bigintValue;
 		if (typeof value === "number") {
@@ -190,9 +214,16 @@ function encodePackedValue(type, value, isArrayElement = false) {
 		} else if (typeof value === "bigint") {
 			bigintValue = value;
 		} else {
-			// Convert string or other types to BigInt
 			bigintValue = BigInt(
 				/** @type {string | number | bigint | boolean} */ (value),
+			);
+		}
+
+		const max = (1n << BigInt(bits)) - 1n;
+		if (bigintValue < 0n || bigintValue > max) {
+			throw new AbiEncodingError(
+				`Value ${bigintValue} out of range for ${type}`,
+				{ context: { type, value: bigintValue, bits } },
 			);
 		}
 
@@ -207,8 +238,9 @@ function encodePackedValue(type, value, isArrayElement = false) {
 	}
 
 	// Int - minimal bytes needed normally, 32 bytes when array element (two's complement)
-	if (type.startsWith("int")) {
-		const bits = type === "int" ? 256 : Number.parseInt(type.slice(3), 10);
+	const intMatch = INT_TYPE_REGEX.exec(type);
+	if (intMatch) {
+		const bits = parseIntBits(intMatch[1], type);
 		const targetBytes = isArrayElement ? 32 : bits / 8;
 		let bigintValue;
 		if (typeof value === "number") {
@@ -216,9 +248,17 @@ function encodePackedValue(type, value, isArrayElement = false) {
 		} else if (typeof value === "bigint") {
 			bigintValue = value;
 		} else {
-			// Convert string or other types to BigInt
 			bigintValue = BigInt(
 				/** @type {string | number | bigint | boolean} */ (value),
+			);
+		}
+
+		const min = -(1n << BigInt(bits - 1));
+		const max = (1n << BigInt(bits - 1)) - 1n;
+		if (bigintValue < min || bigintValue > max) {
+			throw new AbiEncodingError(
+				`Value ${bigintValue} out of range for ${type}`,
+				{ context: { type, value: bigintValue, bits } },
 			);
 		}
 

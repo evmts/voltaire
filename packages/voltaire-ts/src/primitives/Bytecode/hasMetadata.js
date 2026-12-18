@@ -13,13 +13,11 @@
  * ```
  */
 export function hasMetadata(code) {
-	// Solidity metadata starts with 0xa2 0x64 ('ipfs') or 0xa2 0x65 ('bzzr')
-	// and ends with 0x00 0x33 (length 51) at the very end
+	// Solidity metadata ends with a 2-byte big-endian CBOR length marker
 	if (code.length < 2) return false;
 
-	const lastTwo = code.slice(-2);
-	const b0 = lastTwo[0] ?? 0;
-	const b1 = lastTwo[1] ?? 0;
+	const b0 = code[code.length - 2] ?? 0;
+	const b1 = code[code.length - 1] ?? 0;
 	// Check for common metadata length markers
 	return b0 === 0x00 && b1 >= 0x20 && b1 <= 0x40;
 }

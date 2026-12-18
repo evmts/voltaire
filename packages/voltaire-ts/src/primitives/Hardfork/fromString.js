@@ -26,8 +26,11 @@ export function fromString(name) {
 		cleanName = name.substring(start);
 	}
 
-	// Case-insensitive comparison
+	// Case-insensitive comparison (Object.hasOwn guards against prototype keys)
 	const lower = cleanName.toLowerCase();
+	if (!Object.hasOwn(NAME_TO_HARDFORK, lower)) {
+		return undefined;
+	}
 	return /** @type {import('./HardforkType.js').HardforkType | undefined} */ (
 		NAME_TO_HARDFORK[/** @type {keyof typeof NAME_TO_HARDFORK} */ (lower)]
 	);

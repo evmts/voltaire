@@ -479,8 +479,29 @@ describe("Siwe.validate", () => {
 		expect(result.valid).toBe(false);
 		if (!result.valid) {
 			expect(result.error.type).toBe("invalid_nonce");
-			expect(result.error.message).toContain("at least 8 characters");
+			expect(result.error.message).toContain("at least 8");
 		}
+	});
+
+	it("rejects CRLF/LF injection in single-line fields and non-RFC3339 timestamps", () => {
+		expect(
+			Siwe.validate({
+				...createBasicMessage(),
+				domain: "example.com\nURI: https://evil.com",
+			}).valid,
+		).toBe(false);
+		expect(
+			Siwe.validate({
+				...createBasicMessage(),
+				nonce: "12345678\nExpiration Time: 2099-01-01T00:00:00Z",
+			}).valid,
+		).toBe(false);
+		expect(
+			Siwe.validate({
+				...createBasicMessage(),
+				issuedAt: "2021",
+			}).valid,
+		).toBe(false);
 	});
 
 	it("accepts nonce with exactly 8 characters", () => {
@@ -697,7 +718,8 @@ describe("SIWE Edge Cases", () => {
 			address: addr,
 		};
 		const formatted = Siwe.format(message);
-		expect(formatted).toContain("0xffffffffffffffffffffffffffffffffffffffff");
+		// EIP-4361 requires EIP-55 checksummed address
+		expect(formatted).toContain("0xFFfFfFffFFfffFFfFFfFFFFFffFFFffffFfFFFfF");
 	});
 
 	it("handles very long statement", () => {

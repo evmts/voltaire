@@ -467,13 +467,14 @@ describe("BloomFilter - Yellow Paper Compliance", () => {
 
 			BloomFilter.add(filter, emptyItem);
 
-			// Verify the specific bits are set
-			// Bit 1490: byte 186 (1490/8), bit 2 (1490%8)
-			expect((filter[186] & (1 << 2)) !== 0).toBe(true);
-			// Bit 1537: byte 192 (1537/8), bit 1 (1537%8)
-			expect((filter[192] & (1 << 1)) !== 0).toBe(true);
-			// Bit 1783: byte 222 (1783/8), bit 7 (1783%8)
-			expect((filter[222] & (1 << 7)) !== 0).toBe(true);
+			// Verify the specific bits are set in Yellow Paper / Geth big-endian byte order:
+			// byte index = 255 - Math.floor(h / 8), bit = h % 8
+			// Bit 1490: byte 255 - 186 = 69, bit 2 (1490 % 8)
+			expect((filter[69] & (1 << 2)) !== 0).toBe(true);
+			// Bit 1537: byte 255 - 192 = 63, bit 1 (1537 % 8)
+			expect((filter[63] & (1 << 1)) !== 0).toBe(true);
+			// Bit 1783: byte 255 - 222 = 33, bit 7 (1783 % 8)
+			expect((filter[33] & (1 << 7)) !== 0).toBe(true);
 		});
 
 		it("builds bloom filter compatible with real Ethereum blocks", () => {

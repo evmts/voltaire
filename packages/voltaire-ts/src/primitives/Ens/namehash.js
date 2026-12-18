@@ -1,3 +1,5 @@
+const textEncoder = new TextEncoder();
+
 /**
  * Factory: Create ENS namehash function with explicit crypto dependency
  * @param {Object} deps - Crypto dependencies
@@ -24,21 +26,18 @@ export function Namehash({ keccak256 }) {
 			return hash;
 		}
 
-		// Split into labels and process in reverse order
+		// Split into labels and process in reverse order using one reusable 64B buffer
 		const labels = name.split(".");
+		const combined = new Uint8Array(64);
 
 		for (let i = labels.length - 1; i >= 0; i--) {
 			const label = labels[i];
 			if (label === undefined || label.length === 0) continue;
 
-			// Hash the label
-			const labelHash = keccak256(new TextEncoder().encode(label));
-
-			// Concatenate parent hash and label hash, then hash again
-			const combined = new Uint8Array(64);
-			combined.set(new Uint8Array(hash), 0);
-			combined.set(new Uint8Array(labelHash), 32);
-			hash = new Uint8Array(keccak256(combined));
+			const labelHash = keccak256(textEncoder.encode(label));
+			combined.set(hash, 0);
+			combined.set(labelHash, 32);
+			hash = keccak256(combined);
 		}
 
 		return hash;

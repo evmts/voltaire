@@ -657,14 +657,14 @@ describe("validate - timestamp security", () => {
 // ============================================================================
 
 describe("validate - injection attack prevention", () => {
-	it("handles newlines in domain", () => {
+	it("rejects newlines in domain", () => {
 		const message = {
 			...createBasicMessage(),
 			domain: "example.com\nmalicious.com",
 		};
 		const result = validate(message);
 
-		expect(result.valid).toBe(true);
+		expect(result.valid).toBe(false);
 	});
 
 	it("handles newlines in statement", () => {
@@ -677,14 +677,14 @@ describe("validate - injection attack prevention", () => {
 		expect(result.valid).toBe(true);
 	});
 
-	it("handles special characters in nonce", () => {
+	it("rejects special characters in nonce per EIP-4361 ABNF", () => {
 		const message = {
 			...createBasicMessage(),
 			nonce: "12345678!@#$%^&*()",
 		};
 		const result = validate(message);
 
-		expect(result.valid).toBe(true);
+		expect(result.valid).toBe(false);
 	});
 
 	it("handles unicode in domain", () => {
@@ -1158,11 +1158,11 @@ describe("validate - nonce format", () => {
 		expect(result.valid).toBe(true);
 	});
 
-	it("accepts nonce with special characters", () => {
+	it("rejects nonce with non-alphanumeric characters per EIP-4361", () => {
 		const message = { ...createBasicMessage(), nonce: "12345678-abc" };
 		const result = validate(message);
 
-		expect(result.valid).toBe(true);
+		expect(result.valid).toBe(false);
 	});
 
 	it("accepts very long nonce", () => {

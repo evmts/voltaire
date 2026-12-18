@@ -1,3 +1,5 @@
+import { encodeHexDigits } from "../Hex/encodeHexDigits.js";
+
 /**
  * Convert Bytes to bigint
  *
@@ -16,10 +18,5 @@ export function toBigInt(bytes) {
 		return 0n;
 	}
 
-	let result = 0n;
-	for (let i = 0; i < bytes.length; i++) {
-		result = result * 256n + BigInt(/** @type {number} */ (bytes[i]));
-	}
-
-	return result;
+	return BigInt(`0x${encodeHexDigits(bytes)}`);
 }

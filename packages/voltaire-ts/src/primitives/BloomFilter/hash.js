@@ -13,10 +13,18 @@ import { hash as keccak256 } from "../../crypto/Keccak256/hash.js";
  * @returns {number} Bit position in filter
  */
 export function hashFromKeccak(keccakHash, seed, m) {
-	// Get byte pair at position seed * 2 (i.e., [0,1], [2,3], [4,5])
-	const byteIndex = seed * 2;
-	const highByte = keccakHash[byteIndex] ?? 0;
-	const lowByte = keccakHash[byteIndex + 1] ?? 0;
+	// Standard Ethereum seeds 0..15 read directly from the 32-byte keccak digest.
+	// For custom filters with k > 16, iteratively re-hash each 16-seed block so
+	// extra hash functions do not collapse to 0.
+	let digest = keccakHash;
+	let rounds = seed >> 4;
+	while (rounds > 0) {
+		digest = keccak256(digest);
+		rounds--;
+	}
+	const byteIndex = (seed & 15) * 2;
+	const highByte = digest[byteIndex] ?? 0;
+	const lowByte = digest[byteIndex + 1] ?? 0;
 
 	// Convert to 16-bit big-endian integer and take modulo m
 	const value = (highByte << 8) | lowByte;

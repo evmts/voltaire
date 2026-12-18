@@ -57,26 +57,24 @@ export function toData(blob) {
 		);
 	}
 
-	// Extract data
+	// Extract data in 31-byte field chunks (field 0 holds up to 27 bytes at [5..32])
 	const data = new Uint8Array(dataLength);
-	let dataOffset = 0;
-	let blobOffset = 5; // Start after length prefix (0 + 1-4)
+	const firstChunkLen = Math.min(dataLength, BYTES_PER_FIELD_ELEMENT - 5);
+	if (firstChunkLen > 0) {
+		data.set(blob.subarray(5, 5 + firstChunkLen), 0);
+	}
 
+	const usablePerField = BYTES_PER_FIELD_ELEMENT - 1;
+	let dataOffset = firstChunkLen;
+	let fieldStart = BYTES_PER_FIELD_ELEMENT;
 	while (dataOffset < dataLength) {
-		const fieldIndex = Math.floor(blobOffset / BYTES_PER_FIELD_ELEMENT);
-		const fieldStart = fieldIndex * BYTES_PER_FIELD_ELEMENT;
-		const posInField = blobOffset - fieldStart;
-
-		// Skip position 0 of each field element (always 0x00)
-		if (posInField === 0) {
-			blobOffset = fieldStart + 1;
-			continue;
-		}
-
-		// Copy data byte (index is always in bounds by construction)
-		data[dataOffset] = /** @type {number} */ (blob[blobOffset]);
-		dataOffset++;
-		blobOffset++;
+		const chunkLen = Math.min(dataLength - dataOffset, usablePerField);
+		data.set(
+			blob.subarray(fieldStart + 1, fieldStart + 1 + chunkLen),
+			dataOffset,
+		);
+		dataOffset += chunkLen;
+		fieldStart += BYTES_PER_FIELD_ELEMENT;
 	}
 
 	return data;

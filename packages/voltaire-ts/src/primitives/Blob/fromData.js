@@ -47,25 +47,21 @@ export function fromData(data) {
 	const view = new DataView(blob.buffer, blob.byteOffset, blob.byteLength);
 	view.setUint32(1, data.length, false); // big-endian
 
-	// Copy data starting at position 5 of first field element
-	let dataOffset = 0;
-	let blobOffset = 5; // Start after length prefix (0 + 1-4)
+	// Copy data in 31-byte field chunks (field 0 holds 27 bytes at [5..32],
+	// subsequent fields hold 31 bytes at [fieldStart+1..fieldStart+32]).
+	const firstChunkLen = Math.min(data.length, BYTES_PER_FIELD_ELEMENT - 5);
+	if (firstChunkLen > 0) {
+		blob.set(data.subarray(0, firstChunkLen), 5);
+	}
 
+	const usablePerField = BYTES_PER_FIELD_ELEMENT - 1;
+	let dataOffset = firstChunkLen;
+	let fieldStart = BYTES_PER_FIELD_ELEMENT;
 	while (dataOffset < data.length) {
-		const fieldIndex = Math.floor(blobOffset / BYTES_PER_FIELD_ELEMENT);
-		const fieldStart = fieldIndex * BYTES_PER_FIELD_ELEMENT;
-		const posInField = blobOffset - fieldStart;
-
-		// Skip position 0 of each field element (must be 0x00)
-		if (posInField === 0) {
-			blobOffset = fieldStart + 1;
-			continue;
-		}
-
-		// Copy data byte (index is always in bounds by construction)
-		blob[blobOffset] = /** @type {number} */ (data[dataOffset]);
-		dataOffset++;
-		blobOffset++;
+		const chunkLen = Math.min(data.length - dataOffset, usablePerField);
+		blob.set(data.subarray(dataOffset, dataOffset + chunkLen), fieldStart + 1);
+		dataOffset += chunkLen;
+		fieldStart += BYTES_PER_FIELD_ELEMENT;
 	}
 
 	// Rest is already zero-padded from Uint8Array construction

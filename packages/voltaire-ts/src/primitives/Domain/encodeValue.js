@@ -3,6 +3,11 @@ import * as Hex from "../Hex/index.js";
 import { encodeType } from "./encodeType.js";
 import { InvalidDomainTypeError, InvalidEIP712ValueError } from "./errors.js";
 
+const textEncoder = new TextEncoder();
+const ARRAY_TYPE_REGEX = /^(.+)\[(\d*)\]$/;
+const BYTES_N_REGEX = /^bytes(\d+)$/;
+const UINT_N_REGEX = /^uint(\d+)$/;
+
 /**
  * @typedef {{ readonly name: string; readonly type: string }} EIP712Field
  * @typedef {Record<string, readonly EIP712Field[]>} EIP712Types
@@ -27,7 +32,7 @@ export function encodeValue(type, value, types, crypto) {
 	}
 
 	// Handle array types - both dynamic (uint256[]) and fixed-size (uint256[3])
-	const arrayMatch = type.match(/^(.+)\[(\d*)\]$/);
+	const arrayMatch = ARRAY_TYPE_REGEX.exec(type);
 	if (arrayMatch) {
 		const baseType = /** @type {string} */ (arrayMatch[1]);
 		if (!Array.isArray(value)) {
@@ -36,6 +41,12 @@ export function encodeValue(type, value, types, crypto) {
 				expected: "array",
 				type,
 			});
+		}
+		if (arrayMatch[2] && value.length !== Number(arrayMatch[2])) {
+			throw new InvalidEIP712ValueError(
+				`Invalid array length for ${type}: expected ${arrayMatch[2]}, got ${value.length}`,
+				{ value, expected: `${arrayMatch[2]} elements`, type },
+			);
 		}
 		// Array encoding: keccak256(encodeValue(elem1) || encodeValue(elem2) || ...)
 		const encodedElements = value.map((elem) =>
@@ -51,8 +62,8 @@ export function encodeValue(type, value, types, crypto) {
 		return crypto.keccak256(concatenated);
 	}
 
-	// Handle custom struct types
-	if (type in types) {
+	// Handle custom struct types (Object.hasOwn prevents prototype pollution)
+	if (Object.hasOwn(types, type)) {
 		// Struct encoding: keccak256(encodeData(type, value, types))
 		// Inline the encodeData logic to avoid circular dependency
 		const typeFields = /** @type {EIP712Field[]} */ (types[type]);
@@ -62,7 +73,7 @@ export function encodeValue(type, value, types, crypto) {
 
 		// Compute typeHash
 		const typeString = encodeType(type, types);
-		const typeHash = crypto.keccak256(new TextEncoder().encode(typeString));
+		const typeHash = crypto.keccak256(textEncoder.encode(typeString));
 
 		// Encode all field values recursively
 		const encodedFields = [];
@@ -116,7 +127,7 @@ function encodeAtomicValue(type, value) {
 	}
 
 	// Bytes1-32: right-pad to 32 bytes
-	const bytesMatch = type.match(/^bytes(\d+)$/);
+	const bytesMatch = BYTES_N_REGEX.exec(type);
 	if (bytesMatch) {
 		const size = Number.parseInt(/** @type {string} */ (bytesMatch[1]), 10);
 		if (size < 1 || size > 32) {
@@ -127,12 +138,18 @@ function encodeAtomicValue(type, value) {
 			});
 		}
 		const bytes = value instanceof Uint8Array ? value : Hex.toBytes(value);
-		result.set(bytes.slice(0, size), 0);
+		if (bytes.length > size) {
+			throw new InvalidEIP712ValueError(
+				`Value exceeds ${type} length: got ${bytes.length} bytes`,
+				{ value: bytes.length, expected: `<= ${size} bytes`, type },
+			);
+		}
+		result.set(bytes, 0);
 		return result;
 	}
 
 	// Uint8-256: left-pad to 32 bytes
-	const uintMatch = type.match(/^uint(\d+)$/);
+	const uintMatch = UINT_N_REGEX.exec(type);
 	if (uintMatch) {
 		const bits = Number.parseInt(/** @type {string} */ (uintMatch[1]), 10);
 		if (bits < 8 || bits > 256 || bits % 8 !== 0) {

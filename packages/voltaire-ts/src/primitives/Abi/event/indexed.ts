@@ -3,6 +3,9 @@ import { AbiEncodingError } from "../Errors.js";
 import { encodeValue } from "../encodeValue.js";
 import type { Parameter } from "../Parameter.js";
 
+const textEncoder = new TextEncoder();
+const ARRAY_TYPE_REGEX = /^(.+)\[(\d*)\]$/;
+
 export function isHashedTopic(type: string): boolean {
 	return (
 		type === "string" ||
@@ -52,7 +55,7 @@ function encodeTuple(
 
 export function encodeIndexed(param: Parameter, value: unknown): Uint8Array {
 	const { type, components } = param;
-	const array = /^(.+)\[(\d*)\]$/.exec(type);
+	const array = ARRAY_TYPE_REGEX.exec(type);
 	if (array) {
 		if (
 			!Array.isArray(value) ||
@@ -65,7 +68,7 @@ export function encodeIndexed(param: Parameter, value: unknown): Uint8Array {
 	}
 	if (type === "tuple") return encodeTuple(components, value);
 	if (type === "string" && typeof value === "string") {
-		return new TextEncoder().encode(value);
+		return textEncoder.encode(value);
 	}
 	if (type === "bytes") {
 		if (typeof value === "string") return Hex.toBytes(value as Hex.HexType);

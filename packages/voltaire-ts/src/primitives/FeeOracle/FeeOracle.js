@@ -1,3 +1,5 @@
+import { calculateBlobBaseFee } from "../FeeMarket/calculateBlobBaseFee.js";
+
 /**
  * FeeOracle Factory
  *
@@ -60,7 +62,11 @@ export function FeeOracle(options) {
 			provider
 				.request({
 					method: "eth_feeHistory",
-					params: [historyBlocks, "latest", [priorityFeePercentile]],
+					params: [
+						`0x${historyBlocks.toString(16)}`,
+						"latest",
+						[priorityFeePercentile],
+					],
 				})
 				.catch(() => null), // Not all chains support feeHistory
 		]);
@@ -68,10 +74,16 @@ export function FeeOracle(options) {
 		const gasPrice = BigInt(/** @type {string} */ (gasPriceHex));
 		const block = /** @type {any} */ (latestBlock);
 		const blockNumber = BigInt(block.number);
-		const baseFeePerGas = block.baseFeePerGas
-			? BigInt(block.baseFeePerGas)
-			: null;
-		const blobBaseFee = block.blobGasPrice ? BigInt(block.blobGasPrice) : null;
+		const baseFeePerGas =
+			block.baseFeePerGas !== undefined && block.baseFeePerGas !== null
+				? BigInt(block.baseFeePerGas)
+				: null;
+		const blobBaseFee =
+			block.blobGasPrice !== undefined && block.blobGasPrice !== null
+				? BigInt(block.blobGasPrice)
+				: block.excessBlobGas !== undefined && block.excessBlobGas !== null
+					? calculateBlobBaseFee(BigInt(block.excessBlobGas))
+					: null;
 
 		// Calculate suggested priority fee from history
 		let maxPriorityFeePerGas = null;
@@ -130,8 +142,8 @@ export function FeeOracle(options) {
 
 		const priorityMultiplier = PRIORITY_MULTIPLIERS[priority] || 1.0;
 
-		// Calculate priority fee
-		const basePriorityFee = feeData.maxPriorityFeePerGas || 1000000000n; // 1 gwei default
+		// Calculate priority fee (preserve legitimate 0n priority fee)
+		const basePriorityFee = feeData.maxPriorityFeePerGas ?? 1000000000n; // 1 gwei default
 		const maxPriorityFeePerGas =
 			(basePriorityFee * BigInt(Math.floor(priorityMultiplier * 100))) / 100n;
 
@@ -173,16 +185,18 @@ export function FeeOracle(options) {
 		// Start polling
 		poll();
 
-		// Handle abort signal
-		signal?.addEventListener("abort", () => {
+		// Handle abort signal and detach listener on unsubscribe to prevent leaks
+		const onAbort = () => {
 			stopped = true;
 			if (timeoutId) clearTimeout(timeoutId);
-		});
+		};
+		signal?.addEventListener("abort", onAbort, { once: true });
 
 		// Return unsubscribe function
 		return () => {
 			stopped = true;
 			if (timeoutId) clearTimeout(timeoutId);
+			signal?.removeEventListener("abort", onAbort);
 		};
 	}
 

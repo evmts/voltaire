@@ -182,6 +182,11 @@ function parseOptionalFields(lines, startIdx, text) {
  * ```
  */
 export function parse(text) {
+	if (text.includes("\r")) {
+		throw new InvalidSiweMessageError("SIWE message must use LF line endings", {
+			value: text,
+		});
+	}
 	const lines = text.split("\n");
 	const { domain, address } = parseHeader(lines, text);
 	const { uriIdx, statement } = extractStatementAndSuffixStart(lines, text);
@@ -195,6 +200,11 @@ export function parse(text) {
 		});
 	}
 	const chainId = Number(chainIdRaw);
+	if (!Number.isSafeInteger(chainId) || chainId < 1) {
+		throw new InvalidFieldError("Chain ID", "must be a positive safe integer", {
+			value: chainIdRaw,
+		});
+	}
 	const nonce = readRequiredField(lines, uriIdx + 3, "Nonce");
 	const issuedAt = readRequiredField(lines, uriIdx + 4, "Issued At");
 	const optional = parseOptionalFields(lines, uriIdx + 5, text);

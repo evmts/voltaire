@@ -1,37 +1,10 @@
-/**
- * Compare two addresses for equality (byte-by-byte)
- *
- * @param {import('../Address/AddressType.js').AddressType} a
- * @param {import('../Address/AddressType.js').AddressType} b
- * @returns {boolean}
- */
-function addressEquals(a, b) {
-	if (a.length !== b.length) return false;
-	for (let i = 0; i < a.length; i++) {
-		if (a[i] !== b[i]) return false;
-	}
-	return true;
-}
-
-/**
- * Compare two hashes for equality (byte-by-byte)
- *
- * @param {import('../Hash/HashType.js').HashType} a
- * @param {import('../Hash/HashType.js').HashType} b
- * @returns {boolean}
- */
-function hashEquals(a, b) {
-	if (a.length !== b.length) return false;
-	for (let i = 0; i < a.length; i++) {
-		if (a[i] !== b[i]) return false;
-	}
-	return true;
-}
+import { encodeHexDigits } from "../Hex/encodeHexDigits.js";
 
 /**
  * Deduplicate access list entries (EIP-2930)
  *
- * Merges duplicate addresses and removes duplicate storage keys.
+ * Merges duplicate addresses and removes duplicate storage keys (including
+ * duplicates within the first occurrence of an address) in O(N + K) time.
  *
  * @param {import('../BrandedAccessList.js').BrandedAccessList} list - Access list to deduplicate
  * @returns {import('../BrandedAccessList.js').BrandedAccessList} Deduplicated access list
@@ -50,29 +23,31 @@ function hashEquals(a, b) {
 export function deduplicate(list) {
 	/** @type {Array<import('../BrandedAccessList.js').Item>} */
 	const result = [];
+	/** @type {Map<string, { item: import('../BrandedAccessList.js').Item; keys: Set<string> }>} */
+	const byAddress = new Map();
 
 	for (const item of list) {
-		// Find existing entry with same address
-		const existing = result.find((r) => addressEquals(r.address, item.address));
-
-		if (existing) {
-			// Merge storage keys, avoiding duplicates
-			const existingKeys = [...existing.storageKeys];
-			for (const newKey of item.storageKeys) {
-				const isDuplicate = existingKeys.some((existingKey) =>
-					hashEquals(existingKey, newKey),
-				);
-				if (!isDuplicate) {
-					existingKeys.push(newKey);
-				}
-			}
-			existing.storageKeys = existingKeys;
-		} else {
-			// Create new entry
-			result.push({
+		const addrKey = encodeHexDigits(item.address);
+		let entry = byAddress.get(addrKey);
+		if (!entry) {
+			/** @type {import('../BrandedAccessList.js').Item} */
+			const created = {
 				address: item.address,
-				storageKeys: [...item.storageKeys],
-			});
+				storageKeys: [],
+			};
+			entry = { item: created, keys: new Set() };
+			byAddress.set(addrKey, entry);
+			result.push(created);
+		}
+
+		for (const storageKey of item.storageKeys) {
+			const keyHex = encodeHexDigits(storageKey);
+			if (!entry.keys.has(keyHex)) {
+				entry.keys.add(keyHex);
+				/** @type {import('../Hash/HashType.js').HashType[]} */ (
+					entry.item.storageKeys
+				).push(storageKey);
+			}
 		}
 	}
 

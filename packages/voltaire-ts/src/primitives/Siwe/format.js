@@ -1,4 +1,7 @@
-import { encodeHexDigits } from "../Hex/encodeHexDigits.js";
+import { hash as keccak256 } from "../../crypto/Keccak256/hash.js";
+import { ToChecksummed } from "../Address/toChecksummed.js";
+
+const toChecksummed = ToChecksummed({ keccak256 });
 
 /**
  * Format a SIWE message into a string for signing (EIP-4361)
@@ -33,8 +36,8 @@ export function format(message) {
 		`${message.domain} wants you to sign in with your Ethereum account:`,
 	);
 
-	// Convert address bytes to hex string for display
-	const addressHex = `0x${encodeHexDigits(message.address)}`;
+	// EIP-4361 requires EIP-55 checksummed address
+	const addressHex = toChecksummed(message.address);
 	lines.push(addressHex);
 	lines.push("");
 

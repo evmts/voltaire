@@ -33,11 +33,32 @@ describe("UserOperation", () => {
 		expect(userOp.signature).toBeInstanceOf(Uint8Array);
 	});
 
-	test("computes userOpHash", () => {
+	test("computes userOpHash matching ERC-4337 abi.encode(pack(userOp), entryPoint, chainId)", async () => {
+		const { hash: keccak256 } = await import("../../crypto/Keccak256/hash.js");
 		const userOp = UserOperation.from(mockUserOp);
-		const hash = UserOperation.hash(userOp, EntryPoint.ENTRYPOINT_V06, 1);
-		expect(hash).toBeInstanceOf(Uint8Array);
-		expect(hash.length).toBe(32);
+		const computed = UserOperation.hash(userOp, EntryPoint.ENTRYPOINT_V06, 1);
+		expect(computed).toBeInstanceOf(Uint8Array);
+		expect(computed.length).toBe(32);
+
+		// Independently verify 96-byte outer abi.encode (32B innerHash + 32B padded entryPoint + 32B chainId)
+		const inner = new Uint8Array(320);
+		inner.set(userOp.sender, 12);
+		inner.set(keccak256(new Uint8Array(0)), 64);
+		inner.set(keccak256(new Uint8Array(0)), 96);
+		const view = new DataView(inner.buffer);
+		view.setBigUint64(128 + 24, 100000n, false);
+		view.setBigUint64(160 + 24, 200000n, false);
+		view.setBigUint64(192 + 24, 50000n, false);
+		view.setBigUint64(224 + 24, 1000000000n, false);
+		view.setBigUint64(256 + 24, 1000000000n, false);
+		inner.set(keccak256(new Uint8Array(0)), 288);
+		const innerHash = keccak256(inner);
+
+		const outer = new Uint8Array(96);
+		outer.set(innerHash, 0);
+		outer.set(EntryPoint.ENTRYPOINT_V06, 32 + 12);
+		outer[95] = 1;
+		expect(computed).toEqual(keccak256(outer));
 	});
 
 	test("packs UserOperation to PackedUserOperation", () => {
