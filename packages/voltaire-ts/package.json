@@ -274,6 +274,11 @@
 			"import": "./dist/crypto/HDWallet/index.js",
 			"require": "./dist/crypto/HDWallet/index.cjs"
 		},
+		"./CryptoService": {
+			"types": "./types/crypto/CryptoService.d.ts",
+			"import": "./dist/crypto/CryptoService.js",
+			"require": "./dist/crypto/CryptoService.cjs"
+		},
 		"./Keccak256": {
 			"types": "./types/crypto/Keccak256/index.d.ts",
 			"import": "./dist/crypto/Keccak256/index.js",
@@ -542,6 +547,9 @@
 			],
 			"ConstantTime": [
 				"./types/crypto/ConstantTime/index.d.ts"
+			],
+			"CryptoService": [
+				"./types/crypto/CryptoService.d.ts"
 			],
 			"Ed25519": [
 				"./types/crypto/Ed25519/index.d.ts"
