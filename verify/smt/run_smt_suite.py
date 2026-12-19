@@ -21,9 +21,11 @@ Replay any proof by hand:
 
 Model drift guard: the exact source text of every modelled function (Zig `fn`,
 Rust `fn`, TS/JS `function`) is hashed and compared with
-`verify/smt/model_pins.json`. A changed function fails the suite until a human
-re-reviews the SMT model and runs `--update-pins`. A missing pin file also
-fails; only `--update-pins` creates it. Literal constants the models embed
+`verify/smt/model_pins.json`. A changed function fails until its pin is refreshed.
+Have an independent reviewer, including an AI reviewer such as Fable, check
+the model against the changed source. Resolve findings before running
+`--update-pins`. A missing pin file also fails. Only `--update-pins` creates it.
+Literal constants the models embed
 (curve orders, size limits) are re-read from the sources and compared by value.
 `--check-pins` additionally requires every committed `.smt2` file to be
 byte-identical to what this generator emits, so stale or hand-edited proofs

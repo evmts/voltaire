@@ -421,7 +421,7 @@ We especially welcome contributions in:
 ## Code Review Process
 
 1. **Automated checks** - CI must pass
-2. **Manual review** - Maintainer review required
+2. **Independent review** - An AI reviewer such as Fable can perform this review. Resolve blocking findings before merging.
 3. **Testing verification** - Confirm tests are comprehensive
 4. **Security review** - Extra scrutiny for crypto code
 5. **Merge** - Squash and merge with clear commit message

@@ -21,6 +21,8 @@ Every agent (Claude Code, Codex, Antigravity, Cursor) should connect to Voltaire
 
 Use the Smithers MCP server to inspect files/refs/docs, read and file issues, draft TODOs, inspect pull requests and stacked changesets, discover and run flows, and inspect artifacts. Every write is attributed as `<login> (agent)`. Person-only operations (merging, final triage, committing TODOs, writing secrets) remain human maintainer actions.
 
+For repository changes, an independent AI reviewer such as Fable can complete the review. Authorized agents may land changes after addressing findings and passing required checks. Use a permitted GitHub or Git workflow when the MCP token cannot merge.
+
 ## One-Time Sandbox & Agent Authentication
 
 ```sh

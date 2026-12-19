@@ -104,8 +104,8 @@ export const home = {
             },
             {
               label: "Post-Merge",
-              title: "Land on Smithers Cloud",
-              text: "A human maintainer approves and merges. Mirroring to GitHub automatically triggers npm releases, Mintlify docs, and playground deploys."
+              title: "Review and land changes",
+              text: "An independent AI reviewer such as Fable can review a change before an authorized merge. Mirroring to GitHub automatically triggers npm releases, Mintlify docs, and playground deploys."
             }
           ]
         },
