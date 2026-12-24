@@ -83,4 +83,5 @@ test {
     _ = JournaledStateMod;
     _ = StateManagerMod;
     _ = ReceiptManagerMod;
+    _ = @import("state_backend_parity_test.zig");
 }
