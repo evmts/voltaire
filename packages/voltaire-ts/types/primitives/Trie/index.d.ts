@@ -2,6 +2,7 @@ export * from "./errors.js";
 export type { BranchNode, EmptyNode, ExtensionNode, LeafNode, Trie as TrieType, TrieNode, TrieProof, } from "./TrieType.js";
 import { decode as rlpDecode } from "../Rlp/decode.js";
 import { encode as rlpEncode } from "../Rlp/encode.js";
+import { PutMany as _PutMany } from "./putMany.js";
 import type { TrieProof, Trie as TrieTypeInternal } from "./TrieType.js";
 type RlpEncodeFn = typeof rlpEncode;
 type RlpDecodeFn = typeof rlpDecode;
@@ -13,6 +14,7 @@ export declare const HashNode: (deps: HashNodeDeps) => (node: import("./TrieType
 export declare const Put: (deps: {
     hashNode: (node: import("./TrieType.js").TrieNode) => Uint8Array;
 }) => (trie: TrieTypeInternal, key: Uint8Array, value: Uint8Array) => TrieTypeInternal;
+export declare const PutMany: typeof _PutMany;
 export declare const Del: (deps: {
     hashNode: (node: import("./TrieType.js").TrieNode) => Uint8Array;
 }) => (trie: TrieTypeInternal, key: Uint8Array) => TrieTypeInternal;
@@ -30,6 +32,7 @@ export declare const Verify: (deps: {
 export declare const hashNode: (node: import("./TrieType.js").TrieNode) => Uint8Array;
 export declare const init: () => TrieTypeInternal;
 export declare const put: (trie: TrieTypeInternal, key: Uint8Array, value: Uint8Array) => TrieTypeInternal;
+export declare const putMany: ReturnType<typeof _PutMany>;
 export declare const get: (trie: TrieTypeInternal, key: Uint8Array) => Uint8Array | null;
 export declare const del: (trie: TrieTypeInternal, key: Uint8Array) => TrieTypeInternal;
 export declare const rootHash: (trie: TrieTypeInternal) => Uint8Array;
@@ -51,6 +54,7 @@ export declare const decodePath: (encoded: Uint8Array) => {
 export declare const Trie: {
     init: () => TrieTypeInternal;
     put: (trie: TrieTypeInternal, key: Uint8Array, value: Uint8Array) => TrieTypeInternal;
+    putMany: (trie: import("./TrieType.js").Trie, entries: Iterable<readonly [key: Uint8Array, value: Uint8Array]>) => import("./TrieType.js").Trie;
     get: (trie: TrieTypeInternal, key: Uint8Array) => Uint8Array | null;
     del: (trie: TrieTypeInternal, key: Uint8Array) => TrieTypeInternal;
     rootHash: (trie: TrieTypeInternal) => Uint8Array;

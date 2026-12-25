@@ -6,12 +6,13 @@ import { commonPrefixLength, keyToNibbles } from "./nibbles.js";
  */
 
 /**
- * Factory: create a put function with injected hashing.
+ * Factory: create the recursive insert that `put` and `putMany` share. It adds
+ * the new nodes to `nodes` in place and returns the new subtree root.
  *
  * @param {PutDeps} deps
- * @returns {(trie: import('./TrieType.js').Trie, key: Uint8Array, value: Uint8Array) => import('./TrieType.js').Trie}
+ * @returns {(nodes: Map<string, import('./TrieType.js').TrieNode>, nodeHash: Uint8Array | null, nibbles: Uint8Array, value: Uint8Array) => Uint8Array}
  */
-export function Put(deps) {
+export function InsertAt(deps) {
 	const { hashNode } = deps;
 
 	/**
@@ -214,6 +215,18 @@ export function Put(deps) {
 
 		return storeNode(nodes, { type: "branch", children, value: branchValue });
 	}
+
+	return insertAt;
+}
+
+/**
+ * Factory: create a put function with injected hashing.
+ *
+ * @param {PutDeps} deps
+ * @returns {(trie: import('./TrieType.js').Trie, key: Uint8Array, value: Uint8Array) => import('./TrieType.js').Trie}
+ */
+export function Put(deps) {
+	const insertAt = InsertAt(deps);
 
 	/**
 	 * Insert a key-value pair into the trie. Returns a new Trie (immutable).

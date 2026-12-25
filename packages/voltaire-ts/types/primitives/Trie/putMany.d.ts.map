@@ -1,0 +1,1 @@
+{"version":3,"file":"putMany.d.ts","sourceRoot":"","sources":["../../../src/primitives/Trie/putMany.js"],"names":[],"mappings":"AAKA;;;;;GAKG;AACH,8BAHW,OAAO,UAAU,EAAE,OAAO,GACxB,CAAC,IAAI,EAAE,OAAO,eAAe,EAAE,IAAI,EAAE,OAAO,EAAE,QAAQ,CAAC,SAAS,CAAC,GAAG,EAAE,UAAU,EAAE,KAAK,EAAE,UAAU,CAAC,CAAC,KAAK,OAAO,eAAe,EAAE,IAAI,CA8ClJ"}
