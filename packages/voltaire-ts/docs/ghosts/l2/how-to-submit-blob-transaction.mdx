@@ -58,9 +58,11 @@ const tx = Transaction.EIP4844({
   blobVersionedHashes: [versionedHash],
 });
 
-// Serialize for broadcast (includes blob sidecar)
+// Serialize the transaction body (does not include blobs)
 const serialized = Transaction.serialize(tx);
 ```
+
+To broadcast on Osaka and later, wrap the signed transaction with its blobs and cell proofs. See [Osaka Network Wrapper](/primitives/transaction/eip4844#osaka-network-wrapper).
 
 ## Calculate Blob Gas Costs
 
