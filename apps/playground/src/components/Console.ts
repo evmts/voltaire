@@ -227,7 +227,12 @@ export class Console {
 			return `${value.name}: ${value.message}\n${value.stack || ""}`;
 		}
 		try {
-			return JSON.stringify(value, null, 2);
+			return JSON.stringify(
+				value,
+				(_key, nested) =>
+					typeof nested === "bigint" ? `${nested}n` : nested,
+				2,
+			);
 		} catch {
 			return String(value);
 		}
