@@ -127,6 +127,10 @@ export interface StateManagerOptions {
 export declare class StateManager {
     private handle;
     private forkBackendHandle;
+    private destroyed;
+    private forkProcessingPromise;
+    private readonly textEncoder;
+    private readonly textDecoder;
     private ffi;
     private rpcClient;
     private rpcProvider;
@@ -134,17 +138,25 @@ export declare class StateManager {
     private maxCacheSize;
     constructor(options: StateManagerOptions);
     /**
-     * Cleanup resources
+     * Cleanup resources (idempotent; prevents double-free)
      */
     destroy(): void;
+    private assertActive;
     /**
      * Encode string as null-terminated buffer for FFI
      * Workaround for Bun FFI cstring bug in 1.2.20
      */
     private encodeCString;
+    private decodeCString;
     private processForkRequests;
     private createForkRequestBuffers;
     private readForkRequest;
+    /**
+     * Release a request whose RPC call failed. The native side keeps a dequeued
+     * request pending until it is answered, so without this every later read of
+     * the same account would wait on a request that is never sent again.
+     */
+    private abandonForkRequest;
     private executeForkRequest;
     /**
      * Get account balance

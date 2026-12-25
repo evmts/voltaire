@@ -245,7 +245,10 @@ bool primitives_secp256k1_validate_signature(const uint8_t * r, const uint8_t * 
 // ============================================================================
 
 /**
- * Sign message hash with private key (WASM variant)
+ * Sign message hash with private key (WASM + native FFI variant).
+ * Delegates to the RFC 6979 signer so every backend (Pure TS, WASM, native,
+ * viem/ox/ethers) produces the same low-s signature for the same input.
+ * Writes r || s to sig_ptr and the recovery id (0/1) to recid_ptr.
  */
 int secp256k1Sign(const uint8_t * msgHash_ptr, const uint8_t * privKey_ptr, uint8_t * sig_ptr, uint8_t * recid_ptr);
 

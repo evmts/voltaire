@@ -205,6 +205,12 @@ type ForkRequest = {
 };
 
 /**
+ * Never a valid fork response, so the native side rejects it and drops the
+ * pending request.
+ */
+const REJECTED_RESPONSE = new TextEncoder().encode("false");
+
+/**
  * StateManager TypeScript wrapper
  *
  * Manages Zig StateManager instance and provides async state operations.
@@ -333,11 +339,17 @@ export class StateManager {
 				const request = this.readForkRequest(this.textDecoder, buffers);
 				if (!request) return;
 
-				const response = await this.executeForkRequest(
-					request.method,
-					request.params,
-				);
-				const responseBytes = this.textEncoder.encode(JSON.stringify(response));
+				let responseBytes: Uint8Array;
+				try {
+					const response = await this.executeForkRequest(
+						request.method,
+						request.params,
+					);
+					responseBytes = this.textEncoder.encode(JSON.stringify(response));
+				} catch (error) {
+					this.abandonForkRequest(request.requestId);
+					throw error;
+				}
 
 				const forkBackendHandle = this.forkBackendHandle;
 				if (!forkBackendHandle) return;
@@ -434,6 +446,21 @@ export class StateManager {
 			method,
 			params,
 		};
+	}
+
+	/**
+	 * Release a request whose RPC call failed. The native side keeps a dequeued
+	 * request pending until it is answered, so without this every later read of
+	 * the same account would wait on a request that is never sent again.
+	 */
+	private abandonForkRequest(requestId: bigint): void {
+		if (!this.forkBackendHandle) return;
+		this.ffi.fork_backend_continue(
+			this.forkBackendHandle,
+			requestId,
+			REJECTED_RESPONSE,
+			REJECTED_RESPONSE.length,
+		);
 	}
 
 	private async executeForkRequest(

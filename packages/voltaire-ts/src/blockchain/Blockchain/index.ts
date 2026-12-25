@@ -37,10 +37,15 @@ export interface Block {
 	blobGasUsed?: bigint;
 	excessBlobGas?: bigint;
 	parentBeaconBlockRoot?: Hex;
+	requestsHash?: Hex;
+	blockAccessListHash?: Hex;
 
 	// Body (RLP-encoded for FFI transfer)
+	/** `0x` for fork blocks, which are fetched without transaction bodies. */
 	transactions: Hex;
+	/** `0x` for fork blocks, which are fetched without ommer headers. */
 	ommers: Hex;
+	/** RLP list of withdrawals, or `0x` when the RPC block has no withdrawals array. */
 	withdrawals: Hex;
 
 	// Metadata
@@ -171,6 +176,22 @@ export interface BlockchainOptions {
 }
 
 /**
+ * Never a valid fork response, so the native side rejects it and drops the
+ * pending request.
+ */
+const REJECTED_RESPONSE = new TextEncoder().encode("false");
+
+/**
+ * Serialize an RPC response. `RpcClient` returns blocks with bigint
+ * quantities, which JSON-RPC represents as hex strings.
+ */
+function stringifyRpcResponse(response: unknown): string {
+	return JSON.stringify(response, (_key, value) =>
+		typeof value === "bigint" ? `0x${value.toString(16)}` : value,
+	);
+}
+
+/**
  * Blockchain TypeScript wrapper
  *
  * Manages Zig Blockchain instance for block storage and retrieval.
@@ -287,11 +308,19 @@ export class Blockchain {
 					return;
 				}
 
-				const response = await this.executeForkRequest(
-					request.method,
-					request.params,
-				);
-				const responseBytes = this.textEncoder.encode(JSON.stringify(response));
+				let responseBytes: Uint8Array;
+				try {
+					const response = await this.executeForkRequest(
+						request.method,
+						request.params,
+					);
+					responseBytes = this.textEncoder.encode(
+						stringifyRpcResponse(response),
+					);
+				} catch (error) {
+					this.abandonForkRequest(request.requestId);
+					throw error;
+				}
 
 				const forkCacheHandle = this.forkCacheHandle;
 				if (!forkCacheHandle) return;
@@ -383,6 +412,21 @@ export class Blockchain {
 			method,
 			params,
 		};
+	}
+
+	/**
+	 * Release a request whose RPC call failed. The native side keeps a dequeued
+	 * request pending until it is answered, so without this every later read of
+	 * the same block would wait on a request that is never sent again.
+	 */
+	private abandonForkRequest(requestId: bigint): void {
+		if (!this.forkCacheHandle) return;
+		this.ffi.fork_block_cache_continue(
+			this.forkCacheHandle,
+			requestId,
+			REJECTED_RESPONSE,
+			REJECTED_RESPONSE.length,
+		);
 	}
 
 	private async executeForkRequest(
@@ -652,6 +696,8 @@ export class Blockchain {
 			blobGasUsed: block.blobGasUsed?.toString(),
 			excessBlobGas: block.excessBlobGas?.toString(),
 			parentBeaconBlockRoot: block.parentBeaconBlockRoot,
+			requestsHash: block.requestsHash,
+			blockAccessListHash: block.blockAccessListHash,
 			transactions: block.transactions,
 			ommers: block.ommers,
 			withdrawals: block.withdrawals,
@@ -700,6 +746,10 @@ export class Blockchain {
 			excessBlobGas: obj.excessBlobGas ? BigInt(obj.excessBlobGas) : undefined,
 			parentBeaconBlockRoot: obj.parentBeaconBlockRoot
 				? (obj.parentBeaconBlockRoot as Hex)
+				: undefined,
+			requestsHash: obj.requestsHash ? (obj.requestsHash as Hex) : undefined,
+			blockAccessListHash: obj.blockAccessListHash
+				? (obj.blockAccessListHash as Hex)
 				: undefined,
 			transactions: obj.transactions as Hex,
 			ommers: obj.ommers as Hex,

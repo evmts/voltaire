@@ -59,9 +59,26 @@ function makeBlock(
 
 interface PendingForkBlockRequest {
 	requestId: bigint;
+	dequeued?: boolean;
 	method: string;
 	params: unknown[];
 	onResponse: (response: unknown) => void;
+}
+
+/**
+ * Queue a request once. Like the native side, a key stays pending from the
+ * moment it is queued until it is answered, even after it is dequeued.
+ */
+function enqueueForkRequest(
+	cache: { nextRequestId: bigint; pending: PendingForkBlockRequest[] },
+	request: Omit<PendingForkBlockRequest, "requestId">,
+): void {
+	const key = JSON.stringify([request.method, request.params]);
+	const queued = cache.pending.some(
+		(r) => JSON.stringify([r.method, r.params]) === key,
+	);
+	if (queued) return;
+	cache.pending.push({ requestId: cache.nextRequestId++, ...request });
 }
 
 interface ForkCacheState {
@@ -251,7 +268,7 @@ function createBlockchainFFISimulator() {
 		) => {
 			const cache = forkCaches.get(handle);
 			if (!cache) return BLOCKCHAIN_ERROR_INVALID_INPUT;
-			const req = cache.pending[0];
+			const req = cache.pending.find((r) => !r.dequeued);
 			if (!req) return BLOCKCHAIN_ERROR_NO_PENDING_REQUEST;
 
 			const encoder = new TextEncoder();
@@ -267,6 +284,7 @@ function createBlockchainFFISimulator() {
 				return BLOCKCHAIN_ERROR_OUTPUT_TOO_SMALL;
 			}
 
+			req.dequeued = true;
 			outRequestId[0] = req.requestId;
 			outMethod.set(methodBytes, 0);
 			outParams.set(paramsBytes, 0);
@@ -288,7 +306,9 @@ function createBlockchainFFISimulator() {
 			const json = new TextDecoder().decode(
 				responsePtr.subarray(0, responseLen),
 			);
-			req.onResponse(JSON.parse(json));
+			const response: unknown = JSON.parse(json);
+			if (typeof response !== "object") return BLOCKCHAIN_ERROR_INVALID_INPUT;
+			req.onResponse(response);
 			return BLOCKCHAIN_SUCCESS;
 		},
 
@@ -306,9 +326,7 @@ function createBlockchainFFISimulator() {
 			if (chain.forkCacheHandle) {
 				const cache = forkCaches.get(chain.forkCacheHandle);
 				if (cache && !cache.fetchedHashes.has(hashHex)) {
-					const requestId = cache.nextRequestId++;
-					cache.pending.push({
-						requestId,
+					enqueueForkRequest(cache, {
 						method: "eth_getBlockByHash",
 						params: [hashHex, true],
 						onResponse: (resp: unknown) => {
@@ -345,9 +363,7 @@ function createBlockchainFFISimulator() {
 					number <= cache.forkBlockNumber &&
 					!cache.fetchedNumbers.has(number)
 				) {
-					const requestId = cache.nextRequestId++;
-					cache.pending.push({
-						requestId,
+					enqueueForkRequest(cache, {
 						method: "eth_getBlockByNumber",
 						params: [`0x${number.toString(16)}`, true],
 						onResponse: (resp: unknown) => {
@@ -875,6 +891,61 @@ describe("Blockchain fork mode async RPC continuations & error paths", () => {
 		expect(resolved?.hash).toBe(forkHead.hash);
 		expect(getBlockByNumber).toHaveBeenLastCalledWith(50n);
 
+		chain.destroy();
+	});
+
+	it("requests a block again after its RPC call fails", async () => {
+		const block = makeBlock({
+			hash: makeHash("77"),
+			parentHash: makeHash("76"),
+			number: 50n,
+		});
+		const request = vi
+			.fn()
+			.mockRejectedValueOnce(new Error("rate limited"))
+			.mockResolvedValue(
+				JSON.parse(new TextDecoder().decode(serializeRawBlockJson(block))),
+			);
+		const chain = new Blockchain({
+			ffi: createBlockchainFFISimulator().ffi,
+			rpcClient: { request } as unknown as Provider,
+			forkBlockNumber: 50n,
+		});
+
+		await expect(chain.getBlockByNumber(50n)).rejects.toThrow("rate limited");
+		expect((await chain.getBlockByNumber(50n))?.hash).toBe(block.hash);
+		expect(request).toHaveBeenCalledTimes(2);
+		chain.destroy();
+	});
+
+	it("accepts typed blocks with bigint quantities from an RpcClient", async () => {
+		const block = makeBlock({
+			hash: makeHash("77"),
+			parentHash: makeHash("76"),
+			number: 50n,
+			nonce: 66n,
+			blobGasUsed: 0n,
+			requestsHash: makeHash("ab"),
+			blockAccessListHash: makeHash("cd"),
+		});
+		const chain = new Blockchain({
+			ffi: createBlockchainFFISimulator().ffi,
+			rpcClient: {
+				getBlockByNumber: async () => block,
+				getBlockByHash: async () => block,
+			},
+			forkBlockNumber: 50n,
+		});
+
+		expect(await chain.getBlockByNumber(50n)).toMatchObject({
+			hash: block.hash,
+			number: 50n,
+			nonce: 66n,
+			gasLimit: 30_000_000n,
+			blobGasUsed: 0n,
+			requestsHash: block.requestsHash,
+			blockAccessListHash: block.blockAccessListHash,
+		});
 		chain.destroy();
 	});
 

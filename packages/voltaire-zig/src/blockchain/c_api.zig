@@ -10,6 +10,7 @@ const blockchain_mod = @import("blockchain");
 const Blockchain = blockchain_mod.Blockchain;
 const ForkBlockCache = blockchain_mod.ForkBlockCache;
 const Block = primitives.Block;
+const BlockBody = primitives.BlockBody;
 const Hash = primitives.Hash;
 const Hex = primitives.Hex;
 const Address = primitives.Address;
@@ -219,6 +220,19 @@ export fn blockchain_create_with_fork(
 
 const MAX_BLOCK_JSON: usize = 4096;
 
+/// Longest optional value: a quoted, 0x-prefixed 32-byte word.
+const OPTIONAL_JSON_LEN: usize = 68;
+
+fn optionalQuantityJson(buf: *[OPTIONAL_JSON_LEN]u8, value: anytype) ![]const u8 {
+    const quantity = value orelse return "null";
+    return std.fmt.bufPrint(buf, "\"0x{x}\"", .{quantity});
+}
+
+fn optionalHashJson(buf: *[OPTIONAL_JSON_LEN]u8, value: ?Hash.Hash) ![]const u8 {
+    const hash = value orelse return "null";
+    return std.fmt.bufPrint(buf, "\"0x{x}\"", .{&hash});
+}
+
 fn formatBlockJson(allocator: std.mem.Allocator, block: Block.Block) ![]u8 {
     const hash_hex = try Hex.toHex(allocator, block.hash[0..]);
     defer allocator.free(hash_hex);
@@ -275,28 +289,29 @@ fn formatBlockJson(allocator: std.mem.Allocator, block: Block.Block) ![]u8 {
     var size_buf: [18]u8 = undefined;
     const size_hex = try std.fmt.bufPrint(&size_buf, "0x{x}", .{block.size});
 
-    var base_fee_json: []const u8 = "null";
-    var base_fee_allocated = false;
-    if (block.header.base_fee_per_gas) |fee| {
-        var base_fee_buf: [66]u8 = undefined;
-        const base_fee_hex = try std.fmt.bufPrint(&base_fee_buf, "0x{x}", .{fee});
-        base_fee_json = try std.fmt.allocPrint(allocator, "\"{s}\"", .{base_fee_hex});
-        base_fee_allocated = true;
-    }
-    defer if (base_fee_allocated) allocator.free(base_fee_json);
+    var base_fee_buf: [OPTIONAL_JSON_LEN]u8 = undefined;
+    var withdrawals_root_buf: [OPTIONAL_JSON_LEN]u8 = undefined;
+    var blob_gas_used_buf: [OPTIONAL_JSON_LEN]u8 = undefined;
+    var excess_blob_gas_buf: [OPTIONAL_JSON_LEN]u8 = undefined;
+    var beacon_root_buf: [OPTIONAL_JSON_LEN]u8 = undefined;
+    var requests_hash_buf: [OPTIONAL_JSON_LEN]u8 = undefined;
+    var access_list_hash_buf: [OPTIONAL_JSON_LEN]u8 = undefined;
+    var total_diff_buf: [OPTIONAL_JSON_LEN]u8 = undefined;
 
-    var total_diff_json: []const u8 = "null";
-    var total_diff_allocated = false;
-    if (block.total_difficulty) |td| {
-        var total_diff_buf: [66]u8 = undefined;
-        const total_diff_hex = try std.fmt.bufPrint(&total_diff_buf, "0x{x}", .{td});
-        total_diff_json = try std.fmt.allocPrint(allocator, "\"{s}\"", .{total_diff_hex});
-        total_diff_allocated = true;
+    // Body fields are RLP lists; "0x" marks one the block does not carry. Fork
+    // blocks are requested without full transactions or ommer headers.
+    var withdrawals_hex: []const u8 = "0x";
+    var withdrawals_allocated = false;
+    if (block.body.withdrawals) |withdrawals| {
+        const encoded = try BlockBody.rlpEncodeWithdrawals(withdrawals, allocator);
+        defer allocator.free(encoded);
+        withdrawals_hex = try Hex.toHex(allocator, encoded);
+        withdrawals_allocated = true;
     }
-    defer if (total_diff_allocated) allocator.free(total_diff_json);
+    defer if (withdrawals_allocated) allocator.free(withdrawals_hex);
 
     return std.fmt.allocPrint(allocator,
-        \\{{"hash":"{s}","parentHash":"{s}","ommersHash":"{s}","beneficiary":"{s}","stateRoot":"{s}","transactionsRoot":"{s}","receiptsRoot":"{s}","logsBloom":"{s}","difficulty":"{s}","number":"{s}","gasLimit":"{s}","gasUsed":"{s}","timestamp":"{s}","extraData":"{s}","mixHash":"{s}","nonce":"{s}","baseFeePerGas":{s},"withdrawalsRoot":null,"blobGasUsed":null,"excessBlobGas":null,"parentBeaconBlockRoot":null,"transactions":"0x","ommers":"0x","withdrawals":"0x","size":"{s}","totalDifficulty":{s}}}
+        \\{{"hash":"{s}","parentHash":"{s}","ommersHash":"{s}","beneficiary":"{s}","stateRoot":"{s}","transactionsRoot":"{s}","receiptsRoot":"{s}","logsBloom":"{s}","difficulty":"{s}","number":"{s}","gasLimit":"{s}","gasUsed":"{s}","timestamp":"{s}","extraData":"{s}","mixHash":"{s}","nonce":"{s}","baseFeePerGas":{s},"withdrawalsRoot":{s},"blobGasUsed":{s},"excessBlobGas":{s},"parentBeaconBlockRoot":{s},"requestsHash":{s},"blockAccessListHash":{s},"transactions":"0x","ommers":"0x","withdrawals":"{s}","size":"{s}","totalDifficulty":{s}}}
     , .{
         hash_hex,
         parent_hex,
@@ -314,9 +329,16 @@ fn formatBlockJson(allocator: std.mem.Allocator, block: Block.Block) ![]u8 {
         extra_data_hex,
         mix_hash_hex,
         nonce_hex,
-        base_fee_json,
+        try optionalQuantityJson(&base_fee_buf, block.header.base_fee_per_gas),
+        try optionalHashJson(&withdrawals_root_buf, block.header.withdrawals_root),
+        try optionalQuantityJson(&blob_gas_used_buf, block.header.blob_gas_used),
+        try optionalQuantityJson(&excess_blob_gas_buf, block.header.excess_blob_gas),
+        try optionalHashJson(&beacon_root_buf, block.header.parent_beacon_block_root),
+        try optionalHashJson(&requests_hash_buf, block.header.requests_hash),
+        try optionalHashJson(&access_list_hash_buf, block.header.block_access_list_hash),
+        withdrawals_hex,
         size_hex,
-        total_diff_json,
+        try optionalQuantityJson(&total_diff_buf, block.total_difficulty),
     });
 }
 
@@ -338,7 +360,7 @@ export fn blockchain_get_block_by_number(
     const json = formatBlockJson(allocator, block) catch return BLOCKCHAIN_ERROR_OUT_OF_MEMORY;
     defer allocator.free(json);
 
-    if (json.len >= MAX_BLOCK_JSON) return BLOCKCHAIN_ERROR_OUT_OF_MEMORY;
+    if (json.len >= MAX_BLOCK_JSON) return BLOCKCHAIN_ERROR_OUTPUT_TOO_SMALL;
     @memcpy(out_block[0..json.len], json);
     out_block[json.len] = 0;
 
@@ -367,7 +389,7 @@ export fn blockchain_get_block_by_hash(
     const json = formatBlockJson(allocator, block) catch return BLOCKCHAIN_ERROR_OUT_OF_MEMORY;
     defer allocator.free(json);
 
-    if (json.len >= MAX_BLOCK_JSON) return BLOCKCHAIN_ERROR_OUT_OF_MEMORY;
+    if (json.len >= MAX_BLOCK_JSON) return BLOCKCHAIN_ERROR_OUTPUT_TOO_SMALL;
     @memcpy(out_block[0..json.len], json);
     out_block[json.len] = 0;
 
@@ -452,7 +474,7 @@ export fn blockchain_is_fork_block(
 }
 
 // ============================================================================
-// Tests (run by the blockchain C-API test build; see fixed-A notes)
+// Tests (run by `zig build test-ffi`, part of `zig build test`)
 // ============================================================================
 
 test "blockchain C API - NULL handles are rejected, not dereferenced" {
@@ -476,4 +498,85 @@ test "blockchain C API - fork cache round trip through handles" {
     defer blockchain_destroy(chain);
     try std.testing.expect(blockchain_is_fork_block(chain, 1000));
     try std.testing.expect(!blockchain_is_fork_block(chain, 1001));
+}
+
+test "blockchain C API - fork block JSON keeps header extensions and withdrawals" {
+    const cache = fork_block_cache_create(0, 0, 0, 1000) orelse return error.TestUnexpectedResult;
+    defer fork_block_cache_destroy(cache);
+    const chain = blockchain_create_with_fork(cache) orelse return error.TestUnexpectedResult;
+    defer blockchain_destroy(chain);
+
+    var out: [MAX_BLOCK_JSON]u8 = undefined;
+    try std.testing.expectEqual(BLOCKCHAIN_ERROR_RPC_PENDING, blockchain_get_block_by_number(chain, 7, &out));
+
+    var request_id: u64 = 0;
+    var method: [64]u8 = undefined;
+    var method_len: usize = 0;
+    var params: [256]u8 = undefined;
+    var params_len: usize = 0;
+    try std.testing.expectEqual(BLOCKCHAIN_SUCCESS, fork_block_cache_next_request(cache, &request_id, &method, method.len, &method_len, &params, params.len, &params_len));
+
+    const response =
+        \\{"hash":"0x1111111111111111111111111111111111111111111111111111111111111111","number":"0x7","baseFeePerGas":"0x3b9aca00",
+        \\"withdrawalsRoot":"0x2222222222222222222222222222222222222222222222222222222222222222",
+        \\"blobGasUsed":"0x20000","excessBlobGas":"0x0",
+        \\"parentBeaconBlockRoot":"0x3333333333333333333333333333333333333333333333333333333333333333",
+        \\"requestsHash":"0x4444444444444444444444444444444444444444444444444444444444444444",
+        \\"blockAccessListHash":"0x5555555555555555555555555555555555555555555555555555555555555555",
+        \\"withdrawals":[{"index":"0x1","validatorIndex":"0x2","address":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","amount":"0x7f"}]}
+    ;
+    try std.testing.expectEqual(BLOCKCHAIN_SUCCESS, fork_block_cache_continue(cache, request_id, response.ptr, response.len));
+    try std.testing.expectEqual(BLOCKCHAIN_SUCCESS, blockchain_get_block_by_number(chain, 7, &out));
+
+    const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, std.mem.sliceTo(&out, 0), .{});
+    defer parsed.deinit();
+    const expected = [_][2][]const u8{
+        .{ "baseFeePerGas", "0x3b9aca00" },
+        .{ "withdrawalsRoot", "0x2222222222222222222222222222222222222222222222222222222222222222" },
+        .{ "blobGasUsed", "0x20000" },
+        .{ "excessBlobGas", "0x0" },
+        .{ "parentBeaconBlockRoot", "0x3333333333333333333333333333333333333333333333333333333333333333" },
+        .{ "requestsHash", "0x4444444444444444444444444444444444444444444444444444444444444444" },
+        .{ "blockAccessListHash", "0x5555555555555555555555555555555555555555555555555555555555555555" },
+        .{ "withdrawals", "0xd9d8010294aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa7f" },
+    };
+    for (expected) |field| {
+        const value = parsed.value.object.get(field[0]) orelse return error.TestUnexpectedResult;
+        if (value != .string) return error.TestUnexpectedResult;
+        try std.testing.expectEqualStrings(field[1], value.string);
+    }
+    try std.testing.expect(parsed.value.object.get("totalDifficulty").? == .null);
+}
+
+test "blockchain C API - largest consensus-valid block fits the output buffer" {
+    const max_withdrawal = BlockBody.Withdrawal{
+        .index = std.math.maxInt(u64),
+        .validator_index = std.math.maxInt(u64),
+        .amount = std.math.maxInt(u64),
+    };
+    const withdrawals: [16]BlockBody.Withdrawal = @splat(max_withdrawal);
+    const extra_data: [32]u8 = @splat(0xff);
+    const json = try formatBlockJson(std.testing.allocator, .{
+        .header = .{
+            .difficulty = std.math.maxInt(u256),
+            .number = std.math.maxInt(u64),
+            .gas_limit = std.math.maxInt(u64),
+            .gas_used = std.math.maxInt(u64),
+            .timestamp = std.math.maxInt(u64),
+            .extra_data = &extra_data,
+            .base_fee_per_gas = std.math.maxInt(u256),
+            .withdrawals_root = @splat(0xff),
+            .blob_gas_used = std.math.maxInt(u64),
+            .excess_blob_gas = std.math.maxInt(u64),
+            .parent_beacon_block_root = @splat(0xff),
+            .requests_hash = @splat(0xff),
+            .block_access_list_hash = @splat(0xff),
+        },
+        .body = .{ .withdrawals = &withdrawals },
+        .hash = @splat(0xff),
+        .size = std.math.maxInt(u64),
+        .total_difficulty = std.math.maxInt(u256),
+    });
+    defer std.testing.allocator.free(json);
+    try std.testing.expect(json.len < MAX_BLOCK_JSON);
 }
