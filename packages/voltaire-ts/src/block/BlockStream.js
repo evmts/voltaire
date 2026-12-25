@@ -18,6 +18,7 @@ import { isBlockRangeTooLargeError } from "./isBlockRangeTooLargeError.js";
 import { reconcileBlock } from "./reconcile.js";
 import { sleep } from "./sleep.js";
 import { toLightBlock } from "./toLightBlock.js";
+import { validateChunkSizes } from "./validateChunkSizes.js";
 
 /**
  * @typedef {import('./BlockStreamType.js').BlockStreamConstructorOptions} BlockStreamConstructorOptions
@@ -103,7 +104,7 @@ function adaptChunkSizeUp(chunkSize, maxChunkSize, successStreak) {
 	}
 	return {
 		chunkSize: Math.min(
-			Math.floor(chunkSize * CHUNK_INCREASE_FACTOR),
+			Math.max(chunkSize + 1, Math.floor(chunkSize * CHUNK_INCREASE_FACTOR)),
 			maxChunkSize,
 		),
 		successStreak: 0,
@@ -139,7 +140,8 @@ async function* runBackfill(provider, fetchBlockReceipts, backfillOptions) {
 	const include = backfillOptions.include ?? "header";
 	let chunkSize = backfillOptions.chunkSize ?? DEFAULT_CHUNK_SIZE;
 	const minChunkSize = backfillOptions.minChunkSize ?? DEFAULT_MIN_CHUNK_SIZE;
-	const maxChunkSize = chunkSize * 2;
+	validateChunkSizes(chunkSize, minChunkSize);
+	const maxChunkSize = Math.min(chunkSize * 2, Number.MAX_SAFE_INTEGER);
 	let successStreak = 0;
 	let currentFrom = fromBlock;
 

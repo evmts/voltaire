@@ -639,3 +639,35 @@ for (const mode of ["backfill", "watch"] as const) {
 		expect(requests).toBe(1);
 	});
 }
+
+it("grows the chunk again after shrinking to a single block", async () => {
+	const spans: number[] = [];
+	const provider = createMockProvider({
+		eth_blockNumber: () => "0x64",
+		eth_getLogs: ([bounds]) => {
+			const range = bounds as { fromBlock: string; toBlock: string };
+			const span = Number(range.toBlock) - Number(range.fromBlock) + 1;
+			// Only the first blocks are dense enough to force the smallest range
+			if (Number(range.fromBlock) < 5 && span > 1) {
+				throw new Error("block range too large");
+			}
+			spans.push(span);
+			return [];
+		},
+	});
+	const stream = EventStream({
+		provider,
+		address: testAddress,
+		event: transferEvent,
+	});
+	for await (const _ of stream.backfill({
+		fromBlock: 1n,
+		toBlock: 60n,
+		chunkSize: 8,
+		minChunkSize: 1,
+	})) {
+		// No logs are returned
+	}
+	expect(spans.reduce((sum, span) => sum + span, 0)).toBe(60);
+	expect(Math.max(...spans)).toBeGreaterThan(1);
+});

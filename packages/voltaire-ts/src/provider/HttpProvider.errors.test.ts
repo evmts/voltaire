@@ -127,3 +127,53 @@ describe("HttpProvider error mapping", () => {
 		expect(fetch).toHaveBeenCalledTimes(2);
 	});
 });
+
+describe("HttpProvider rate limits with a JSON-RPC error body", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	const limited = () =>
+		new Response(
+			JSON.stringify({
+				jsonrpc: "2.0",
+				id: 1,
+				error: { code: 429, message: "compute units exceeded" },
+			}),
+			{ status: 429 },
+		);
+
+	it("retries HTTP 429", async () => {
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValueOnce(limited())
+			.mockResolvedValueOnce(
+				new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x1" })),
+			);
+		vi.stubGlobal("fetch", fetchMock);
+		const provider = new HttpProvider({
+			url: "http://localhost:8545",
+			retry: 1,
+			retryDelay: 1,
+		});
+		await expect(provider.request({ method: "eth_chainId" })).resolves.toBe(
+			"0x1",
+		);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+
+	it("keeps the server error after the last attempt", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => limited()),
+		);
+		const provider = new HttpProvider({
+			url: "http://localhost:8545",
+			retry: 1,
+			retryDelay: 1,
+		});
+		await expect(
+			provider.request({ method: "eth_chainId" }),
+		).rejects.toMatchObject({ code: 429, message: "compute units exceeded" });
+	});
+});

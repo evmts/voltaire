@@ -91,7 +91,7 @@ const erc20Url = TransactionUrl.format({
 ### Standard Parameters
 
 - `value` - Wei amount for native token transfers (BigInt)
-- `gas` - Gas limit (BigInt)
+- `gas` - Gas limit (BigInt). `gasLimit` is accepted as an alias when parsing
 - `gasPrice` - Gas price in wei (BigInt)
 - `data` - Hex-encoded calldata (BytesType)
 
@@ -105,7 +105,8 @@ const erc20Url = TransactionUrl.format({
 - Function names with special characters are URL-encoded
 - Parameter values are URL-encoded when necessary
 - Addresses are checksummed (EIP-55)
-- Numeric values support both decimal and hex (0x prefix)
+- Numeric values support decimal, hex (0x prefix) and ERC-681 scientific notation (`value=2.014e18`)
+- The optional ERC-681 `pay-` prefix is accepted when parsing
 
 ## Round-Trip Safety
 

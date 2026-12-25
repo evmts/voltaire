@@ -2,6 +2,9 @@
  * Tests for SIWE (Sign-In with Ethereum) module
  */
 
+import { hexToBytes } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import { createSiweMessage } from "viem/siwe";
 import { describe, expect, it } from "vitest";
 import type { AddressType as BrandedAddress } from "../Address/AddressType.js";
 import * as Siwe from "./index.js";
@@ -951,5 +954,51 @@ describe("SIWE Error Types", () => {
 				expect(err.name).toBe("InvalidNonceLengthError");
 			}
 		}
+	});
+});
+
+describe("EIP-4361 layout", () => {
+	const account = privateKeyToAccount(`0x${"01".repeat(32)}`);
+	const base = {
+		address: account.address,
+		chainId: 1,
+		domain: "example.com",
+		nonce: "abcdefgh1234",
+		uri: "https://example.com",
+		version: "1" as const,
+		issuedAt: new Date("2025-01-01T00:00:00Z"),
+	};
+
+	it.each([
+		["no optional fields", {}],
+		["a statement", { statement: "Sign in" }],
+		["resources and no statement", { resources: ["https://example.com/tos"] }],
+		["a scheme", { scheme: "https" }],
+	])(
+		"round-trips and verifies a viem message with %s",
+		async (_name, extra) => {
+			const text = createSiweMessage({ ...base, ...extra });
+			const signature = await account.signMessage({ message: text });
+			const parsed = Siwe.parse(text);
+			expect(Siwe.format(parsed)).toBe(text);
+			expect(Siwe.verify(parsed, hexToBytes(signature))).toBe(true);
+		},
+	);
+
+	it("keeps both line feeds when the statement is absent", () => {
+		const text = createSiweMessage(base);
+		expect(Siwe.format(Siwe.parse(text)).split("\n").slice(1, 5)).toEqual([
+			account.address,
+			"",
+			"",
+			"URI: https://example.com",
+		]);
+	});
+
+	it("rejects a malformed scheme", () => {
+		const message = Siwe.parse(createSiweMessage(base));
+		expect(Siwe.validate({ ...message, scheme: "1 bad" })).toMatchObject({
+			valid: false,
+		});
 	});
 });

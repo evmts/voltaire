@@ -235,6 +235,7 @@ export class InMemoryProvider implements Provider {
 	private nextBlockTimestamp: bigint | null = null;
 	private filters: Map<string, ProviderFilter> = new Map();
 	private filterIdCounter = 0;
+	private headQueues: Set<BlockHeader[]> = new Set();
 	private coinbase = "0x0000000000000000000000000000000000000000";
 	private destroyed = false;
 
@@ -383,6 +384,8 @@ export class InMemoryProvider implements Provider {
 		this.blocks.set(blockNumber, block);
 		this.blocksByHash.set(blockHash, block);
 		this.currentBlockNumber = blockNumber;
+
+		for (const queue of this.headQueues) queue.push(block);
 
 		// Emit newHeads event
 		this.emit("message", {
@@ -726,7 +729,11 @@ export class InMemoryProvider implements Provider {
 			case "eth_blobBaseFee":
 				return "0x1";
 			default:
-				return this.handleFeeHistory(Number(p[0]));
+				return this.handleFeeHistory(
+					Number(p[0]),
+					p[1] as string | undefined,
+					p[2] as number[] | undefined,
+				);
 		}
 	}
 
@@ -758,25 +765,43 @@ export class InMemoryProvider implements Provider {
 		return Hex.fromBytes(frame.output);
 	}
 
-	private handleFeeHistory(blockCount: number): Record<string, unknown> {
-		const count = Math.max(0, blockCount);
-		const baseFees: string[] = [];
-		const gasUsedRatios: number[] = [];
-		for (let i = 0; i < count; i++) {
-			const bn = this.currentBlockNumber - BigInt(i);
-			if (bn >= 0n) {
-				baseFees.push(`0x${this.baseFeePerGas.toString(16)}`);
-				gasUsedRatios.push(0.5);
-			}
+	private handleFeeHistory(
+		blockCount: number,
+		newestTag = "latest",
+		percentiles: number[] = [],
+	): Record<string, unknown> {
+		const newest = this.resolveBlock(newestTag);
+		if (!newest) {
+			throw new ProviderRpcError(
+				JsonRpcErrorCode.INVALID_INPUT,
+				`Block not found: ${newestTag}`,
+			);
 		}
-		const span = count > 0 ? BigInt(count - 1) : 0n;
-		const oldestBlock =
-			this.currentBlockNumber > span ? this.currentBlockNumber - span : 0n;
+		const available = Number(newest.number - this.genesisBlockNumber) + 1;
+		const count = Math.min(Math.max(0, Math.trunc(blockCount) || 0), available);
+		const oldestBlock = newest.number - BigInt(Math.max(0, count - 1));
+		const baseFeePerGas: string[] = [];
+		const gasUsedRatio: number[] = [];
+		for (let i = 0; i < count; i++) {
+			const block = this.blocks.get(oldestBlock + BigInt(i));
+			if (!block) continue;
+			baseFeePerGas.push(`0x${block.baseFeePerGas.toString(16)}`);
+			gasUsedRatio.push(
+				block.gasLimit === 0n
+					? 0
+					: Number(block.gasUsed) / Number(block.gasLimit),
+			);
+		}
+		// The response also carries the base fee of the block after the range.
+		if (count > 0) baseFeePerGas.push(`0x${this.baseFeePerGas.toString(16)}`);
 		return {
 			oldestBlock: `0x${oldestBlock.toString(16)}`,
-			baseFeePerGas: baseFees,
-			gasUsedRatio: gasUsedRatios,
-			reward: [],
+			baseFeePerGas,
+			gasUsedRatio,
+			// Mock transactions pay the base fee exactly, so every tip is zero.
+			reward: percentiles.length
+				? gasUsedRatio.map(() => percentiles.map(() => "0x0"))
+				: [],
 		};
 	}
 
@@ -1092,15 +1117,19 @@ export class InMemoryProvider implements Provider {
 	// Async generators for events
 	events: ProviderEvents = {
 		newHeads: async function* (this: InMemoryProvider) {
-			let lastBlock = this.currentBlockNumber;
-			while (!this.destroyed) {
-				await new Promise((resolve) => setTimeout(resolve, 100));
-				if (this.destroyed) return;
-				if (this.currentBlockNumber > lastBlock) {
-					lastBlock = this.currentBlockNumber;
-					const block = this.blocks.get(lastBlock);
-					if (block) yield this.formatBlock(block);
+			const queue: BlockHeader[] = [];
+			this.headQueues.add(queue);
+			try {
+				while (!this.destroyed) {
+					await new Promise((resolve) => setTimeout(resolve, 100));
+					while (!this.destroyed) {
+						const block = queue.shift();
+						if (!block) break;
+						yield this.formatBlock(block);
+					}
 				}
+			} finally {
+				this.headQueues.delete(queue);
 			}
 		}.bind(this),
 

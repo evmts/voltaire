@@ -782,3 +782,80 @@ describe("Edge cases", () => {
 		expect(event.blocks.length).toBe(1);
 	});
 });
+
+describe("Receipt completeness", () => {
+	const hash = `0x${"1".repeat(64)}`;
+	const range = {
+		fromBlock: 100n,
+		toBlock: 100n,
+		include: "receipts" as const,
+		retry: { maxRetries: 2, initialDelay: 1 },
+	};
+	const receiptsOf = (event: unknown) =>
+		(event as { blocks: Array<{ receipts: unknown[] }> }).blocks[0]?.receipts;
+
+	it("reads receipts one by one when eth_getBlockReceipts returns null", async () => {
+		const stream = BlockStream({
+			provider: createMockProvider({
+				eth_blockNumber: () => "0x100",
+				eth_getBlockByNumber: () =>
+					createMockBlock(100, undefined, undefined, true),
+				eth_getBlockReceipts: () => null,
+				eth_getTransactionReceipt: () => ({ transactionHash: hash }),
+			}),
+		});
+		const { value } = await stream.backfill(range).next();
+		expect(receiptsOf(value)).toEqual([{ transactionHash: hash }]);
+	});
+
+	it("retries a missing receipt instead of dropping it", async () => {
+		let calls = 0;
+		const stream = BlockStream({
+			provider: createMockProvider({
+				eth_blockNumber: () => "0x100",
+				eth_getBlockByNumber: () =>
+					createMockBlock(100, undefined, undefined, true),
+				eth_getBlockReceipts: () => {
+					throw new Error("method not found");
+				},
+				eth_getTransactionReceipt: () =>
+					++calls === 1 ? null : { transactionHash: hash },
+			}),
+		});
+		const { value } = await stream.backfill(range).next();
+		expect(receiptsOf(value)).toEqual([{ transactionHash: hash }]);
+		expect(calls).toBe(2);
+	});
+
+	it("fails instead of yielding a block without all of its receipts", async () => {
+		const stream = BlockStream({
+			provider: createMockProvider({
+				eth_blockNumber: () => "0x100",
+				eth_getBlockByNumber: () =>
+					createMockBlock(100, undefined, undefined, true),
+				eth_getBlockReceipts: () => null,
+				eth_getTransactionReceipt: () => null,
+			}),
+		});
+		await expect(stream.backfill(range).next()).rejects.toThrow(
+			`Receipt ${hash} not found`,
+		);
+	});
+});
+
+describe("Chunk sizes", () => {
+	it.each([{ chunkSize: 0 }, { chunkSize: -1 }, { minChunkSize: 0 }])(
+		"rejects %o instead of looping forever",
+		async (sizes) => {
+			const stream = BlockStream({
+				provider: createMockProvider({
+					eth_blockNumber: () => "0x100",
+					eth_getBlockByNumber: () => createMockBlock(100),
+				}),
+			});
+			await expect(
+				stream.backfill({ fromBlock: 100n, toBlock: 100n, ...sizes }).next(),
+			).rejects.toThrow(RangeError);
+		},
+	);
+});

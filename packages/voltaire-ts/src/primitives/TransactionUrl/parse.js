@@ -1,5 +1,6 @@
 import * as Address from "../Address/internal-index.js";
 import { from as bytesFrom } from "../Bytes/from.js";
+import { normalizeDecimal } from "../Denomination/normalizeDecimal.js";
 import { Hex } from "../Hex/index.js";
 import { InvalidTransactionUrlError } from "./errors.js";
 
@@ -101,7 +102,7 @@ export function parse(url) {
 	}
 
 	const { addressPart, chainId, functionName, queryString } = splitUrlParts(
-		url.slice(9),
+		url.slice(9).replace(/^pay-/, ""),
 		url,
 	);
 
@@ -175,9 +176,14 @@ function parseQueryString(queryString, url) {
 		const value = decodeURIComponent(pair.slice(eqIndex + 1));
 
 		// Handle standard parameters
-		if (key === "value" || key === "gas" || key === "gasPrice") {
+		if (
+			key === "value" ||
+			key === "gas" ||
+			key === "gasLimit" ||
+			key === "gasPrice"
+		) {
 			try {
-				result[key] = parseBigIntParam(value);
+				result[key === "gasLimit" ? "gas" : key] = parseBigIntParam(value);
 			} catch {
 				throw new InvalidTransactionUrlError(`Invalid ${key} parameter`, {
 					key,
@@ -212,16 +218,12 @@ function parseQueryString(queryString, url) {
 }
 
 /**
- * Parse a numeric parameter (supports both decimal and hex with 0x prefix)
+ * Parse a numeric parameter: decimal, hex with 0x prefix, or the scientific
+ * notation of ERC-681 (`2.014e18`). Non-integer results throw.
  *
  * @param {string} value - Numeric string
  * @returns {bigint}
  */
 function parseBigIntParam(value) {
-	// Support hex with 0x prefix
-	if (value.startsWith("0x")) {
-		return BigInt(value);
-	}
-	// Support decimal
-	return BigInt(value);
+	return BigInt(normalizeDecimal(value));
 }

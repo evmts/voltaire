@@ -29,13 +29,38 @@ import type { ForkProviderOptions } from "./ForkProviderOptions.js";
 import { HttpProvider } from "./HttpProvider.js";
 import type { Provider } from "./Provider.js";
 import {
-	type BlockTag,
 	type ProviderEvent,
 	type ProviderEventListener,
 	type ProviderEventMap,
 	ProviderRpcErrorCode,
 	type RequestArguments,
 } from "./types.js";
+
+/** Tags that mean "the head of the fork" instead of the live upstream head. */
+const HEAD_TAGS: ReadonlySet<unknown> = new Set([
+	undefined,
+	null,
+	"latest",
+	"pending",
+	"safe",
+	"finalized",
+]);
+
+/** Position of the block parameter in methods that are answered upstream. */
+const BLOCK_PARAM_INDEX: ReadonlyMap<string, number> = new Map([
+	["eth_call", 1],
+	["eth_estimateGas", 1],
+	["eth_createAccessList", 1],
+	["eth_simulateV1", 1],
+	["eth_feeHistory", 1],
+	["eth_getProof", 2],
+	["eth_getBlockReceipts", 0],
+	["eth_getBlockTransactionCountByNumber", 0],
+	["eth_getTransactionByBlockNumberAndIndex", 0],
+	["eth_getUncleByBlockNumberAndIndex", 0],
+	["eth_getUncleCountByBlockNumber", 0],
+	["debug_traceCall", 1],
+]);
 
 /**
  * Fork Provider implementation
@@ -183,36 +208,45 @@ export class ForkProvider implements Provider {
 			const headNumber = await this.blockchain.getHeadBlockNumber();
 			return `0x${(headNumber ?? this.forkBlockNumber).toString(16)}`;
 		}
+		// Blocks up to the fork point are immutable and come from upstream as they
+		// are. The FFI block cache keeps header fields only, so it cannot supply
+		// transactions, uncles or withdrawals.
+		const fullTx = (p[1] as boolean | undefined) ?? false;
 		if (method === "eth_getBlockByNumber") {
-			const blockTag = p[0] as string;
-			const fullTx = p[1] as boolean;
-			const block = await this.blockchain.getBlockByNumber(
-				this.resolveBlockTag(blockTag),
-			);
-			if (!block) {
+			const number = this.resolveBlockTag(p[0] as string);
+			if (number <= this.forkBlockNumber) {
 				return this.rpcClient.request({
-					method: "eth_getBlockByNumber",
-					params: [blockTag, fullTx],
+					method,
+					params: [`0x${number.toString(16)}`, fullTx],
 				});
 			}
-			return this.formatBlock(block, fullTx);
+			const local = await this.blockchain.getBlockByNumber(number);
+			return local ? this.formatBlock(local, fullTx) : null;
 		}
-		const hash = p[0] as string;
-		const fullTx = p[1] as boolean;
-		const block = await this.blockchain.getBlockByHash(hash as Hex);
-		if (!block) {
-			return this.rpcClient.request({
-				method: "eth_getBlockByHash",
-				params: [hash, fullTx],
-			});
+
+		const hash = p[0] as Hex;
+		if (this.blockchain.hasBlock(hash)) {
+			const local = await this.blockchain.getBlockByHash(hash);
+			if (local && local.number > this.forkBlockNumber) {
+				return this.formatBlock(local, fullTx);
+			}
 		}
-		return this.formatBlock(block, fullTx);
+		const block = (await this.rpcClient.request({
+			method,
+			params: [hash, fullTx],
+		})) as { number?: string | null } | null;
+		if (block?.number && BigInt(block.number) > this.forkBlockNumber) {
+			return null;
+		}
+		return block;
 	}
 
 	private async handleStateRpc(method: string, p: unknown[]): Promise<unknown> {
 		const address = Address(p[0] as string) as AddressType;
-		const _blockTag = (method === "eth_getStorageAt" ? p[2] : p[1]) as BlockTag;
-		void _blockTag;
+		const blockTag = method === "eth_getStorageAt" ? p[2] : p[1];
+		if (this.isBeforeFork(blockTag)) {
+			return this.rpcClient.request({ method, params: p });
+		}
 		switch (method) {
 			case "eth_getBalance": {
 				const balance = await this.stateManager.getBalance(address);
@@ -335,8 +369,59 @@ export class ForkProvider implements Provider {
 						"Engine API not supported",
 					);
 				}
-				return this.rpcClient.request(args);
+				return this.rpcClient.request(this.pinToFork(args, p));
 		}
+	}
+
+	/**
+	 * Check if a block parameter selects state older than the fork point.
+	 * Local state only covers the fork block, so upstream answers these.
+	 */
+	private isBeforeFork(tag: unknown): boolean {
+		if (HEAD_TAGS.has(tag)) return false;
+		if (tag === "earliest") return this.forkBlockNumber > 0n;
+		if (typeof tag === "string") {
+			return /^0x[0-9a-f]+$/i.test(tag) && BigInt(tag) < this.forkBlockNumber;
+		}
+		// EIP-1898 block identifiers
+		const { blockNumber, blockHash } = tag as {
+			blockNumber?: unknown;
+			blockHash?: string;
+		};
+		if (blockHash !== undefined) return blockHash !== this.forkBlockHash;
+		return this.isBeforeFork(blockNumber);
+	}
+
+	/**
+	 * Replace head tags with the fork block in requests that upstream answers.
+	 * Upstream would otherwise resolve them against the live chain.
+	 */
+	private pinToFork(args: RequestArguments, p: unknown[]): RequestArguments {
+		const forkBlock = `0x${this.forkBlockNumber.toString(16)}`;
+		const pin = (tag: unknown) => (HEAD_TAGS.has(tag) ? forkBlock : tag);
+
+		if (args.method === "eth_getLogs") {
+			const filter = p[0] as Record<string, unknown> | undefined;
+			if (!filter || filter.blockHash !== undefined) return args;
+			return {
+				...args,
+				params: [
+					{
+						...filter,
+						fromBlock: pin(filter.fromBlock),
+						toBlock: pin(filter.toBlock),
+					},
+					...p.slice(1),
+				],
+			};
+		}
+
+		const index = BLOCK_PARAM_INDEX.get(args.method);
+		if (index === undefined || p.length < index) return args;
+		return {
+			...args,
+			params: [...p.slice(0, index), pin(p[index]), ...p.slice(index + 1)],
+		};
 	}
 
 	/**

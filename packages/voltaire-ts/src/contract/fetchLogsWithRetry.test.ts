@@ -200,3 +200,67 @@ describe("fetchLogsWithRetry", () => {
 		});
 	});
 });
+
+describe("fetchLogsWithRetry rate limits", () => {
+	const context = (request: () => Promise<unknown>) =>
+		({
+			provider: { request },
+			addressHex: `0x${"11".repeat(20)}`,
+			topicsHex: [],
+		}) as unknown as Parameters<typeof fetchLogsWithRetry>[0];
+	const retry = { maxRetries: 3, initialDelay: 1 };
+	const rateLimit = Object.assign(new Error("HTTP 429: Too Many Requests"), {
+		code: -32005,
+	});
+
+	it("backs off and retries a rate limit at the minimum range", async () => {
+		let calls = 0;
+		const result = await fetchLogsWithRetry(
+			context(async () => {
+				if (++calls < 3) throw rateLimit;
+				return [];
+			}),
+			5n,
+			5n,
+			retry,
+		);
+		expect(result).toEqual({ logs: [], shouldReduceChunk: false });
+		expect(calls).toBe(3);
+	});
+
+	it("rethrows a rate limit once the retry budget is spent", async () => {
+		let calls = 0;
+		await expect(
+			fetchLogsWithRetry(
+				context(async () => {
+					calls++;
+					throw rateLimit;
+				}),
+				5n,
+				5n,
+				retry,
+			),
+		).rejects.toBe(rateLimit);
+		expect(calls).toBe(3);
+	});
+
+	it("does not retry a result-size error at the minimum range", async () => {
+		const tooMany = Object.assign(
+			new Error("query returned more than 10000 results"),
+			{ code: -32005 },
+		);
+		let calls = 0;
+		await expect(
+			fetchLogsWithRetry(
+				context(async () => {
+					calls++;
+					throw tooMany;
+				}),
+				5n,
+				5n,
+				retry,
+			),
+		).rejects.toBe(tooMany);
+		expect(calls).toBe(1);
+	});
+});

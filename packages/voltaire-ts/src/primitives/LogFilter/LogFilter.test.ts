@@ -315,3 +315,10 @@ describe("LogFilter", () => {
 		});
 	});
 });
+
+it.each(["safe", "finalized"] as const)("accepts the %s block tag", (tag) => {
+	expect(LogFilter.from({ fromBlock: tag, toBlock: tag })).toMatchObject({
+		fromBlock: tag,
+		toBlock: tag,
+	});
+});

@@ -674,3 +674,82 @@ describe("WebSocketProvider - EIP-1193", () => {
 		});
 	});
 });
+
+describe("WebSocketProvider lifecycle", () => {
+	beforeEach(() => {
+		MockWebSocket.instances = [];
+		// biome-ignore lint/suspicious/noExplicitAny: Mock WebSocket for testing
+		vi.stubGlobal("WebSocket", MockWebSocket as any);
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it("delivers a notification from the same tick as the subscription reply", async () => {
+		const provider = new WebSocketProvider("wss://localhost:8546");
+		await provider.connect();
+		const socket = MockWebSocket.instances[0] as MockWebSocket;
+		const receive = (message: object) =>
+			socket.onmessage?.({
+				data: JSON.stringify({ jsonrpc: "2.0", ...message }),
+			});
+		socket.send = (data: string) => {
+			const { id, method } = JSON.parse(data);
+			setTimeout(() => {
+				receive({ id, result: method === "eth_subscribe" ? "0xsub" : true });
+				if (method !== "eth_subscribe") return;
+				receive({
+					method: "eth_subscription",
+					params: { subscription: "0xsub", result: { number: "0x1" } },
+				});
+			}, 0);
+		};
+
+		const heads = provider.events.newHeads();
+		const first = await Promise.race([
+			heads.next(),
+			new Promise((resolve) => setTimeout(() => resolve("lost"), 200)),
+		]);
+		expect(first).toEqual({ done: false, value: { number: "0x1" } });
+		await heads.return(undefined);
+		provider.disconnect();
+	});
+
+	it("reconnects again after disconnect() and connect()", async () => {
+		const provider = new WebSocketProvider({
+			url: "wss://localhost:8546",
+			reconnectDelay: 1,
+		});
+		await provider.connect();
+		provider.disconnect();
+		await provider.connect();
+		expect(MockWebSocket.instances).toHaveLength(2);
+
+		MockWebSocket.instances[1]?.onclose?.({ code: 1006, reason: "" });
+		await vi.waitFor(() => expect(MockWebSocket.instances).toHaveLength(3));
+		provider.disconnect();
+	});
+
+	it("stays disconnected when a disconnect listener closes the provider", async () => {
+		const provider = new WebSocketProvider({
+			url: "wss://localhost:8546",
+			reconnectDelay: 1,
+		});
+		await provider.connect();
+		provider.on("disconnect", () => provider.disconnect());
+		MockWebSocket.instances[0]?.onclose?.({ code: 1006, reason: "" });
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(MockWebSocket.instances).toHaveLength(1);
+	});
+
+	it("opens a new socket when connect() follows an aborted attempt", async () => {
+		const provider = new WebSocketProvider("wss://localhost:8546");
+		const aborted = provider.connect().catch((error) => error);
+		provider.disconnect();
+		await expect(provider.connect()).resolves.toBeUndefined();
+		expect(MockWebSocket.instances).toHaveLength(2);
+		expect(await aborted).toBeInstanceOf(ProviderRpcError);
+		provider.disconnect();
+	});
+});
