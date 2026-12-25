@@ -15,7 +15,7 @@ This guide covers subscribing to live contract events and querying historical ev
 import { Contract, EventStream } from '@tevm/voltaire/contract';
 import type { TypedProvider } from '@tevm/voltaire/provider';
 import * as S from 'effect/Schema';
-import * as AbiSchema from 'voltaire-effect/primitives/Abi';
+import { Abi as AbiSchema } from 'voltaire-effect/primitives';
 
 // ERC20 ABI with Transfer and Approval events
 const erc20Abi = S.decodeUnknownSync(AbiSchema.fromArray)([

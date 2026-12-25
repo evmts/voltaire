@@ -28,7 +28,7 @@ ERC20 tokens require explicit approval before a contract can transfer them on yo
 ```ts
 import { Contract } from '@tevm/voltaire/contract'
 import * as S from 'effect/Schema'
-import * as AbiSchema from 'voltaire-effect/primitives/Abi'
+import { Abi as AbiSchema } from 'voltaire-effect/primitives'
 
 const erc20Abi = S.decodeUnknownSync(AbiSchema.fromArray)([
   {

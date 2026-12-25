@@ -30,6 +30,10 @@ Do not fail over blindly on every error:
 
 ## Effect (`voltaire-effect/transport`)
 
+<Warning>
+`voltaire-effect/transport` is part of voltaire-effect 2.x, which is not published to npm. The code below does not run against 1.0.1, the latest release. See [supported versions and migration](https://github.com/evmts/voltaire/blob/main/docs/VOLTAIRE_EFFECT_MIGRATION.md).
+</Warning>
+
 `FallbackTransport` accepts an ordered array of `Transport` layers and supports two strategies:
 
 - `strategy: "sequential"` (default): tries each endpoint in order until one succeeds. Deterministic reverts (`err instanceof RpcError && err.isRevert`) short-circuit unless `failoverOnRevert: true`.

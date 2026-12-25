@@ -19,7 +19,7 @@ Transaction simulation lets you execute contract calls and estimate gas without 
 import { HttpProvider } from '@tevm/voltaire/provider';
 import * as Abi from '@tevm/voltaire/Abi';
 import * as S from 'effect/Schema';
-import * as AbiSchema from 'voltaire-effect/primitives/Abi';
+import { Abi as AbiSchema } from 'voltaire-effect/primitives';
 
 const provider = new HttpProvider('https://eth.llamarpc.com');
 

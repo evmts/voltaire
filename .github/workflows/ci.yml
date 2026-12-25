@@ -241,6 +241,8 @@ jobs:
         run: pnpm --filter @tevm/voltaire run lint:package
       - name: Test native release archive verification
         run: node --test scripts/publish-native.test.mjs
+      - name: Test voltaire-effect release check
+        run: node --test scripts/voltaire-effect-compat.test.mjs
       - name: Verify workspace packaging
         run: node scripts/verify-packaging.mjs --load
       - name: Run TypeScript tests with coverage

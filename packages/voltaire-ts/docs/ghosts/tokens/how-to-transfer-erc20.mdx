@@ -16,7 +16,7 @@ ANSWER: 0x...
 ```ts
 import { Contract } from '@voltaire/contract'
 import * as S from 'effect/Schema'
-import * as AbiSchema from 'voltaire-effect/primitives/Abi'
+import { Abi as AbiSchema } from 'voltaire-effect/primitives'
 
 const erc20Abi = S.decodeUnknownSync(AbiSchema.fromArray)([
   {

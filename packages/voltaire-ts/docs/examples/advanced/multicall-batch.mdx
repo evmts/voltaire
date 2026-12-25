@@ -11,7 +11,7 @@ import { Hex } from '@tevm/voltaire/Hex';
 import { Address } from '@tevm/voltaire/Address';
 import * as Abi from '@tevm/voltaire/Abi';
 import * as S from 'effect/Schema';
-import * as AbiSchema from 'voltaire-effect/primitives/Abi';
+import { Abi as AbiSchema } from 'voltaire-effect/primitives';
 
 // ERC20 balanceOf ABI
 const erc20Abi = S.decodeUnknownSync(AbiSchema.fromArray)([

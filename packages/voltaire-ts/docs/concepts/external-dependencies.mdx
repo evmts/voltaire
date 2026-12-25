@@ -20,7 +20,7 @@ Voltaire avoids "zero-dependency" dogma where audited, spec-authoritative librar
 | `abitype` | Optional peer | `Abi` | Compile-time TypeScript inference from Solidity ABI definitions |
 | `ffi-napi`, `ref-napi` | Optional peer | Native FFI | Node.js bindings for the native library |
 
-`effect` is not a dependency of `@tevm/voltaire`. The separate `@tevm/voltaire-effect` package depends on it.
+`effect` is not a dependency of `@tevm/voltaire`. The separate `voltaire-effect` package depends on it; see [supported versions](https://github.com/evmts/voltaire/blob/main/docs/VOLTAIRE_EFFECT_MIGRATION.md).
 
 `package.json` lists only packages that shipped code imports. `src/runtimeDependencies.test.ts` fails if a runtime dependency is unused, so test-only packages stay in `devDependencies`.
 
