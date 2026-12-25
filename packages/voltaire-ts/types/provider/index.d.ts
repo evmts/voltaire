@@ -35,7 +35,7 @@
  *
  * - **HttpProvider** - HTTP transport with EventEmitter
  * - **WebSocketProvider** - WebSocket transport with native pub/sub
- * - **InMemoryProvider** - Local EVM execution for testing
+ * - **InMemoryProvider** - In-memory accounts, transfers and blocks for testing (no bytecode execution)
  * - **ForkProvider** - Fork from upstream RPC with local state (StateManager + Blockchain FFI)
  *
  * @see https://voltaire.tevm.sh/provider for full documentation

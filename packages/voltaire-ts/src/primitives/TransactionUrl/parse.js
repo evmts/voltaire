@@ -80,10 +80,13 @@ function splitUrlParts(remaining, url) {
  * - gasPrice: gas price in wei
  * - data: hex-encoded calldata (0x...)
  *
+ * Every key can occur once. URLs that pass two arguments of the same ABI type,
+ * such as `/transferFrom?address=...&address=...`, are not supported and throw.
+ *
  * @see https://eips.ethereum.org/EIPS/eip-681
  * @param {string} url - ERC-681 URL
  * @returns {import('./TransactionUrlType.js').ParsedTransactionUrl}
- * @throws {InvalidTransactionUrlError} if URL is malformed
+ * @throws {InvalidTransactionUrlError} if URL is malformed or repeats a key
  *
  * @example
  * ```javascript
@@ -164,6 +167,8 @@ function parseQueryString(queryString, url) {
 	 * }} */
 	const result = {};
 
+	/** @type {Set<string>} */
+	const seen = new Set();
 	const pairs = queryString.split("&");
 
 	for (const pair of pairs) {
@@ -174,6 +179,18 @@ function parseQueryString(queryString, url) {
 
 		const key = decodeURIComponent(pair.slice(0, eqIndex));
 		const value = decodeURIComponent(pair.slice(eqIndex + 1));
+
+		// The result holds one value per key. Keeping either one would describe a
+		// different transaction.
+		const name = key === "gasLimit" ? "gas" : key;
+		if (seen.has(name)) {
+			throw new InvalidTransactionUrlError(`Repeated ${key} parameter`, {
+				key,
+				value,
+				url,
+			});
+		}
+		seen.add(name);
 
 		// Handle standard parameters
 		if (

@@ -1001,4 +1001,17 @@ describe("EIP-4361 layout", () => {
 			valid: false,
 		});
 	});
+
+	it.each(["Expiration Time", "Not Before"])(
+		"rejects an empty %s field",
+		(label) => {
+			const text = `${createSiweMessage(base)}\n${label}: `;
+			expect(() => Siwe.parse(text)).toThrow(/cannot be empty/);
+		},
+	);
+
+	it("accepts the empty request ID that EIP-4361 allows", () => {
+		const text = `${createSiweMessage(base)}\nRequest ID: `;
+		expect(Siwe.parse(text).nonce).toBe(base.nonce);
+	});
 });

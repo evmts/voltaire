@@ -12,6 +12,7 @@ import type {
 	BlockchainFFIExports,
 } from "../blockchain/Blockchain/index.js";
 import { Blockchain } from "../blockchain/Blockchain/index.js";
+import { JsonRpcErrorCode } from "../jsonrpc/types.js";
 import {
 	isBun,
 	isNode,
@@ -62,6 +63,68 @@ const BLOCK_PARAM_INDEX: ReadonlyMap<string, number> = new Map([
 	["debug_traceCall", 1],
 ]);
 
+/** Upstream lookups that answer null for transactions the fork does not have. */
+const TRANSACTION_LOOKUPS: ReadonlySet<string> = new Set([
+	"eth_getTransactionByHash",
+	"eth_getTransactionReceipt",
+	"eth_getTransactionByBlockHashAndIndex",
+]);
+
+/** Upstream execution that takes state overrides as its third parameter. */
+const STATE_OVERRIDE_METHODS: ReadonlySet<string> = new Set([
+	"eth_call",
+	"eth_estimateGas",
+	"eth_createAccessList",
+]);
+
+/**
+ * Where a requested block lies: at the head of the fork, in the history that
+ * upstream answers, or after the fork point, where the fork has no block.
+ */
+type BlockPosition = "fork" | "history" | "missing";
+
+/** State override of one account, as accepted by `eth_call`. */
+interface AccountOverride {
+	balance?: string;
+	nonce?: string;
+	code?: string;
+	state?: Record<string, string>;
+	stateDiff?: Record<string, string>;
+}
+
+type StateOverrides = Record<string, AccountOverride>;
+
+/** Parts of an account changed through `anvil_*` and `hardhat_*` methods. */
+interface LocalWrites {
+	address: AddressType;
+	balance?: boolean;
+	nonce?: boolean;
+	code?: boolean;
+	slots: Set<Hex>;
+}
+
+function toWord(quantity: string): string {
+	return `0x${BigInt(quantity).toString(16).padStart(64, "0")}`;
+}
+
+/** Combine local writes with the overrides of the caller, which win. */
+function mergeStateOverrides(
+	local: StateOverrides,
+	requested: StateOverrides | null | undefined,
+): StateOverrides {
+	const merged = { ...local };
+	for (const [address, override] of Object.entries(requested ?? {})) {
+		const key = address.toLowerCase();
+		const { stateDiff, ...account } = merged[key] ?? {};
+		merged[key] = { ...account, ...override };
+		// `state` replaces the whole storage and excludes `stateDiff`.
+		if (stateDiff && override.state === undefined) {
+			merged[key].stateDiff = { ...stateDiff, ...override.stateDiff };
+		}
+	}
+	return merged;
+}
+
 /**
  * Fork Provider implementation
  *
@@ -73,8 +136,19 @@ const BLOCK_PARAM_INDEX: ReadonlyMap<string, number> = new Map([
  * - **Fork from mainnet** - Clone state at any block from upstream RPC
  * - **State caching** - LRU cache for remote state (balance, storage, code)
  * - **Block caching** - Cache fork blocks in memory
- * - **Local execution** - Execute transactions on forked state
+ * - **Local writes** - Set balance, nonce, code and storage with `anvil_*` methods
  * - **Checkpoints/snapshots** - State rollback capabilities
+ *
+ * ## Execution
+ *
+ * The provider has no local EVM. Upstream executes `eth_call`,
+ * `eth_estimateGas` and `eth_createAccessList` at the fork block and receives
+ * local writes as state overrides, which it has to support. `eth_getProof`,
+ * `eth_simulateV1` and `debug_traceCall` do not see local writes.
+ * `eth_sendTransaction` and `eth_sendRawTransaction` are not supported.
+ *
+ * The chain ends at the fork block. Reads at a later block fail with
+ * "Block not found", and lookups of later blocks or transactions return null.
  *
  * @example
  * ```typescript
@@ -117,6 +191,10 @@ export class ForkProvider implements Provider {
 	private _ffiOptions: ForkProviderOptions | null = null;
 	private _ffiInitialized = false;
 	private _ffiLoadPromise: Promise<void> | null = null;
+
+	// Local writes by lowercase address. Values stay in the state manager, so
+	// snapshots and reverts apply to them.
+	private localWrites: Map<string, LocalWrites> = new Map();
 
 	// Event listeners
 	private eventListeners: Map<ProviderEvent, Set<ProviderEventListener>> =
@@ -244,7 +322,9 @@ export class ForkProvider implements Provider {
 	private async handleStateRpc(method: string, p: unknown[]): Promise<unknown> {
 		const address = Address(p[0] as string) as AddressType;
 		const blockTag = method === "eth_getStorageAt" ? p[2] : p[1];
-		if (this.isBeforeFork(blockTag)) {
+		const position = await this.locateBlock(blockTag);
+		if (position === "missing") throw this.blockNotFound(blockTag);
+		if (position === "history") {
 			return this.rpcClient.request({ method, params: p });
 		}
 		switch (method) {
@@ -277,25 +357,29 @@ export class ForkProvider implements Provider {
 			case "anvil_setBalance":
 			case "hardhat_setBalance":
 				await this.stateManager.setBalance(address, BigInt(p[1] as string));
+				this.writesTo(address).balance = true;
 				return true;
 			case "anvil_setCode":
 			case "hardhat_setCode": {
 				const code = HexUtils.toBytes(p[1] as `0x${string}`);
 				await this.stateManager.setCode(address, HexUtils.fromBytes(code));
+				this.writesTo(address).code = true;
 				return true;
 			}
 			case "anvil_setNonce":
 			case "hardhat_setNonce":
 				await this.stateManager.setNonce(address, BigInt(p[1] as string));
+				this.writesTo(address).nonce = true;
 				return true;
 			default: {
-				const slot = BigInt(p[1] as string);
+				const slot = `0x${BigInt(p[1] as string).toString(16)}` as Hex;
 				const value = BigInt(p[2] as string);
 				await this.stateManager.setStorage(
 					address,
-					`0x${slot.toString(16)}` as Hex,
+					slot,
 					`0x${value.toString(16)}` as Hex,
 				);
+				this.writesTo(address).slots.add(slot);
 				return true;
 			}
 		}
@@ -369,59 +453,170 @@ export class ForkProvider implements Provider {
 						"Engine API not supported",
 					);
 				}
-				return this.rpcClient.request(this.pinToFork(args, p));
+				return this.requestUpstream(args, p);
 		}
 	}
 
+	/** Check for a block number, as a hex quantity, after the fork point. */
+	private isAfterFork(quantity: unknown): boolean {
+		return (
+			typeof quantity === "string" &&
+			/^0x[0-9a-f]+$/i.test(quantity) &&
+			BigInt(quantity) > this.forkBlockNumber
+		);
+	}
+
+	private blockNotFound(tag: unknown): ProviderRpcError {
+		const block = typeof tag === "string" ? tag : JSON.stringify(tag);
+		return new ProviderRpcError(
+			JsonRpcErrorCode.INVALID_INPUT,
+			`Block not found: ${block}`,
+		);
+	}
+
 	/**
-	 * Check if a block parameter selects state older than the fork point.
-	 * Local state only covers the fork block, so upstream answers these.
+	 * Locate a block parameter: a tag, number, hash or EIP-1898 identifier.
+	 * Malformed values count as history, so that upstream rejects them.
 	 */
-	private isBeforeFork(tag: unknown): boolean {
-		if (HEAD_TAGS.has(tag)) return false;
-		if (tag === "earliest") return this.forkBlockNumber > 0n;
-		if (typeof tag === "string") {
-			return /^0x[0-9a-f]+$/i.test(tag) && BigInt(tag) < this.forkBlockNumber;
+	private async locateBlock(tag: unknown): Promise<BlockPosition> {
+		if (HEAD_TAGS.has(tag)) return "fork";
+		if (typeof tag === "object") {
+			const { blockNumber, blockHash } = tag as Record<string, unknown>;
+			return this.locateBlock(blockHash ?? blockNumber);
 		}
-		// EIP-1898 block identifiers
-		const { blockNumber, blockHash } = tag as {
-			blockNumber?: unknown;
-			blockHash?: string;
+		if (typeof tag !== "string") return "history";
+		if (tag.length === 66) return this.locateBlockHash(tag);
+		if (this.isAfterFork(tag)) return "missing";
+		const number = tag === "earliest" ? "0x0" : tag;
+		return /^0x[0-9a-f]+$/i.test(number) &&
+			BigInt(number) === this.forkBlockNumber
+			? "fork"
+			: "history";
+	}
+
+	private async locateBlockHash(hash: string): Promise<BlockPosition> {
+		const forkHash = this.forkBlockHash?.toLowerCase();
+		if (hash.toLowerCase() === forkHash) return "fork";
+		const block = (await this.rpcClient.request({
+			method: "eth_getBlockByHash",
+			params: [hash, false],
+		})) as { number?: string | null } | null;
+		if (!block?.number) return "history";
+		if (this.isAfterFork(block.number)) return "missing";
+		// With a known fork hash, another block at this height is a sibling.
+		return forkHash === undefined &&
+			BigInt(block.number) === this.forkBlockNumber
+			? "fork"
+			: "history";
+	}
+
+	/**
+	 * Send a request upstream as if the chain ended at the fork block.
+	 * Upstream would otherwise resolve blocks against the live chain.
+	 */
+	private async requestUpstream(
+		args: RequestArguments,
+		p: unknown[],
+	): Promise<unknown> {
+		const { method } = args;
+		if (method === "eth_getLogs") return this.requestLogs(args, p);
+		if (TRANSACTION_LOOKUPS.has(method)) {
+			const found = (await this.rpcClient.request(args)) as {
+				blockNumber?: unknown;
+			} | null;
+			return this.isAfterFork(found?.blockNumber) ? null : found;
+		}
+
+		const index = BLOCK_PARAM_INDEX.get(method);
+		if (index === undefined || p.length < index) {
+			return this.rpcClient.request(args);
+		}
+		const tag = p[index];
+		const position = await this.locateBlock(tag);
+		if (position === "missing") {
+			// Methods that look up a block answer null when it does not exist.
+			if (index === 0) return null;
+			throw this.blockNotFound(tag);
+		}
+		const params = [...p];
+		if (HEAD_TAGS.has(tag)) {
+			params[index] = `0x${this.forkBlockNumber.toString(16)}`;
+		}
+		if (
+			position === "fork" &&
+			this.localWrites.size > 0 &&
+			STATE_OVERRIDE_METHODS.has(method)
+		) {
+			params[2] = mergeStateOverrides(
+				await this.readLocalWrites(),
+				p[2] as StateOverrides | null | undefined,
+			);
+		}
+		return this.rpcClient.request({ ...args, params });
+	}
+
+	private async requestLogs(
+		args: RequestArguments,
+		p: unknown[],
+	): Promise<unknown> {
+		const filter = p[0] as Record<string, unknown> | undefined;
+		if (!filter) return this.rpcClient.request(args);
+		if (filter.blockHash !== undefined) {
+			const logs = await this.rpcClient.request(args);
+			if (Array.isArray(logs) && this.isAfterFork(logs[0]?.blockNumber)) {
+				throw this.blockNotFound(filter.blockHash);
+			}
+			return logs;
+		}
+		if (this.isAfterFork(filter.fromBlock)) return [];
+		const clamp = (tag: unknown) =>
+			HEAD_TAGS.has(tag) || this.isAfterFork(tag)
+				? `0x${this.forkBlockNumber.toString(16)}`
+				: tag;
+		const range = {
+			fromBlock: clamp(filter.fromBlock),
+			toBlock: clamp(filter.toBlock),
 		};
-		if (blockHash !== undefined) return blockHash !== this.forkBlockHash;
-		return this.isBeforeFork(blockNumber);
-	}
-
-	/**
-	 * Replace head tags with the fork block in requests that upstream answers.
-	 * Upstream would otherwise resolve them against the live chain.
-	 */
-	private pinToFork(args: RequestArguments, p: unknown[]): RequestArguments {
-		const forkBlock = `0x${this.forkBlockNumber.toString(16)}`;
-		const pin = (tag: unknown) => (HEAD_TAGS.has(tag) ? forkBlock : tag);
-
-		if (args.method === "eth_getLogs") {
-			const filter = p[0] as Record<string, unknown> | undefined;
-			if (!filter || filter.blockHash !== undefined) return args;
-			return {
-				...args,
-				params: [
-					{
-						...filter,
-						fromBlock: pin(filter.fromBlock),
-						toBlock: pin(filter.toBlock),
-					},
-					...p.slice(1),
-				],
-			};
-		}
-
-		const index = BLOCK_PARAM_INDEX.get(args.method);
-		if (index === undefined || p.length < index) return args;
-		return {
+		return this.rpcClient.request({
 			...args,
-			params: [...p.slice(0, index), pin(p[index]), ...p.slice(index + 1)],
-		};
+			params: [{ ...filter, ...range }, ...p.slice(1)],
+		});
+	}
+
+	private writesTo(address: AddressType): LocalWrites {
+		const key = HexUtils.fromBytes(address);
+		let writes = this.localWrites.get(key);
+		if (!writes) {
+			writes = { address, slots: new Set() };
+			this.localWrites.set(key, writes);
+		}
+		return writes;
+	}
+
+	/** Read the current values of local writes as state overrides. */
+	private async readLocalWrites(): Promise<StateOverrides> {
+		const overrides: StateOverrides = {};
+		for (const [key, { address, ...writes }] of this.localWrites) {
+			const override: AccountOverride = {};
+			if (writes.balance) {
+				const balance = await this.stateManager.getBalance(address);
+				override.balance = `0x${balance.toString(16)}`;
+			}
+			if (writes.nonce) {
+				const nonce = await this.stateManager.getNonce(address);
+				override.nonce = `0x${nonce.toString(16)}`;
+			}
+			if (writes.code) override.code = await this.stateManager.getCode(address);
+			for (const slot of writes.slots) {
+				const value = await this.stateManager.getStorage(address, slot);
+				override.stateDiff = {
+					...override.stateDiff,
+					[toWord(slot)]: toWord(value),
+				};
+			}
+			overrides[key] = override;
+		}
+		return overrides;
 	}
 
 	/**

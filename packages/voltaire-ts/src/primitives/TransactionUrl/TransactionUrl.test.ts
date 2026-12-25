@@ -514,4 +514,15 @@ describe("ERC-681 number and prefix syntax", () => {
 			"Invalid value parameter",
 		);
 	});
+
+	test.each([
+		["value=1&value=2", "value"],
+		["gas=21000&gasLimit=30000", "gasLimit"],
+		["data=0x01&data=0x02", "data"],
+		[`address=${target}&address=0x01&uint256=1`, "address"],
+	])("rejects the repeated key in %s", (query, key) => {
+		expect(() => parse(`ethereum:${target}/transferFrom?${query}`)).toThrow(
+			`Repeated ${key} parameter`,
+		);
+	});
 });

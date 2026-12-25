@@ -80,7 +80,7 @@ function extractStatementAndSuffixStart(lines, text) {
 }
 
 /**
- * Read a required prefixed field line
+ * Read a prefixed field line whose value is required
  * @internal
  * @param {string[]} lines
  * @param {number} idx
@@ -114,14 +114,12 @@ function parseOptionalFields(lines, startIdx, text) {
 	const optional = {};
 
 	if (lines[idx]?.startsWith("Expiration Time:")) {
-		optional.expirationTime = lines[idx]
-			?.slice("Expiration Time:".length)
-			.trim();
+		optional.expirationTime = readRequiredField(lines, idx, "Expiration Time");
 		idx++;
 	}
 
 	if (lines[idx]?.startsWith("Not Before:")) {
-		optional.notBefore = lines[idx]?.slice("Not Before:".length).trim();
+		optional.notBefore = readRequiredField(lines, idx, "Not Before");
 		idx++;
 	}
 

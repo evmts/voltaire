@@ -15,10 +15,13 @@
  * - gasPrice: gas price in wei
  * - data: hex-encoded calldata (0x...)
  *
+ * Every key can occur once. URLs that pass two arguments of the same ABI type,
+ * such as `/transferFrom?address=...&address=...`, are not supported and throw.
+ *
  * @see https://eips.ethereum.org/EIPS/eip-681
  * @param {string} url - ERC-681 URL
  * @returns {import('./TransactionUrlType.js').ParsedTransactionUrl}
- * @throws {InvalidTransactionUrlError} if URL is malformed
+ * @throws {InvalidTransactionUrlError} if URL is malformed or repeats a key
  *
  * @example
  * ```javascript

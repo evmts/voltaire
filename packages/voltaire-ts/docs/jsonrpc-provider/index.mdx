@@ -15,7 +15,7 @@ flowchart LR
   Req --> Prov["TypedProvider / EIP-1193\nprovider.request(args)"]
   Prov --> HTTP["HttpProvider\n(fetch + timeout + retry)"]
   Prov --> WS["WebSocketProvider\n(pub/sub + reconnect)"]
-  Prov --> MEM["InMemoryProvider\n(local EVM)"]
+  Prov --> MEM["InMemoryProvider\n(in-memory state)"]
   Prov --> FORK["ForkProvider\n(upstream fork + FFI state)"]
   Prov --> W6963["EIP-6963 / window.ethereum"]
 ```
@@ -28,10 +28,16 @@ All providers implement the EIP-1193 interface (`request`, `on`, `removeListener
 | --- | --- | --- | --- | --- |
 | `HttpProvider` | `@tevm/voltaire/provider` | HTTP `POST` (`fetch`) | Stateless (`on`/`removeListener` no-op) | Server-side & browser RPC calls |
 | `WebSocketProvider` | `@tevm/voltaire/provider` | WebSocket (`wss://`) | `connect`, `disconnect`, `message`, `events.*` async generators | Real-time `newHeads`, `logs`, pending txs |
-| `InMemoryProvider` | `@tevm/voltaire/provider` | Local Voltaire EVM | In-process state & mining (`auto`/`interval`/`manual`) | Deterministic unit tests |
+| `InMemoryProvider` | `@tevm/voltaire/provider` | In-memory state, no bytecode execution | In-process state & mining (`auto`/`interval`/`manual`) | Unit tests for balances, transfers & blocks |
 | `ForkProvider` | `@tevm/voltaire/provider` | Local FFI state + upstream RPC | Reads forked block state, writes locally | Mainnet fork testing & simulation |
 | `fromEvm` | `@tevm/voltaire/provider` | Custom `Host`/EVM adapter | Custom | Embedding Voltaire EVM behind EIP-1193 |
 | `EIP6963` | `@tevm/voltaire/provider` | Browser `window` events | Provider discovery (`subscribe`, `getProviders`) | Multi-wallet browser dapps |
+
+<Warning>
+`InMemoryProvider` does not execute bytecode. `eth_call` to a contract returns `0x`, contract transactions succeed without running code, and logs are always empty.
+
+`ForkProvider` has no local EVM either. The upstream node executes `eth_call`, `eth_estimateGas` and `eth_createAccessList` at the fork block, and has to support state overrides to see local writes. Transactions are not supported, and reads after the fork block fail with `Block not found`.
+</Warning>
 
 ## Quick Example
 

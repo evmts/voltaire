@@ -20,8 +20,19 @@ import { type ProviderEvent, type ProviderEventMap, type RequestArguments } from
  * - **Fork from mainnet** - Clone state at any block from upstream RPC
  * - **State caching** - LRU cache for remote state (balance, storage, code)
  * - **Block caching** - Cache fork blocks in memory
- * - **Local execution** - Execute transactions on forked state
+ * - **Local writes** - Set balance, nonce, code and storage with `anvil_*` methods
  * - **Checkpoints/snapshots** - State rollback capabilities
+ *
+ * ## Execution
+ *
+ * The provider has no local EVM. Upstream executes `eth_call`,
+ * `eth_estimateGas` and `eth_createAccessList` at the fork block and receives
+ * local writes as state overrides, which it has to support. `eth_getProof`,
+ * `eth_simulateV1` and `debug_traceCall` do not see local writes.
+ * `eth_sendTransaction` and `eth_sendRawTransaction` are not supported.
+ *
+ * The chain ends at the fork block. Reads at a later block fail with
+ * "Block not found", and lookups of later blocks or transactions return null.
  *
  * @example
  * ```typescript
@@ -57,6 +68,7 @@ export declare class ForkProvider implements Provider {
     private _ffiOptions;
     private _ffiInitialized;
     private _ffiLoadPromise;
+    private localWrites;
     private eventListeners;
     constructor(options: ForkProviderOptions);
     /**
@@ -76,16 +88,24 @@ export declare class ForkProvider implements Provider {
      * EIP-1193 request method
      */
     request(args: RequestArguments): Promise<unknown>;
+    /** Check for a block number, as a hex quantity, after the fork point. */
+    private isAfterFork;
+    private blockNotFound;
     /**
-     * Check if a block parameter selects state older than the fork point.
-     * Local state only covers the fork block, so upstream answers these.
+     * Locate a block parameter: a tag, number, hash or EIP-1898 identifier.
+     * Malformed values count as history, so that upstream rejects them.
      */
-    private isBeforeFork;
+    private locateBlock;
+    private locateBlockHash;
     /**
-     * Replace head tags with the fork block in requests that upstream answers.
-     * Upstream would otherwise resolve them against the live chain.
+     * Send a request upstream as if the chain ended at the fork block.
+     * Upstream would otherwise resolve blocks against the live chain.
      */
-    private pinToFork;
+    private requestUpstream;
+    private requestLogs;
+    private writesTo;
+    /** Read the current values of local writes as state overrides. */
+    private readLocalWrites;
     /**
      * Resolve block tag to block number
      */

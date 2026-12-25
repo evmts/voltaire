@@ -100,6 +100,8 @@ const erc20Url = TransactionUrl.format({
 - `functionName` - Contract function to call
 - `functionParams` - Typed parameters for the function
 
+`functionParams` holds one value per key, so `parse` throws on repeated keys. ERC-681 URLs that pass two arguments of the same ABI type, such as `transferFrom?address=...&address=...&uint256=1`, are not supported.
+
 ## URL Encoding
 
 - Function names with special characters are URL-encoded
