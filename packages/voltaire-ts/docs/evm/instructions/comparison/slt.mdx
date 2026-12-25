@@ -59,7 +59,7 @@ import { slt } from '@tevm/voltaire/evm/comparison';
 import { createFrame } from '@tevm/voltaire/evm/Frame';
 
 // 10 < 20 = 1 (both positive)
-const frame = createFrame({ stack: [10n, 20n] });
+const frame = createFrame({ stack: [20n, 10n] });
 const err = slt(frame);
 
 console.log(frame.stack); // [1n]
@@ -71,7 +71,7 @@ console.log(frame.gasRemaining); // Original - 3
 ```typescript
 // -1 < 10 = 1 (true)
 const NEG_1 = (1n << 256n) - 1n;  // Two's complement -1
-const frame = createFrame({ stack: [NEG_1, 10n] });
+const frame = createFrame({ stack: [10n, NEG_1] });
 slt(frame);
 
 console.log(frame.stack); // [1n]
@@ -82,7 +82,7 @@ console.log(frame.stack); // [1n]
 ```typescript
 // 10 < -1 = 0 (false, 10 > -1)
 const NEG_1 = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [10n, NEG_1] });
+const frame = createFrame({ stack: [NEG_1, 10n] });
 slt(frame);
 
 console.log(frame.stack); // [0n]
@@ -94,7 +94,7 @@ console.log(frame.stack); // [0n]
 // -10 < -5 = 1 (true)
 const NEG_10 = (1n << 256n) - 10n;
 const NEG_5 = (1n << 256n) - 5n;
-const frame = createFrame({ stack: [NEG_10, NEG_5] });
+const frame = createFrame({ stack: [NEG_5, NEG_10] });
 slt(frame);
 
 console.log(frame.stack); // [1n]
@@ -105,13 +105,13 @@ console.log(frame.stack); // [1n]
 ```typescript
 // -1 < 0 = 1 (true)
 const NEG_1 = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [NEG_1, 0n] });
+const frame = createFrame({ stack: [0n, NEG_1] });
 slt(frame);
 
 console.log(frame.stack); // [1n]
 
 // 0 < 1 = 1 (true)
-const frame2 = createFrame({ stack: [0n, 1n] });
+const frame2 = createFrame({ stack: [1n, 0n] });
 slt(frame2);
 console.log(frame2.stack); // [1n]
 ```
@@ -122,7 +122,7 @@ console.log(frame2.stack); // [1n]
 // MIN_INT256 < MAX_INT256 = 1
 const MIN_INT256 = 1n << 255n;  // -2^255
 const MAX_INT256 = (1n << 255n) - 1n;  // 2^255 - 1
-const frame = createFrame({ stack: [MIN_INT256, MAX_INT256] });
+const frame = createFrame({ stack: [MAX_INT256, MIN_INT256] });
 slt(frame);
 
 console.log(frame.stack); // [1n]
@@ -135,12 +135,12 @@ console.log(frame.stack); // [1n]
 const SIGN_BIT = 1n << 255n;
 
 // SLT: -2^255 < 1 = 1 (true, signed)
-const frame1 = createFrame({ stack: [SIGN_BIT, 1n] });
+const frame1 = createFrame({ stack: [1n, SIGN_BIT] });
 slt(frame1);
 console.log(frame1.stack); // [1n]
 
 // LT: 2^255 < 1 = 0 (false, unsigned - 2^255 is huge positive)
-const frame2 = createFrame({ stack: [SIGN_BIT, 1n] });
+const frame2 = createFrame({ stack: [1n, SIGN_BIT] });
 lt(frame2);
 console.log(frame2.stack); // [0n]
 ```
@@ -169,16 +169,16 @@ const MAX_INT256 = (1n << 255n) - 1n;  // 2^255 - 1
 const NEG_1 = (1n << 256n) - 1n;  // -1
 
 // MIN < MAX
-slt(createFrame({ stack: [MIN_INT256, MAX_INT256] }));  // [1n]
+slt(createFrame({ stack: [MAX_INT256, MIN_INT256] }));  // [1n]
 
 // MAX > MIN
-slt(createFrame({ stack: [MAX_INT256, MIN_INT256] }));  // [0n]
+slt(createFrame({ stack: [MIN_INT256, MAX_INT256] }));  // [0n]
 
 // -1 < 0
-slt(createFrame({ stack: [NEG_1, 0n] }));  // [1n]
+slt(createFrame({ stack: [0n, NEG_1] }));  // [1n]
 
 // 0 > -1
-slt(createFrame({ stack: [0n, NEG_1] }));  // [0n]
+slt(createFrame({ stack: [NEG_1, 0n] }));  // [0n]
 ```
 
 ### Equal Values
@@ -202,10 +202,10 @@ const MAX_POS = (1n << 255n) - 1n;
 const MIN_NEG = 1n << 255n;
 
 // Unsigned: MIN_NEG > MAX_POS
-lt(createFrame({ stack: [MIN_NEG, MAX_POS] }));  // [0n]
+lt(createFrame({ stack: [MAX_POS, MIN_NEG] }));  // [0n]
 
 // Signed: MIN_NEG < MAX_POS
-slt(createFrame({ stack: [MIN_NEG, MAX_POS] }));  // [1n]
+slt(createFrame({ stack: [MAX_POS, MIN_NEG] }));  // [1n]
 ```
 
 ### Stack Underflow
@@ -223,7 +223,7 @@ console.log(frame.stack); // [10n] (unchanged)
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({ stack: [10n, 20n], gasRemaining: 2n });
+const frame = createFrame({ stack: [20n, 10n], gasRemaining: 2n });
 const err = slt(frame);
 
 console.log(err); // { type: "OutOfGas" }
@@ -307,14 +307,14 @@ export function handle(frame: FrameType): EvmError | null {
   const gasErr = consumeGas(frame, FastestStep);
   if (gasErr) return gasErr;
 
-  // Pop operands (b is top, a is second)
-  const bResult = popStack(frame);
-  if (bResult.error) return bResult.error;
-  const b = bResult.value;
-
+  // Pop operands (a is top, b is second)
   const aResult = popStack(frame);
   if (aResult.error) return aResult.error;
   const a = aResult.value;
+
+  const bResult = popStack(frame);
+  if (bResult.error) return bResult.error;
+  const b = bResult.value;
 
   // Convert to signed and compare
   const aSigned = toSigned256(a);

@@ -1,5 +1,7 @@
 import { InvalidLogFilterError } from "./errors.js";
 
+const BLOCK_TAGS = ["earliest", "latest", "pending", "safe", "finalized"];
+
 /**
  * Create LogFilter from parameters
  *
@@ -61,16 +63,16 @@ export function from(params) {
 
 	// Validate fromBlock if present
 	if (params.fromBlock !== undefined) {
-		const validTags = ["earliest", "latest", "pending"];
 		if (
 			typeof params.fromBlock !== "bigint" &&
-			!validTags.includes(params.fromBlock)
+			!BLOCK_TAGS.includes(params.fromBlock)
 		) {
 			throw new InvalidLogFilterError(
 				"fromBlock must be BlockNumber (bigint) or block tag",
 				{
 					value: params.fromBlock,
-					expected: "bigint or 'earliest' | 'latest' | 'pending'",
+					expected:
+						"bigint or 'earliest' | 'latest' | 'pending' | 'safe' | 'finalized'",
 				},
 			);
 		}
@@ -78,16 +80,16 @@ export function from(params) {
 
 	// Validate toBlock if present
 	if (params.toBlock !== undefined) {
-		const validTags = ["earliest", "latest", "pending"];
 		if (
 			typeof params.toBlock !== "bigint" &&
-			!validTags.includes(params.toBlock)
+			!BLOCK_TAGS.includes(params.toBlock)
 		) {
 			throw new InvalidLogFilterError(
 				"toBlock must be BlockNumber (bigint) or block tag",
 				{
 					value: params.toBlock,
-					expected: "bigint or 'earliest' | 'latest' | 'pending'",
+					expected:
+						"bigint or 'earliest' | 'latest' | 'pending' | 'safe' | 'finalized'",
 				},
 			);
 		}

@@ -7,7 +7,7 @@ import {
 } from "./errors.js";
 
 const DOMAIN_HEADER_REGEX =
-	/^(?:[a-zA-Z][a-zA-Z0-9+\-.]*:\/\/)?(.+) wants you to sign in with your Ethereum account:$/;
+	/^(?:([a-zA-Z][a-zA-Z0-9+\-.]*):\/\/)?(.+) wants you to sign in with your Ethereum account:$/;
 const ADDRESS_LINE_REGEX = /^0x[0-9a-fA-F]{40}$/;
 
 /**
@@ -15,12 +15,12 @@ const ADDRESS_LINE_REGEX = /^0x[0-9a-fA-F]{40}$/;
  * @internal
  * @param {string[]} lines
  * @param {string} text
- * @returns {{ domain: string; address: import('../Address/AddressType.js').AddressType }}
+ * @returns {{ scheme?: string; domain: string; address: import('../Address/AddressType.js').AddressType }}
  */
 function parseHeader(lines, text) {
 	const headerLine = lines[0];
 	const headerMatch = headerLine?.match(DOMAIN_HEADER_REGEX);
-	if (!headerMatch?.[1]) {
+	if (!headerMatch?.[2]) {
 		throw new InvalidSiweMessageError("missing domain header", {
 			value: text,
 		});
@@ -33,7 +33,7 @@ function parseHeader(lines, text) {
 
 	// Normalize to lowercase because EIP-4361 parsing accepts mixed-case hex
 	const address = Address.from(addressLine.toLowerCase());
-	return { domain: headerMatch[1], address };
+	return { scheme: headerMatch[1], domain: headerMatch[2], address };
 }
 
 /**
@@ -80,7 +80,7 @@ function extractStatementAndSuffixStart(lines, text) {
 }
 
 /**
- * Read a required prefixed field line
+ * Read a prefixed field line whose value is required
  * @internal
  * @param {string[]} lines
  * @param {number} idx
@@ -114,14 +114,12 @@ function parseOptionalFields(lines, startIdx, text) {
 	const optional = {};
 
 	if (lines[idx]?.startsWith("Expiration Time:")) {
-		optional.expirationTime = lines[idx]
-			?.slice("Expiration Time:".length)
-			.trim();
+		optional.expirationTime = readRequiredField(lines, idx, "Expiration Time");
 		idx++;
 	}
 
 	if (lines[idx]?.startsWith("Not Before:")) {
-		optional.notBefore = lines[idx]?.slice("Not Before:".length).trim();
+		optional.notBefore = readRequiredField(lines, idx, "Not Before");
 		idx++;
 	}
 
@@ -188,7 +186,7 @@ export function parse(text) {
 		});
 	}
 	const lines = text.split("\n");
-	const { domain, address } = parseHeader(lines, text);
+	const { scheme, domain, address } = parseHeader(lines, text);
 	const { uriIdx, statement } = extractStatementAndSuffixStart(lines, text);
 
 	const uri = readRequiredField(lines, uriIdx, "URI");
@@ -211,6 +209,7 @@ export function parse(text) {
 
 	/** @type {import('./SiweMessageType.js').SiweMessageType} */
 	const message = {
+		...(scheme !== undefined ? { scheme } : {}),
 		domain,
 		address,
 		uri,

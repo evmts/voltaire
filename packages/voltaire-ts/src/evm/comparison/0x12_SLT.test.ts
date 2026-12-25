@@ -32,7 +32,7 @@ function createFrame(stack: bigint[], gasRemaining = 1000000n): BrandedFrame {
 
 describe("SLT opcode (0x12)", () => {
 	it("returns 1 when a < b (both positive)", () => {
-		const frame = createFrame([10n, 20n], 1000n);
+		const frame = createFrame([20n, 10n], 1000n);
 
 		const err = SLT(frame);
 
@@ -54,7 +54,7 @@ describe("SLT opcode (0x12)", () => {
 	});
 
 	it("returns 0 when a > b (both positive)", () => {
-		const frame = createFrame([30n, 20n], 1000n);
+		const frame = createFrame([20n, 30n], 1000n);
 
 		const err = SLT(frame);
 
@@ -67,7 +67,7 @@ describe("SLT opcode (0x12)", () => {
 	it("returns 1 when negative < positive", () => {
 		// -1 in two's complement
 		const neg1 = (1n << 256n) - 1n;
-		const frame = createFrame([neg1, 10n], 1000n);
+		const frame = createFrame([10n, neg1], 1000n);
 
 		const err = SLT(frame);
 
@@ -78,7 +78,7 @@ describe("SLT opcode (0x12)", () => {
 	it("returns 0 when positive > negative", () => {
 		// -1 in two's complement
 		const neg1 = (1n << 256n) - 1n;
-		const frame = createFrame([10n, neg1], 1000n);
+		const frame = createFrame([neg1, 10n], 1000n);
 
 		const err = SLT(frame);
 
@@ -90,7 +90,7 @@ describe("SLT opcode (0x12)", () => {
 		// -10 and -5 in two's complement
 		const neg10 = (1n << 256n) - 10n;
 		const neg5 = (1n << 256n) - 5n;
-		const frame = createFrame([neg10, neg5], 1000n);
+		const frame = createFrame([neg5, neg10], 1000n);
 
 		const err = SLT(frame);
 
@@ -100,7 +100,7 @@ describe("SLT opcode (0x12)", () => {
 
 	it("handles -1 < 0", () => {
 		const neg1 = (1n << 256n) - 1n;
-		const frame = createFrame([neg1, 0n], 1000n);
+		const frame = createFrame([0n, neg1], 1000n);
 
 		const err = SLT(frame);
 
@@ -109,7 +109,7 @@ describe("SLT opcode (0x12)", () => {
 	});
 
 	it("handles 0 < 1", () => {
-		const frame = createFrame([0n, 1n], 1000n);
+		const frame = createFrame([1n, 0n], 1000n);
 
 		const err = SLT(frame);
 
@@ -120,7 +120,7 @@ describe("SLT opcode (0x12)", () => {
 	it("handles MIN_INT256 < MAX_INT256", () => {
 		const MIN_INT256 = 1n << 255n; // -2^255
 		const MAX_INT256 = (1n << 255n) - 1n; // 2^255 - 1
-		const frame = createFrame([MIN_INT256, MAX_INT256], 1000n);
+		const frame = createFrame([MAX_INT256, MIN_INT256], 1000n);
 
 		const err = SLT(frame);
 
@@ -131,7 +131,7 @@ describe("SLT opcode (0x12)", () => {
 	it("handles MAX_INT256 > MIN_INT256", () => {
 		const MIN_INT256 = 1n << 255n;
 		const MAX_INT256 = (1n << 255n) - 1n;
-		const frame = createFrame([MAX_INT256, MIN_INT256], 1000n);
+		const frame = createFrame([MIN_INT256, MAX_INT256], 1000n);
 
 		const err = SLT(frame);
 
@@ -148,7 +148,7 @@ describe("SLT opcode (0x12)", () => {
 	});
 
 	it("returns OutOfGas when insufficient gas", () => {
-		const frame = createFrame([10n, 20n], 2n);
+		const frame = createFrame([20n, 10n], 2n);
 
 		const err = SLT(frame);
 
@@ -157,7 +157,7 @@ describe("SLT opcode (0x12)", () => {
 	});
 
 	it("preserves stack below compared values", () => {
-		const frame = createFrame([100n, 200n, 10n, 20n], 1000n);
+		const frame = createFrame([100n, 200n, 20n, 10n], 1000n);
 
 		const err = SLT(frame);
 

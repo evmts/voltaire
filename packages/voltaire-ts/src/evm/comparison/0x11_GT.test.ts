@@ -32,7 +32,7 @@ function createFrame(stack: bigint[], gasRemaining = 1000000n): BrandedFrame {
 
 describe("GT opcode (0x11)", () => {
 	it("returns 1 when a > b", () => {
-		const frame = createFrame([30n, 20n], 1000n);
+		const frame = createFrame([20n, 30n], 1000n);
 
 		const err = GT(frame);
 
@@ -54,7 +54,7 @@ describe("GT opcode (0x11)", () => {
 	});
 
 	it("returns 0 when a < b", () => {
-		const frame = createFrame([10n, 20n], 1000n);
+		const frame = createFrame([20n, 10n], 1000n);
 
 		const err = GT(frame);
 
@@ -65,7 +65,7 @@ describe("GT opcode (0x11)", () => {
 	});
 
 	it("handles 1 > 0", () => {
-		const frame = createFrame([1n, 0n], 1000n);
+		const frame = createFrame([0n, 1n], 1000n);
 
 		const err = GT(frame);
 
@@ -74,7 +74,7 @@ describe("GT opcode (0x11)", () => {
 	});
 
 	it("handles 0 > 1", () => {
-		const frame = createFrame([0n, 1n], 1000n);
+		const frame = createFrame([1n, 0n], 1000n);
 
 		const err = GT(frame);
 
@@ -84,7 +84,7 @@ describe("GT opcode (0x11)", () => {
 
 	it("handles max uint256 values", () => {
 		const MAX_UINT256 = (1n << 256n) - 1n;
-		const frame = createFrame([MAX_UINT256, MAX_UINT256 - 1n], 1000n);
+		const frame = createFrame([MAX_UINT256 - 1n, MAX_UINT256], 1000n);
 
 		const err = GT(frame);
 
@@ -95,7 +95,7 @@ describe("GT opcode (0x11)", () => {
 	it("treats all values as unsigned", () => {
 		// 2^255 is large positive as unsigned
 		const SIGN_BIT = 1n << 255n;
-		const frame = createFrame([SIGN_BIT, 1n], 1000n);
+		const frame = createFrame([1n, SIGN_BIT], 1000n);
 
 		const err = GT(frame);
 
@@ -112,7 +112,7 @@ describe("GT opcode (0x11)", () => {
 	});
 
 	it("returns OutOfGas when insufficient gas", () => {
-		const frame = createFrame([10n, 20n], 2n);
+		const frame = createFrame([20n, 10n], 2n);
 
 		const err = GT(frame);
 
@@ -124,7 +124,7 @@ describe("GT opcode (0x11)", () => {
 		const a = 987654321098765432109876543210n;
 		const b = 123456789012345678901234567890n;
 
-		const frame = createFrame([a, b], 1000n);
+		const frame = createFrame([b, a], 1000n);
 
 		const err = GT(frame);
 
@@ -133,7 +133,7 @@ describe("GT opcode (0x11)", () => {
 	});
 
 	it("preserves stack below compared values", () => {
-		const frame = createFrame([100n, 200n, 30n, 20n], 1000n);
+		const frame = createFrame([100n, 200n, 20n, 30n], 1000n);
 
 		const err = GT(frame);
 

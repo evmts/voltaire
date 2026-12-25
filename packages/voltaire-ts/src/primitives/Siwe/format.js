@@ -32,20 +32,22 @@ export function format(message) {
 	const lines = [];
 
 	// Header: domain + address
-	lines.push(
-		`${message.domain} wants you to sign in with your Ethereum account:`,
-	);
+	const origin = message.scheme
+		? `${message.scheme}://${message.domain}`
+		: message.domain;
+	lines.push(`${origin} wants you to sign in with your Ethereum account:`);
 
 	// EIP-4361 requires EIP-55 checksummed address
 	const addressHex = toChecksummed(message.address);
 	lines.push(addressHex);
 	lines.push("");
 
-	// Optional statement
+	// EIP-4361: address LF LF [ statement LF ] LF "URI: "
+	// The second line feed stays when the statement is absent.
 	if (message.statement) {
 		lines.push(message.statement);
-		lines.push("");
 	}
+	lines.push("");
 
 	// Required fields
 	lines.push(`URI: ${message.uri}`);

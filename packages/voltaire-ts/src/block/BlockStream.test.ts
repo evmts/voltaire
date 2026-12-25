@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { TypedProvider } from "../provider/TypedProvider.js";
 import { BlockStream } from "./BlockStream.js";
 import { BlockStreamAbortedError } from "./errors.js";
+import { createFetchBlockReceipts } from "./fetchBlockReceipts.js";
 
 // ============================================================================
 // Test Fixtures
@@ -780,5 +781,205 @@ describe("Edge cases", () => {
 		expect(results.length).toBe(1);
 		const event = results[0] as { blocks: unknown[] };
 		expect(event.blocks.length).toBe(1);
+	});
+});
+
+describe("Receipt completeness", () => {
+	const hash = `0x${"1".repeat(64)}`;
+	const range = {
+		fromBlock: 100n,
+		toBlock: 100n,
+		include: "receipts" as const,
+		retry: { maxRetries: 2, initialDelay: 1 },
+	};
+	const receiptsOf = (event: unknown) =>
+		(event as { blocks: Array<{ receipts: unknown[] }> }).blocks[0]?.receipts;
+
+	it("reads receipts one by one when eth_getBlockReceipts returns null", async () => {
+		const stream = BlockStream({
+			provider: createMockProvider({
+				eth_blockNumber: () => "0x100",
+				eth_getBlockByNumber: () =>
+					createMockBlock(100, undefined, undefined, true),
+				eth_getBlockReceipts: () => null,
+				eth_getTransactionReceipt: () => ({ transactionHash: hash }),
+			}),
+		});
+		const { value } = await stream.backfill(range).next();
+		expect(receiptsOf(value)).toEqual([{ transactionHash: hash }]);
+	});
+
+	it("retries a missing receipt instead of dropping it", async () => {
+		let calls = 0;
+		const stream = BlockStream({
+			provider: createMockProvider({
+				eth_blockNumber: () => "0x100",
+				eth_getBlockByNumber: () =>
+					createMockBlock(100, undefined, undefined, true),
+				eth_getBlockReceipts: () => {
+					throw new Error("method not found");
+				},
+				eth_getTransactionReceipt: () =>
+					++calls === 1 ? null : { transactionHash: hash },
+			}),
+		});
+		const { value } = await stream.backfill(range).next();
+		expect(receiptsOf(value)).toEqual([{ transactionHash: hash }]);
+		expect(calls).toBe(2);
+	});
+
+	it("fails instead of yielding a block without all of its receipts", async () => {
+		const stream = BlockStream({
+			provider: createMockProvider({
+				eth_blockNumber: () => "0x100",
+				eth_getBlockByNumber: () =>
+					createMockBlock(100, undefined, undefined, true),
+				eth_getBlockReceipts: () => null,
+				eth_getTransactionReceipt: () => null,
+			}),
+		});
+		await expect(stream.backfill(range).next()).rejects.toThrow(
+			`Receipt ${hash} not found`,
+		);
+	});
+});
+
+describe("Chunk sizes", () => {
+	it.each([{ chunkSize: 0 }, { chunkSize: -1 }, { minChunkSize: 0 }])(
+		"rejects %o instead of looping forever",
+		async (sizes) => {
+			const stream = BlockStream({
+				provider: createMockProvider({
+					eth_blockNumber: () => "0x100",
+					eth_getBlockByNumber: () => createMockBlock(100),
+				}),
+			});
+			await expect(
+				stream.backfill({ fromBlock: 100n, toBlock: 100n, ...sizes }).next(),
+			).rejects.toThrow(RangeError);
+		},
+	);
+});
+
+describe("Head reads", () => {
+	const collectFirst = async (
+		provider: TypedProvider,
+		options: { fromBlock?: bigint },
+	) => {
+		for await (const event of BlockStream({ provider }).watch({
+			...options,
+			pollingInterval: 1,
+			retry: { initialDelay: 1 },
+		})) {
+			return event;
+		}
+		throw new Error("watch ended without an event");
+	};
+	const blockByNumber = (params: unknown[]) =>
+		createMockBlock(Number(params[0]));
+
+	it("reports the chain head when fromBlock is behind it", async () => {
+		const provider = createMockProvider({
+			eth_blockNumber: () => "0x64",
+			eth_getBlockByNumber: blockByNumber,
+		});
+		const event = await collectFirst(provider, { fromBlock: 10n });
+		expect(event.metadata.chainHead).toBe(100n);
+	});
+
+	it("waits for a fromBlock above the chain head", async () => {
+		let head = 8;
+		const provider = createMockProvider({
+			eth_blockNumber: () => `0x${(head++).toString(16)}`,
+			eth_getBlockByNumber: (params) =>
+				Number(params[0]) < head ? blockByNumber(params) : null,
+		});
+		const event = await collectFirst(provider, { fromBlock: 14n });
+		expect(event).toMatchObject({
+			type: "blocks",
+			blocks: [{ header: { number: 14n } }],
+			metadata: { chainHead: 14n },
+		});
+	});
+
+	it.each(["watch", "backfill"] as const)(
+		"%s retries the first head read",
+		async (mode) => {
+			let reads = 0;
+			const provider = createMockProvider({
+				eth_blockNumber: () => {
+					if (reads++ === 0) throw new Error("network error");
+					return "0x0";
+				},
+				eth_getBlockByNumber: blockByNumber,
+			});
+			const retry = { initialDelay: 1 };
+			const events =
+				mode === "watch"
+					? BlockStream({ provider }).watch({ retry })
+					: BlockStream({ provider }).backfill({
+							fromBlock: 0n,
+							toBlock: 0n,
+							retry,
+						});
+			const { value } = await events.next();
+			await events.return(undefined);
+			expect(value.metadata.chainHead).toBe(0n);
+			expect(reads).toBe(2);
+		},
+	);
+});
+
+describe("Abandoned reads", () => {
+	const failFirstRead = () => {
+		const read: string[] = [];
+		const request = async (id: string) => {
+			read.push(id);
+			await new Promise((resolve) => setTimeout(resolve, 1));
+			if (read[0] === id) throw new Error("read failed");
+		};
+		return { read, request };
+	};
+	const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
+
+	it("stops the other block reads of a failed range", async () => {
+		const { read, request } = failFirstRead();
+		const provider = createMockProvider({
+			eth_blockNumber: () => "0x64",
+			eth_getBlockByNumber: async (params) => {
+				await request(params[0] as string);
+				return createMockBlock(Number(params[0]));
+			},
+		});
+		const backfill = BlockStream({ provider }).backfill({
+			fromBlock: 0n,
+			toBlock: 99n,
+			retry: { maxRetries: 1 },
+		});
+		await expect(backfill.next()).rejects.toThrow("read failed");
+		await settle();
+		expect(read.length).toBeLessThanOrEqual(16);
+	});
+
+	it("stops the other receipt reads of a failed block", async () => {
+		const { read, request } = failFirstRead();
+		const provider = createMockProvider({
+			eth_getBlockReceipts: () => {
+				throw Object.assign(new Error("method not found"), { code: -32601 });
+			},
+			eth_getTransactionReceipt: async (params) => {
+				await request(params[0] as string);
+				return { transactionHash: params[0] };
+			},
+		});
+		const transactions = Array.from({ length: 100 }, (_, i) => `0x${i}`);
+		await expect(
+			createFetchBlockReceipts(provider)(
+				{ hash: "0x1", transactions },
+				{ maxRetries: 1 },
+			),
+		).rejects.toThrow("read failed");
+		await settle();
+		expect(read.length).toBeLessThanOrEqual(16);
 	});
 });

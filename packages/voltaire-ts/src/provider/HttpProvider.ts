@@ -158,11 +158,13 @@ export class HttpProvider implements Provider {
 			);
 		}
 		if (json && isRpcError(json.error)) {
-			throw new ProviderRpcError(
-				json.error.code,
-				json.error.message,
-				json.error.data,
-			);
+			const { code, message, data } = json.error;
+			// Rate limiters attach a JSON-RPC error body, but the status still marks
+			// the failure as transient.
+			if (RETRIABLE_HTTP_STATUS.has(response.status)) {
+				throw new RetriableProviderError(code, message, data);
+			}
+			throw new ProviderRpcError(code, message, data);
 		}
 		if (!response.ok) {
 			const code = httpErrorCode(response.status);

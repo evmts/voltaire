@@ -1,5 +1,5 @@
 /**
- * Create a fetchBlockReceipts function with memoized support state
+ * Create a fetchBlockReceipts function with memoized eth_getBlockReceipts support state
  * @param {*} provider - EIP-1193 provider
  * @returns {(block: *, retryOptions?: RetryOptions, signal?: AbortSignal) => Promise<any[]>}
  */

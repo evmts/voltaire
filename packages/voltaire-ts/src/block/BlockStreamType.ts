@@ -106,7 +106,10 @@ export interface BackfillOptions<TInclude extends BlockInclude = "header">
  */
 export interface WatchOptions<TInclude extends BlockInclude = "header">
 	extends BlockStreamOptions<TInclude> {
-	/** Start watching from this block. Default: current block */
+	/**
+	 * First block to yield (inclusive). The stream waits for it when it is above
+	 * the chain head. Default: current block
+	 */
 	fromBlock?: bigint;
 }
 

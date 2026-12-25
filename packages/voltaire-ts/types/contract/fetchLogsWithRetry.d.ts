@@ -15,9 +15,10 @@
  * @param {bigint} toBlock
  * @param {RetryOptions} [retryOptions]
  * @param {AbortSignal} [signal]
+ * @param {number} [minChunkSize] Smallest range the caller will retry
  * @returns {Promise<{logs: any[], shouldReduceChunk: boolean}>}
  */
-export function fetchLogsWithRetry(context: FetchLogsContext, fromBlock: bigint, toBlock: bigint, retryOptions?: RetryOptions, signal?: AbortSignal): Promise<{
+export function fetchLogsWithRetry(context: FetchLogsContext, fromBlock: bigint, toBlock: bigint, retryOptions?: RetryOptions, signal?: AbortSignal, minChunkSize?: number): Promise<{
     logs: any[];
     shouldReduceChunk: boolean;
 }>;

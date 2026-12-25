@@ -73,6 +73,8 @@ const provider = new InMemoryProvider({
   ],
 });
 ```
+
+This provider keeps balances, blocks and receipts in memory. It does not execute bytecode, so `eth_call` to a contract returns `0x` and logs are always empty.
   </Tab>
   <Tab title="ForkProvider">
 ```typescript
@@ -87,6 +89,8 @@ const provider = new ForkProvider({
   },
 });
 ```
+
+Change the forked state with `anvil_setBalance`, `anvil_setNonce`, `anvil_setCode` and `anvil_setStorageAt`. The upstream node executes `eth_call` at the fork block and receives these changes as state overrides. Transactions are not supported.
   </Tab>
 </Tabs>
 

@@ -7,7 +7,7 @@ import type { TopicFilterType } from "../TopicFilter/TopicFilterType.js";
 /**
  * Block identifier for log filter queries
  */
-export type BlockTag = "earliest" | "latest" | "pending";
+export type BlockTag = "earliest" | "latest" | "pending" | "safe" | "finalized";
 
 /**
  * Log filter parameters for eth_getLogs and eth_newFilter

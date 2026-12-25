@@ -1,8 +1,8 @@
 /**
  * In-Memory Provider
  *
- * Provider implementation that executes transactions using Voltaire's built-in EVM.
- * This provider maintains its own blockchain state in memory for testing and development.
+ * Provider implementation that keeps accounts, blocks and receipts in memory for
+ * testing and development. It applies value transfers and does not execute bytecode.
  *
  * @module provider/InMemoryProvider
  */
@@ -180,16 +180,27 @@ interface FormattedBlock {
 /**
  * In-Memory Provider implementation
  *
- * Provides a fully functional in-memory Ethereum node for testing and development.
- * Uses Voltaire's EVM for transaction execution.
+ * Keeps accounts, blocks and receipts in memory for tests that need no node.
  *
  * ## Features
  *
- * - **Local EVM execution** - Full transaction simulation without external node
+ * - **Value transfers** - Transactions move balances and produce receipts
  * - **State management** - In-memory state with snapshot/revert capabilities
  * - **Instant mining** - Configurable block production (auto/interval/manual)
- * - **Testing utilities** - Set balances, impersonate accounts, manipulate time
+ * - **Testing utilities** - Set balances, code and storage, manipulate time
  * - **Zero latency** - No network requests, instant responses
+ *
+ * ## Limitations
+ *
+ * The provider does not execute bytecode. Use a node such as Anvil through
+ * `HttpProvider` to test contract behavior.
+ *
+ * - `eth_call` to a contract returns `0x`.
+ * - A transaction to a contract succeeds without running its code. A deployment
+ *   stores the transaction data as the contract code and runs no constructor.
+ * - Receipts have no logs. `eth_getLogs` and log filters are always empty.
+ * - Gas amounts depend on the calldata size only.
+ * - `eth_sendRawTransaction` returns the transaction hash and changes no state.
  *
  * @example
  * ```typescript
@@ -198,15 +209,15 @@ interface FormattedBlock {
  *   accounts: [
  *     {
  *       address: '0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb0',
- *       balance: '0x10000000000000000000000' // 100000 ETH
+ *       balance: '0x56bc75e2d63100000' // 100 ETH
  *     }
  *   ]
  * });
  *
- * // Execute calls against local EVM
- * const result = await provider.request({
- *   method: 'eth_call',
- *   params: [{ to: '0x...', data: '0x...' }, 'latest']
+ * // Transfer 1 ETH and mine it
+ * const hash = await provider.request({
+ *   method: 'eth_sendTransaction',
+ *   params: [{ from: '0x...', to: '0x...', value: '0xde0b6b3a7640000' }]
  * });
  * ```
  */
@@ -235,6 +246,7 @@ export class InMemoryProvider implements Provider {
 	private nextBlockTimestamp: bigint | null = null;
 	private filters: Map<string, ProviderFilter> = new Map();
 	private filterIdCounter = 0;
+	private headQueues: Set<BlockHeader[]> = new Set();
 	private coinbase = "0x0000000000000000000000000000000000000000";
 	private destroyed = false;
 
@@ -383,6 +395,8 @@ export class InMemoryProvider implements Provider {
 		this.blocks.set(blockNumber, block);
 		this.blocksByHash.set(blockHash, block);
 		this.currentBlockNumber = blockNumber;
+
+		for (const queue of this.headQueues) queue.push(block);
 
 		// Emit newHeads event
 		this.emit("message", {
@@ -726,7 +740,11 @@ export class InMemoryProvider implements Provider {
 			case "eth_blobBaseFee":
 				return "0x1";
 			default:
-				return this.handleFeeHistory(Number(p[0]));
+				return this.handleFeeHistory(
+					Number(p[0]),
+					p[1] as string | undefined,
+					p[2] as number[] | undefined,
+				);
 		}
 	}
 
@@ -758,25 +776,43 @@ export class InMemoryProvider implements Provider {
 		return Hex.fromBytes(frame.output);
 	}
 
-	private handleFeeHistory(blockCount: number): Record<string, unknown> {
-		const count = Math.max(0, blockCount);
-		const baseFees: string[] = [];
-		const gasUsedRatios: number[] = [];
-		for (let i = 0; i < count; i++) {
-			const bn = this.currentBlockNumber - BigInt(i);
-			if (bn >= 0n) {
-				baseFees.push(`0x${this.baseFeePerGas.toString(16)}`);
-				gasUsedRatios.push(0.5);
-			}
+	private handleFeeHistory(
+		blockCount: number,
+		newestTag = "latest",
+		percentiles: number[] = [],
+	): Record<string, unknown> {
+		const newest = this.resolveBlock(newestTag);
+		if (!newest) {
+			throw new ProviderRpcError(
+				JsonRpcErrorCode.INVALID_INPUT,
+				`Block not found: ${newestTag}`,
+			);
 		}
-		const span = count > 0 ? BigInt(count - 1) : 0n;
-		const oldestBlock =
-			this.currentBlockNumber > span ? this.currentBlockNumber - span : 0n;
+		const available = Number(newest.number - this.genesisBlockNumber) + 1;
+		const count = Math.min(Math.max(0, Math.trunc(blockCount) || 0), available);
+		const oldestBlock = newest.number - BigInt(Math.max(0, count - 1));
+		const baseFeePerGas: string[] = [];
+		const gasUsedRatio: number[] = [];
+		for (let i = 0; i < count; i++) {
+			const block = this.blocks.get(oldestBlock + BigInt(i));
+			if (!block) continue;
+			baseFeePerGas.push(`0x${block.baseFeePerGas.toString(16)}`);
+			gasUsedRatio.push(
+				block.gasLimit === 0n
+					? 0
+					: Number(block.gasUsed) / Number(block.gasLimit),
+			);
+		}
+		// The response also carries the base fee of the block after the range.
+		if (count > 0) baseFeePerGas.push(`0x${this.baseFeePerGas.toString(16)}`);
 		return {
 			oldestBlock: `0x${oldestBlock.toString(16)}`,
-			baseFeePerGas: baseFees,
-			gasUsedRatio: gasUsedRatios,
-			reward: [],
+			baseFeePerGas,
+			gasUsedRatio,
+			// Mock transactions pay the base fee exactly, so every tip is zero.
+			reward: percentiles.length
+				? gasUsedRatio.map(() => percentiles.map(() => "0x0"))
+				: [],
 		};
 	}
 
@@ -1092,15 +1128,19 @@ export class InMemoryProvider implements Provider {
 	// Async generators for events
 	events: ProviderEvents = {
 		newHeads: async function* (this: InMemoryProvider) {
-			let lastBlock = this.currentBlockNumber;
-			while (!this.destroyed) {
-				await new Promise((resolve) => setTimeout(resolve, 100));
-				if (this.destroyed) return;
-				if (this.currentBlockNumber > lastBlock) {
-					lastBlock = this.currentBlockNumber;
-					const block = this.blocks.get(lastBlock);
-					if (block) yield this.formatBlock(block);
+			const queue: BlockHeader[] = [];
+			this.headQueues.add(queue);
+			try {
+				while (!this.destroyed) {
+					await new Promise((resolve) => setTimeout(resolve, 100));
+					while (!this.destroyed) {
+						const block = queue.shift();
+						if (!block) break;
+						yield this.formatBlock(block);
+					}
 				}
+			} finally {
+				this.headQueues.delete(queue);
 			}
 		}.bind(this),
 

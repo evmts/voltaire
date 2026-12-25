@@ -23,6 +23,8 @@ export interface RetryOptions {
     shouldRetry?: (error: unknown, attempt: number) => boolean;
     /** Callback invoked on each retry attempt */
     onRetry?: (error: unknown, attempt: number, nextDelay: number) => void;
+    /** Optional AbortSignal to cancel retries and backoff waits */
+    signal?: AbortSignal;
 }
 /**
  * Polling configuration options
@@ -42,12 +44,17 @@ export interface PollOptions<T> {
     validate?: (result: T) => boolean;
     /** Callback invoked on each poll attempt */
     onPoll?: (result: T, attempt: number) => void;
+    /** Optional AbortSignal to cancel polling */
+    signal?: AbortSignal;
 }
 /**
  * Rate limiter configuration
  */
 export interface RateLimiterOptions {
-    /** Maximum number of requests per interval */
+    /**
+     * Maximum number of requests per interval. A value below one allows one
+     * request every `interval / maxRequests` milliseconds.
+     */
     maxRequests: number;
     /** Time interval in milliseconds */
     interval: number;

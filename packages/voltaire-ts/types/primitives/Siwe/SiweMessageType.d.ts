@@ -6,6 +6,8 @@ import type { AddressType as BrandedAddress } from "../Address/AddressType.js";
  * Supports domains, URIs, nonces, timestamps, and optional resources.
  */
 export type SiweMessageType<TDomain extends string = string, TAddress extends BrandedAddress = BrandedAddress, TUri extends string = string, TVersion extends string = string, TChainId extends number = number> = {
+    /** RFC 3986 URI scheme of the origin that is requesting the signing (optional) */
+    scheme?: string;
     /** RFC 4501 dns authority that is requesting the signing */
     domain: TDomain;
     /** Ethereum address performing the signing */

@@ -24,6 +24,8 @@ export function validate(message, options) {
 }
 
 const SINGLE_LINE_CONTROL_REGEX = /[\r\n]/;
+/** RFC 3986 URI scheme */
+const SCHEME_REGEX = /^[a-zA-Z][a-zA-Z0-9+\-.]*$/;
 const NONCE_ALNUM_REGEX = /^[A-Za-z0-9]{8,}$/;
 // RFC 3339 date-time per EIP-4361
 const RFC3339_REGEX =
@@ -54,6 +56,9 @@ function invalid(type, message) {
  * @returns {import('./SiweMessageType.js').ValidationResult | null}
  */
 function validateCoreFields(message) {
+	if (message.scheme !== undefined && !SCHEME_REGEX.test(message.scheme)) {
+		return invalid("invalid_domain", "Invalid URI scheme");
+	}
 	if (
 		!message.domain ||
 		message.domain.length === 0 ||
