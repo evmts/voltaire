@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import * as Address from "../../primitives/Address/index.js";
-import type { Provider } from "../../provider/Provider.js";
 import type { Hex } from "../../primitives/Hex/HexType.js";
 import * as HexUtils from "../../primitives/Hex/index.js";
+import type { Provider } from "../../provider/Provider.js";
 import { MockRpcClient } from "../../provider/test-utils/MockRpcClient.js";
 import {
 	type EthProof,
