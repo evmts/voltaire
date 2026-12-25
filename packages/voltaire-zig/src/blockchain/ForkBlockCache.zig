@@ -299,14 +299,41 @@ pub const ForkBlockCache = struct {
             }
         }
 
+        var body = BlockBody.init();
+        {
+            errdefer if (header.extra_data.len != 0) self.allocator.free(header.extra_data);
+            body.withdrawals = try self.parseWithdrawals(obj);
+        }
+
         const block = Block.Block{
             .header = header,
-            .body = BlockBody.init(),
+            .body = body,
             .hash = hash,
             .size = size,
             .total_difficulty = total_difficulty,
         };
-        try self.putCache(block);
+        try self.putCache(request.kind, block);
+    }
+
+    /// Parse the EIP-4895 `withdrawals` array. Null when the block has none (pre-Shanghai).
+    fn parseWithdrawals(self: *ForkBlockCache, obj: json.ObjectMap) !?[]const BlockBody.Withdrawal {
+        const value = obj.get("withdrawals") orelse return null;
+        if (value != .array) return null;
+
+        const items = value.array.items;
+        const withdrawals = try self.allocator.alloc(BlockBody.Withdrawal, items.len);
+        errdefer self.allocator.free(withdrawals);
+        for (items, withdrawals) |item, *withdrawal| {
+            if (item != .object) return error.InvalidResponse;
+            const address = getString(item.object, "address") orelse return error.InvalidResponse;
+            withdrawal.* = .{
+                .index = try requireU64(item.object, "index"),
+                .validator_index = try requireU64(item.object, "validatorIndex"),
+                .address = Address.fromHex(address) catch return error.InvalidResponse,
+                .amount = try requireU64(item.object, "amount"),
+            };
+        }
+        return withdrawals;
     }
 
     fn markMissing(self: *ForkBlockCache, request: PendingRequest) !void {
@@ -318,11 +345,13 @@ pub const ForkBlockCache = struct {
 
     /// Put block in cache (with FIFO eviction). Takes ownership of `block`:
     /// it is freed if already cached or if storing it fails.
-    fn putCache(self: *ForkBlockCache, block: Block.Block) !void {
+    fn putCache(self: *ForkBlockCache, kind: RequestKind, block: Block.Block) !void {
         const block_hash = block.hash;
+        const block_number = block.header.number;
 
         if (self.cache.contains(block_hash)) {
             self.freeBlock(&block);
+            if (kind == .by_number) try self.cache_by_number.put(block_number, block_hash);
             return;
         }
 
@@ -334,7 +363,9 @@ pub const ForkBlockCache = struct {
             try self.cache.put(block_hash, block);
         }
         try self.cache_queue.append(self.allocator, block_hash);
-        try self.cache_by_number.put(block.header.number, block_hash);
+        // A block fetched by hash can be a side block, so only a by-number
+        // response says which hash is canonical at this height.
+        if (kind == .by_number) try self.cache_by_number.put(block_number, block_hash);
     }
 
     /// Evict oldest block from cache (FIFO)
@@ -344,7 +375,10 @@ pub const ForkBlockCache = struct {
         const oldest_hash = self.cache_queue.orderedRemove(0);
         if (self.cache.fetchRemove(oldest_hash)) |entry| {
             self.freeBlock(&entry.value);
-            _ = self.cache_by_number.remove(entry.value.header.number);
+            const number = entry.value.header.number;
+            if (self.cache_by_number.get(number)) |hash| {
+                if (std.mem.eql(u8, &hash, &oldest_hash)) _ = self.cache_by_number.remove(number);
+            }
         }
     }
 
@@ -352,6 +386,7 @@ pub const ForkBlockCache = struct {
         if (block.header.extra_data.len != 0) {
             self.allocator.free(block.header.extra_data);
         }
+        if (block.body.withdrawals) |withdrawals| self.allocator.free(withdrawals);
     }
 
     /// Get cache size
@@ -370,6 +405,11 @@ fn getString(obj: json.ObjectMap, key: []const u8) ?[]const u8 {
         if (value == .string) return value.string;
     }
     return null;
+}
+
+fn requireU64(obj: json.ObjectMap, key: []const u8) error{InvalidResponse}!u64 {
+    const hex = getString(obj, key) orelse return error.InvalidResponse;
+    return parseHexU64(hex) catch error.InvalidResponse;
 }
 
 fn parseHexU64(hex: []const u8) !u64 {
@@ -476,6 +516,70 @@ test "ForkBlockCache - preserves Prague and Amsterdam header commitments" {
     try std.testing.expectEqual(@as(?Hash.Hash, @as(Hash.Hash, @splat(0x33))), block.header.block_access_list_hash);
 }
 
+test "ForkBlockCache - keeps withdrawals and rejects malformed ones" {
+    var cache = try ForkBlockCache.init(std.testing.allocator, 1000);
+    defer cache.deinit();
+
+    try std.testing.expectError(error.RpcPending, cache.getBlockByNumber(7));
+    const malformed = cache.nextRequest() orelse return error.TestUnexpectedResult;
+    try std.testing.expectError(error.InvalidResponse, cache.continueRequest(malformed.id,
+        \\{"hash":"0x1111111111111111111111111111111111111111111111111111111111111111","extraData":"0x0102","withdrawals":[{"index":"0x1"}]}
+    ));
+
+    try std.testing.expectError(error.RpcPending, cache.getBlockByNumber(7));
+    const request = cache.nextRequest() orelse return error.TestUnexpectedResult;
+    try cache.continueRequest(request.id,
+        \\{"hash":"0x1111111111111111111111111111111111111111111111111111111111111111","withdrawals":[{"index":"0x1","validatorIndex":"0x2","address":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","amount":"0x7f"}]}
+    );
+
+    const block = (try cache.getBlockByNumber(7)) orelse return error.TestUnexpectedResult;
+    const withdrawals = block.body.withdrawals orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(usize, 1), withdrawals.len);
+    try std.testing.expectEqual(BlockBody.Withdrawal{
+        .index = 1,
+        .validator_index = 2,
+        .address = try Address.fromHex("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+        .amount = 0x7f,
+    }, withdrawals[0]);
+}
+
+test "ForkBlockCache - side block fetched by hash does not replace the canonical number" {
+    var cache = try ForkBlockCache.init(std.testing.allocator, 1000);
+    defer cache.deinit();
+    const canonical: Hash.Hash = @splat(0x11);
+    const side: Hash.Hash = @splat(0x22);
+    const canonical_response =
+        \\{"hash":"0x1111111111111111111111111111111111111111111111111111111111111111","number":"0x7"}
+    ;
+    const side_response =
+        \\{"hash":"0x2222222222222222222222222222222222222222222222222222222222222222","number":"0x7"}
+    ;
+
+    // The side block arrives first: it must not answer the by-number lookup.
+    try std.testing.expectError(error.RpcPending, cache.getBlockByHash(side));
+    try cache.continueRequest(cache.nextRequest().?.id, side_response);
+    try std.testing.expectError(error.RpcPending, cache.getBlockByNumber(7));
+    try cache.continueRequest(cache.nextRequest().?.id, canonical_response);
+    try std.testing.expectEqual(canonical, (try cache.getBlockByNumber(7)).?.hash);
+    try std.testing.expectEqual(side, (try cache.getBlockByHash(side)).?.hash);
+}
+
+test "ForkBlockCache - by-number lookup resolves to a block already cached by hash" {
+    var cache = try ForkBlockCache.init(std.testing.allocator, 1000);
+    defer cache.deinit();
+    const hash: Hash.Hash = @splat(0x11);
+    const response =
+        \\{"hash":"0x1111111111111111111111111111111111111111111111111111111111111111","number":"0x7"}
+    ;
+
+    try std.testing.expectError(error.RpcPending, cache.getBlockByHash(hash));
+    try cache.continueRequest(cache.nextRequest().?.id, response);
+    try std.testing.expectError(error.RpcPending, cache.getBlockByNumber(7));
+    try cache.continueRequest(cache.nextRequest().?.id, response);
+    try std.testing.expectEqual(hash, (try cache.getBlockByNumber(7)).?.hash);
+    try std.testing.expectEqual(@as(usize, 1), cache.cacheSize());
+}
+
 const test_hash_11 = "0x" ++ (@as(*const [(32) * 2]u8, @ptrCast(&@as([32][2]u8, @splat("11".*)))));
 
 test "ForkBlockCache - beyond-fork response frees extraData" {
@@ -505,7 +609,8 @@ fn forkCacheDuplicateResponses(allocator: std.mem.Allocator) !void {
     const by_number = cache.nextRequest() orelse return error.TestUnexpectedResult;
     const by_hash = cache.nextRequest() orelse return error.TestUnexpectedResult;
 
-    const response = "{\"hash\":\"" ++ test_hash_11 ++ "\",\"number\":\"0x7\",\"extraData\":\"0xabcd\"}";
+    const response = "{\"hash\":\"" ++ test_hash_11 ++ "\",\"number\":\"0x7\",\"extraData\":\"0xabcd\"," ++
+        "\"withdrawals\":[{\"index\":\"0x1\",\"validatorIndex\":\"0x2\",\"address\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"amount\":\"0x7f\"}]}";
     try cache.continueRequest(by_number.id, response);
     try cache.continueRequest(by_hash.id, response);
 
@@ -514,7 +619,7 @@ fn forkCacheDuplicateResponses(allocator: std.mem.Allocator) !void {
     try std.testing.expectEqualSlices(u8, &.{ 0xab, 0xcd }, block.header.extra_data);
 }
 
-test "ForkBlockCache - duplicate hash response frees extraData" {
+test "ForkBlockCache - duplicate hash response frees extraData and withdrawals" {
     try forkCacheDuplicateResponses(std.testing.allocator);
 }
 

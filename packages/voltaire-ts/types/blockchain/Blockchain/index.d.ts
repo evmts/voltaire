@@ -33,8 +33,13 @@ export interface Block {
     blobGasUsed?: bigint;
     excessBlobGas?: bigint;
     parentBeaconBlockRoot?: Hex;
+    requestsHash?: Hex;
+    blockAccessListHash?: Hex;
+    /** `0x` for fork blocks, which are fetched without transaction bodies. */
     transactions: Hex;
+    /** `0x` for fork blocks, which are fetched without ommer headers. */
     ommers: Hex;
+    /** RLP list of withdrawals, or `0x` when the RPC block has no withdrawals array. */
     withdrawals: Hex;
     size: bigint;
     totalDifficulty?: bigint;
@@ -139,17 +144,33 @@ export interface BlockchainOptions {
 export declare class Blockchain {
     private handle;
     private forkCacheHandle;
+    private destroyed;
+    private forkProcessingPromise;
+    private readonly textEncoder;
+    private readonly textDecoder;
+    private methodBuf;
+    private paramsBuf;
+    private readonly methodLenBuf;
+    private readonly paramsLenBuf;
+    private readonly requestIdBuf;
     private ffi;
     private rpcClient;
     private rpcProvider;
     private forkBlockNumber;
     constructor(options: BlockchainOptions);
     /**
-     * Cleanup resources
+     * Cleanup resources (idempotent; prevents double-free)
      */
     destroy(): void;
+    private assertActive;
     private processForkRequests;
     private readForkRequest;
+    /**
+     * Release a request whose RPC call failed. The native side keeps a dequeued
+     * request pending until it is answered, so without this every later read of
+     * the same block would wait on a request that is never sent again.
+     */
+    private abandonForkRequest;
     private executeForkRequest;
     /**
      * Get block by hash

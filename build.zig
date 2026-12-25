@@ -724,6 +724,9 @@ pub fn build(b: *std.Build) void {
         test_c_api_step.dependOn(&run_c_api_tests.step);
     }
 
+    const test_ffi_step = b.step("test-ffi", "Run the state-manager and blockchain C API tests");
+    test_step.dependOn(test_ffi_step);
+
     // State Manager FFI library (shared library for TypeScript/Bun native-loader)
     if (!is_wasm) {
         const state_manager_lib = b.addLibrary(.{
@@ -744,6 +747,12 @@ pub fn build(b: *std.Build) void {
         state_manager_lib.root_module.link_libc = true;
 
         b.installArtifact(state_manager_lib);
+
+        const state_manager_c_api_tests = b.addTest(.{
+            .name = "state-manager-c-api-tests",
+            .root_module = state_manager_lib.root_module,
+        });
+        test_ffi_step.dependOn(&b.addRunArtifact(state_manager_c_api_tests).step);
     }
 
     // Blockchain FFI library (shared library for TypeScript/Bun native-loader)
@@ -765,6 +774,12 @@ pub fn build(b: *std.Build) void {
         blockchain_lib.root_module.link_libc = true;
 
         b.installArtifact(blockchain_lib);
+
+        const blockchain_c_api_tests = b.addTest(.{
+            .name = "blockchain-c-api-tests",
+            .root_module = blockchain_lib.root_module,
+        });
+        test_ffi_step.dependOn(&b.addRunArtifact(blockchain_c_api_tests).step);
     }
 
     // NOTE: WASM builds are supported with all features (zero-Rust by default)!
