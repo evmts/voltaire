@@ -6,6 +6,7 @@ import {
 	keccak256 as keccak256Impl,
 	keccak256String as keccak256StringImpl,
 } from "../../Hash/index.js";
+import { withSelectorCache } from "../withSelectorCache.js";
 
 import { decodeLog } from "./decodeLog.js";
 import { EncodeTopics } from "./encodeTopics.js";
@@ -16,9 +17,7 @@ import { getSignature } from "./getSignature.js";
 export { EncodeTopics, GetSelector };
 
 // Wrapper exports (convenient, backward compat)
-export const getSelector = GetSelector({
-	keccak256String: keccak256StringImpl,
-});
+export const getSelector = withSelectorCache(GetSelector);
 export const encodeTopics = EncodeTopics({
 	keccak256: keccak256Impl,
 	keccak256String: keccak256StringImpl,
