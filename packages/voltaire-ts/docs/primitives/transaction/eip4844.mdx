@@ -224,14 +224,54 @@ Blob data is NOT included in transaction:
   // ...
 }
 
-// Actual blob data transmitted separately
-// Network format: TransactionPayloadBody
-// {
-//   blobs: [blob1, blob2],
-//   commitments: [commitment1, commitment2],
-//   proofs: [proof1, proof2]
-// }
+// Blobs, commitments, and proofs travel in the network wrapper
 ```
+
+## Osaka Network Wrapper
+
+`eth_sendRawTransaction` needs the blobs next to the signed transaction. From Osaka, nodes expect the EIP-7594 wrapper, which carries a version byte and 128 cell proofs per blob instead of one blob proof:
+
+```
+0x03 || rlp([tx_payload_body, 1, blobs, commitments, cell_proofs])
+```
+
+`cell_proofs[i * 128 + j]` is the proof for cell `j` of blob `i`. A transaction carries 1 to 6 blobs.
+
+Voltaire has no built-in TypeScript backend for cell proofs, so pass one in. The example uses the [`c-kzg`](https://www.npmjs.com/package/c-kzg) package:
+
+```typescript
+import * as ckzg from 'c-kzg'
+import { Blob } from '@tevm/voltaire/Blob'
+import { EIP4844 } from '@tevm/voltaire/Transaction'
+
+ckzg.loadTrustedSetup(0)
+
+const createBlobSidecar = EIP4844.CreateBlobSidecar(ckzg)
+const validateNetworkWrapper = EIP4844.ValidateNetworkWrapper(ckzg)
+
+// 1. Build the sidecar and put its hashes in the transaction
+const sidecar = createBlobSidecar(Blob.splitData(batch))
+const unsigned = EIP4844.TransactionEIP4844({
+  ...fields,
+  blobVersionedHashes: EIP4844.getSidecarVersionedHashes(sidecar),
+})
+
+// 2. Sign EIP4844.getSigningHash(unsigned), then set yParity, r, and s
+const signed = EIP4844.TransactionEIP4844({ ...unsigned, yParity, r, s })
+
+// 3. Validate and encode for eth_sendRawTransaction
+validateNetworkWrapper(signed, sidecar)
+const raw = EIP4844.serializeNetworkWrapper(signed, sidecar)
+
+const { transaction, sidecar: decoded } = EIP4844.deserializeNetworkWrapper(raw)
+```
+
+| Function | Checks |
+|----------|--------|
+| `serializeNetworkWrapper`, `deserializeNetworkWrapper`, `assertBlobSidecar` | Wrapper version, blob count, array lengths, item sizes, versioned hashes |
+| `ValidateNetworkWrapper(kzg)` | The checks above, the EIP-7825 gas limit cap, and every cell proof |
+
+None of them checks the signature, fees, nonce, or balance. `EIP4844.hash(tx)` is the transaction hash; it does not cover the wrapper. `deserializeNetworkWrapper` rejects the pre-Osaka wrapper, which has 4 fields and no version. Rebuild its sidecar with `CreateBlobSidecar`.
 
 ## RLP Encoding
 
@@ -279,4 +319,5 @@ Use EIP-4844 for:
 ## EIP Reference
 
 - [EIP-4844: Shard Blob Transactions](https://eips.ethereum.org/EIPS/eip-4844)
+- [EIP-7594: PeerDAS](https://eips.ethereum.org/EIPS/eip-7594)
 - [Proto-Danksharding FAQ](https://notes.ethereum.org/@vbuterin/proto_danksharding_faq)
