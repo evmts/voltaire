@@ -105,7 +105,7 @@ const Hash = primitives.Hash;
 const Rlp = primitives.Rlp;
 
 pub fn main() !void {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa: std.heap.DebugAllocator(.{}) = .init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -118,7 +118,7 @@ pub fn main() !void {
     const selector = crypto.Hash.selectorFromSignature("transfer(address,uint256)"); // [4]u8
 
     // Deterministic CREATE2 address with pre-hashed init code (zero allocation)
-    const salt = [_]u8{0} ** 31 ++ [_]u8{0x01};
+    const salt = @as([31]u8, @splat(0)) ++ [_]u8{0x01};
     const init_code_hash = Hash.keccak256(&[_]u8{ 0x60, 0x80, 0x60, 0x40, 0x52 });
     const deployed = Address.getCreate2Address(deployer, salt, init_code_hash);
 
