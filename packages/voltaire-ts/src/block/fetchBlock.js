@@ -44,12 +44,7 @@ function resolveRetryConfig(retryOptions) {
  * @param {AbortSignal} [signal]
  * @returns {Promise<T>}
  */
-async function readWithRetry(
-	read,
-	notFoundMessage,
-	retryOptions,
-	signal,
-) {
+async function readWithRetry(read, notFoundMessage, retryOptions, signal) {
 	const { maxAttempts, initialDelay, maxDelay } =
 		resolveRetryConfig(retryOptions);
 	let delay = initialDelay;
