@@ -8,7 +8,7 @@
  */
 import type { ForkProviderOptions } from "./ForkProviderOptions.js";
 import type { Provider } from "./Provider.js";
-import type { ProviderEvent, ProviderEventMap, RequestArguments } from "./types.js";
+import { type ProviderEvent, type ProviderEventMap, type RequestArguments } from "./types.js";
 /**
  * Fork Provider implementation
  *
@@ -56,6 +56,7 @@ export declare class ForkProvider implements Provider {
     private rpcClient;
     private _ffiOptions;
     private _ffiInitialized;
+    private _ffiLoadPromise;
     private eventListeners;
     constructor(options: ForkProviderOptions);
     /**
@@ -64,14 +65,27 @@ export declare class ForkProvider implements Provider {
      */
     private initializeFFI;
     /**
-     * Ensure FFI is loaded (lazy initialization)
-     * Called at start of every request() to load FFI on first access
+     * Ensure FFI is loaded (lazy initialization, deduplicated across concurrent requests).
      */
     private ensureFFILoaded;
+    private loadFFIOnce;
+    private handleBlockRpc;
+    private handleStateRpc;
+    private handleAnvilRpc;
     /**
      * EIP-1193 request method
      */
     request(args: RequestArguments): Promise<unknown>;
+    /**
+     * Check if a block parameter selects state older than the fork point.
+     * Local state only covers the fork block, so upstream answers these.
+     */
+    private isBeforeFork;
+    /**
+     * Replace head tags with the fork block in requests that upstream answers.
+     * Upstream would otherwise resolve them against the live chain.
+     */
+    private pinToFork;
     /**
      * Resolve block tag to block number
      */

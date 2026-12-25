@@ -7,7 +7,7 @@
  * @module provider/InMemoryProvider
  */
 import type { Provider } from "./Provider.js";
-import type { ProviderEvent, ProviderEventMap, ProviderEvents, RequestArguments } from "./types.js";
+import { type ProviderEvent, type ProviderEventMap, type ProviderEvents, type RequestArguments } from "./types.js";
 /**
  * In-Memory Provider configuration options
  */
@@ -78,12 +78,16 @@ export declare class InMemoryProvider implements Provider {
     private transactions;
     private receipts;
     private pendingTransactions;
+    private nextTransactionId;
+    private genesisBlockNumber;
     private currentBlockNumber;
     private currentTimestamp;
     private nextBlockTimestamp;
     private filters;
     private filterIdCounter;
+    private headQueues;
     private coinbase;
+    private destroyed;
     private snapshots;
     private snapshotIdCounter;
     private eventListeners;
@@ -92,14 +96,15 @@ export declare class InMemoryProvider implements Provider {
      * Get or create account state
      */
     private getOrCreateAccount;
+    private revertSnapshot;
     /**
      * Create a new block
      */
     private createBlock;
     /**
-     * Generate a simple hash (not cryptographically secure - for testing only)
+     * Compute Keccak-256 hash of a UTF-8 string as 0x-prefixed 32-byte hex.
      */
-    private generateHash;
+    private keccakString;
     /**
      * Format block for JSON-RPC response
      */
@@ -117,13 +122,23 @@ export declare class InMemoryProvider implements Provider {
      */
     private mine;
     /**
-     * Execute a transaction
+     * Execute a transaction and record its transaction + receipt in the block.
      */
     private executeTx;
+    private applyTxTransferAndCode;
+    private recordTxOutcome;
     /**
-     * Compute contract address for CREATE
+     * Compute canonical Ethereum CREATE address: keccak256(rlp([sender, nonce]))[12..32].
      */
     private computeContractAddress;
+    private handleAccountRpc;
+    private handleBlockQueryRpc;
+    private handleBlockOrAccountRpc;
+    private handleTxOrGasRpc;
+    private handleEthCall;
+    private handleFeeHistory;
+    private handleFilterRpc;
+    private handleAnvilRpc;
     /**
      * EIP-1193 request method
      */

@@ -54,7 +54,7 @@ import { lt } from '@tevm/voltaire/evm/comparison';
 import { createFrame } from '@tevm/voltaire/evm/Frame';
 
 // 5 < 10 = 1 (true)
-const frame = createFrame({ stack: [5n, 10n] });
+const frame = createFrame({ stack: [10n, 5n] });
 const err = lt(frame);
 
 console.log(frame.stack); // [1n]
@@ -75,7 +75,7 @@ console.log(frame.stack); // [0n]
 
 ```typescript
 // 30 < 20 = 0 (false)
-const frame = createFrame({ stack: [30n, 20n] });
+const frame = createFrame({ stack: [20n, 30n] });
 const err = lt(frame);
 
 console.log(frame.stack); // [0n]
@@ -85,12 +85,12 @@ console.log(frame.stack); // [0n]
 
 ```typescript
 // 0 < 1 = 1 (true)
-const frame = createFrame({ stack: [0n, 1n] });
+const frame = createFrame({ stack: [1n, 0n] });
 lt(frame);
 console.log(frame.stack); // [1n]
 
 // 1 < 0 = 0 (false)
-const frame2 = createFrame({ stack: [1n, 0n] });
+const frame2 = createFrame({ stack: [0n, 1n] });
 lt(frame2);
 console.log(frame2.stack); // [0n]
 ```
@@ -100,7 +100,7 @@ console.log(frame2.stack); // [0n]
 ```typescript
 // (2^256 - 2) < (2^256 - 1) = 1 (true)
 const MAX = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [MAX - 1n, MAX] });
+const frame = createFrame({ stack: [MAX, MAX - 1n] });
 lt(frame);
 
 console.log(frame.stack); // [1n]
@@ -113,7 +113,7 @@ console.log(frame.stack); // [1n]
 const SIGN_BIT = 1n << 255n;
 
 // 1 < 2^255 = 1 (true, unsigned comparison)
-const frame = createFrame({ stack: [1n, SIGN_BIT] });
+const frame = createFrame({ stack: [SIGN_BIT, 1n] });
 lt(frame);
 
 console.log(frame.stack); // [1n]
@@ -142,10 +142,10 @@ LT shares the lowest gas tier with other comparison and basic operations:
 const MAX = (1n << 256n) - 1n;
 
 // 0 < MAX = 1
-lt(createFrame({ stack: [0n, MAX] }));  // [1n]
+lt(createFrame({ stack: [MAX, 0n] }));  // [1n]
 
 // MAX < 0 = 0
-lt(createFrame({ stack: [MAX, 0n] }));  // [0n]
+lt(createFrame({ stack: [0n, MAX] }));  // [0n]
 
 // MAX < MAX = 0
 lt(createFrame({ stack: [MAX, MAX] }));  // [0n]
@@ -159,7 +159,7 @@ const SIGN_BIT = 1n << 255n;  // 2^255
 
 // SIGN_BIT is treated as 2^255, not -2^255
 // 2^255 < 1 = 0 (false, unsigned)
-lt(createFrame({ stack: [SIGN_BIT, 1n] }));  // [0n]
+lt(createFrame({ stack: [1n, SIGN_BIT] }));  // [0n]
 
 // Compare with SLT (signed):
 // SLT would return 1 because 2^255 = -2^255 < 1 (signed)
@@ -180,7 +180,7 @@ console.log(frame.stack); // [5n] (unchanged)
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({ stack: [5n, 10n], gasRemaining: 2n });
+const frame = createFrame({ stack: [10n, 5n], gasRemaining: 2n });
 const err = lt(frame);
 
 console.log(err); // { type: "OutOfGas" }
@@ -194,7 +194,7 @@ console.log(frame.gasRemaining); // 0n
 const a = 123456789012345678901234567890n;
 const b = 987654321098765432109876543210n;
 
-const frame = createFrame({ stack: [a, b] });
+const frame = createFrame({ stack: [b, a] });
 lt(frame);
 
 console.log(frame.stack); // [1n] (a < b)
@@ -274,14 +274,14 @@ export function handle(frame: FrameType): EvmError | null {
   const gasErr = consumeGas(frame, FastestStep);
   if (gasErr) return gasErr;
 
-  // Pop operands (b is top, a is second)
-  const bResult = popStack(frame);
-  if (bResult.error) return bResult.error;
-  const b = bResult.value;
-
+  // Pop operands (a is top, b is second)
   const aResult = popStack(frame);
   if (aResult.error) return aResult.error;
   const a = aResult.value;
+
+  const bResult = popStack(frame);
+  if (bResult.error) return bResult.error;
+  const b = bResult.value;
 
   // Compare: a < b (unsigned)
   const result = a < b ? 1n : 0n;
