@@ -362,9 +362,8 @@ async function handleRun(): Promise<void> {
 	observer.observe(consoleContainer, { childList: true, subtree: true });
 
 	try {
-		await executor.execute(code);
-	} catch (_error) {
-		// Error already logged to console by executor
+		const { error } = await executor.execute(code);
+		if (error) consoleComponent.log(String(error), "error");
 	} finally {
 		const duration = performance.now() - startTime;
 		observer.disconnect();

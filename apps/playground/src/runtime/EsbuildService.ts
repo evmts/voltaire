@@ -10,17 +10,23 @@ let initPromise: Promise<void> | null = null;
 /**
  * Initialize esbuild-wasm (call once, cached thereafter)
  */
-export async function initEsbuild(): Promise<void> {
-	if (initialized) return;
-	if (initPromise) return initPromise;
-
-	initPromise = esbuild.initialize({
-		wasmURL: "/esbuild.wasm",
-		worker: true, // Run in web worker for non-blocking UI
-	});
-
-	await initPromise;
-	initialized = true;
+export function initEsbuild(): Promise<void> {
+	initPromise ??= esbuild
+		.initialize({
+			wasmURL: "/esbuild.wasm",
+			worker: true, // Run in web worker for non-blocking UI
+		})
+		.then(
+			() => {
+				initialized = true;
+			},
+			(error) => {
+				// Let the next run retry, e.g. after a failed download.
+				initPromise = null;
+				throw error;
+			},
+		);
+	return initPromise;
 }
 
 /**
