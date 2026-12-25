@@ -322,6 +322,8 @@ export class Blockchain {
 					throw error;
 				}
 
+				// destroy() may have freed the native handles during the RPC call.
+				this.assertActive();
 				const forkCacheHandle = this.forkCacheHandle;
 				if (!forkCacheHandle) return;
 				const continueResult = this.ffi.fork_block_cache_continue(

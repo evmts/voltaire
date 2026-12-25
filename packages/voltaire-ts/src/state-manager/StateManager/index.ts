@@ -351,6 +351,8 @@ export class StateManager {
 					throw error;
 				}
 
+				// destroy() may have freed the native handles during the RPC call.
+				this.assertActive();
 				const forkBackendHandle = this.forkBackendHandle;
 				if (!forkBackendHandle) return;
 				const continueResult = this.ffi.fork_backend_continue(
@@ -449,6 +451,25 @@ export class StateManager {
 	}
 
 	/**
+	 * Write one account field. A fork account has to be loaded first, so the
+	 * write is retried once its pending RPC requests are answered.
+	 */
+	private async writeAccount(
+		field: string,
+		write: () => number,
+	): Promise<void> {
+		for (let attempt = 0; attempt < 10; attempt++) {
+			const result = write();
+			if (result === STATE_MANAGER_SUCCESS) return;
+			if (result !== STATE_MANAGER_ERROR_RPC_PENDING) {
+				throw new Error(`Failed to set ${field}: error ${result}`);
+			}
+			await this.processForkRequests();
+		}
+		throw new Error(`Failed to resolve forked ${field}`);
+	}
+
+	/**
 	 * Release a request whose RPC call failed. The native side keeps a dequeued
 	 * request pending until it is answered, so without this every later read of
 	 * the same account would wait on a request that is never sent again.
@@ -542,15 +563,13 @@ export class StateManager {
 		const addressHex = Address.toHex(address);
 		const balanceHex = `0x${balance.toString(16)}`;
 
-		const result = this.ffi.state_manager_set_balance(
-			this.handle,
-			this.encodeCString(addressHex) as unknown as string,
-			this.encodeCString(balanceHex) as unknown as string,
+		await this.writeAccount("balance", () =>
+			this.ffi.state_manager_set_balance(
+				this.handle,
+				this.encodeCString(addressHex) as unknown as string,
+				this.encodeCString(balanceHex) as unknown as string,
+			),
 		);
-
-		if (result !== STATE_MANAGER_SUCCESS) {
-			throw new Error(`Failed to set balance: error ${result}`);
-		}
 	}
 
 	/**
@@ -591,15 +610,13 @@ export class StateManager {
 	async setNonce(address: AddressType, nonce: bigint): Promise<void> {
 		const addressHex = Address.toHex(address);
 
-		const result = this.ffi.state_manager_set_nonce(
-			this.handle,
-			this.encodeCString(addressHex) as unknown as string,
-			nonce,
+		await this.writeAccount("nonce", () =>
+			this.ffi.state_manager_set_nonce(
+				this.handle,
+				this.encodeCString(addressHex) as unknown as string,
+				nonce,
+			),
 		);
-
-		if (result !== STATE_MANAGER_SUCCESS) {
-			throw new Error(`Failed to set nonce: error ${result}`);
-		}
 	}
 
 	/**

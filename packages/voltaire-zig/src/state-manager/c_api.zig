@@ -386,7 +386,11 @@ export fn state_manager_set_balance(
     const balance = std.fmt.parseInt(u256, balance_slice, 0) catch return STATE_MANAGER_ERROR_INVALID_HEX;
 
     // Set balance
-    manager.setBalance(addr, balance) catch return STATE_MANAGER_ERROR_OUT_OF_MEMORY;
+    manager.setBalance(addr, balance) catch |err| {
+        // A fork account has to be loaded before one of its fields can change.
+        if (err == error.RpcPending) return STATE_MANAGER_ERROR_RPC_PENDING;
+        return STATE_MANAGER_ERROR_OUT_OF_MEMORY;
+    };
 
     return STATE_MANAGER_SUCCESS;
 }
@@ -443,7 +447,11 @@ export fn state_manager_set_nonce(
     const addr = Address.fromHex(addr_slice) catch return STATE_MANAGER_ERROR_INVALID_HEX;
 
     // Set nonce
-    manager.setNonce(addr, nonce) catch return STATE_MANAGER_ERROR_OUT_OF_MEMORY;
+    manager.setNonce(addr, nonce) catch |err| {
+        // A fork account has to be loaded before one of its fields can change.
+        if (err == error.RpcPending) return STATE_MANAGER_ERROR_RPC_PENDING;
+        return STATE_MANAGER_ERROR_OUT_OF_MEMORY;
+    };
 
     return STATE_MANAGER_SUCCESS;
 }
@@ -747,4 +755,29 @@ test "state-manager C API - NULL arguments are rejected, not dereferenced" {
     defer state_manager_destroy(manager);
     try std.testing.expectEqual(STATE_MANAGER_ERROR_INVALID_INPUT, state_manager_get_balance_sync(manager, null, &out, out.len));
     try std.testing.expectEqual(STATE_MANAGER_ERROR_INVALID_INPUT, state_manager_get_balance_sync(manager, "0x00", null, out.len));
+}
+
+test "state-manager C API - fork writes wait for the account and keep its other fields" {
+    const backend = fork_backend_create(null, null, "latest", 10) orelse return error.TestUnexpectedResult;
+    defer fork_backend_destroy(backend);
+    const manager = state_manager_create_with_fork(backend) orelse return error.TestUnexpectedResult;
+    defer state_manager_destroy(manager);
+    const address = "0x0707070707070707070707070707070707070707";
+
+    try std.testing.expectEqual(STATE_MANAGER_ERROR_RPC_PENDING, state_manager_set_balance(manager, address, "0xa"));
+    try std.testing.expectEqual(STATE_MANAGER_ERROR_RPC_PENDING, state_manager_set_nonce(manager, address, 9));
+
+    var request_id: u64 = 0;
+    var method: [64]u8 = undefined;
+    var method_len: usize = 0;
+    var params: [256]u8 = undefined;
+    var params_len: usize = 0;
+    try std.testing.expectEqual(STATE_MANAGER_SUCCESS, fork_backend_next_request(backend, &request_id, &method, method.len, &method_len, &params, params.len, &params_len));
+    const response = "{\"nonce\":\"0x3\",\"balance\":\"0x5\"}";
+    try std.testing.expectEqual(STATE_MANAGER_SUCCESS, fork_backend_continue(backend, request_id, response, response.len));
+
+    try std.testing.expectEqual(STATE_MANAGER_SUCCESS, state_manager_set_balance(manager, address, "0xa"));
+    var nonce: u64 = 0;
+    try std.testing.expectEqual(STATE_MANAGER_SUCCESS, state_manager_get_nonce_sync(manager, address, &nonce));
+    try std.testing.expectEqual(@as(u64, 3), nonce);
 }

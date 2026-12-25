@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import * as Address from "../../primitives/Address/index.js";
+import type { Provider } from "../../provider/Provider.js";
 import type { Hex } from "../../primitives/Hex/HexType.js";
 import * as HexUtils from "../../primitives/Hex/index.js";
 import { MockRpcClient } from "../../provider/test-utils/MockRpcClient.js";
@@ -1029,6 +1030,65 @@ describe("StateManager fork mode async continuation", () => {
 
 		expect(await sm.getCode(CONTRACT)).toBe("0x60fe");
 		sm.destroy();
+	});
+
+	it("rejects an in-flight fork read once destroyed", async () => {
+		let respond: (response: unknown) => void = () => {};
+		const request = vi.fn(
+			() =>
+				new Promise((resolve) => {
+					respond = resolve;
+				}),
+		);
+		const subject = new StateManager({
+			ffi: createStateManagerFFISimulator().ffi,
+			rpcClient: { request } as unknown as Provider,
+		});
+
+		const read = subject.getBalance(ALICE);
+		subject.destroy();
+		respond(null);
+		await expect(read).rejects.toThrow("has been destroyed");
+	});
+
+	it("loads the fork account before writing its balance or nonce", async () => {
+		const { ffi } = createStateManagerFFISimulator();
+		const { state_manager_set_balance, state_manager_set_nonce } = ffi;
+		// Native writes return RPC_PENDING until the fork account is loaded.
+		const load = (handle: bigint, address: string) =>
+			ffi.state_manager_get_balance_sync(
+				handle,
+				address,
+				new Uint8Array(67),
+				67,
+			);
+		ffi.state_manager_set_balance = (handle, address, balance) =>
+			load(handle, address) ||
+			state_manager_set_balance(handle, address, balance);
+		ffi.state_manager_set_nonce = (handle, address, nonce) =>
+			load(handle, address) || state_manager_set_nonce(handle, address, nonce);
+		const rpcClient = {
+			getProof: async () => ({
+				nonce: 3n,
+				balance: 5n,
+				codeHash: `0x${"00".repeat(32)}` as Hex,
+				storageRoot: `0x${"00".repeat(32)}` as Hex,
+				storageProof: [],
+			}),
+			getCode: async () => "0x" as Hex,
+		};
+
+		const richer = new StateManager({ ffi, rpcClient });
+		await richer.setBalance(ALICE, 10n);
+		expect(await richer.getBalance(ALICE)).toBe(10n);
+		expect(await richer.getNonce(ALICE)).toBe(3n);
+		richer.destroy();
+
+		const newer = new StateManager({ ffi, rpcClient });
+		await newer.setNonce(ALICE, 9n);
+		expect(await newer.getNonce(ALICE)).toBe(9n);
+		expect(await newer.getBalance(ALICE)).toBe(5n);
+		newer.destroy();
 	});
 
 	it("requests account state and code again after their RPC calls fail", async () => {

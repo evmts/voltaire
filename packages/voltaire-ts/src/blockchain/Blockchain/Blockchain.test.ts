@@ -894,6 +894,26 @@ describe("Blockchain fork mode async RPC continuations & error paths", () => {
 		chain.destroy();
 	});
 
+	it("rejects an in-flight fork read once destroyed", async () => {
+		let respond: (response: unknown) => void = () => {};
+		const request = vi.fn(
+			() =>
+				new Promise((resolve) => {
+					respond = resolve;
+				}),
+		);
+		const subject = new Blockchain({
+			ffi: createBlockchainFFISimulator().ffi,
+			rpcClient: { request } as unknown as Provider,
+			forkBlockNumber: 50n,
+		});
+
+		const read = subject.getBlockByNumber(50n);
+		subject.destroy();
+		respond(null);
+		await expect(read).rejects.toThrow("has been destroyed");
+	});
+
 	it("requests a block again after its RPC call fails", async () => {
 		const block = makeBlock({
 			hash: makeHash("77"),

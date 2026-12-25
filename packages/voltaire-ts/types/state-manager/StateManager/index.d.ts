@@ -152,6 +152,11 @@ export declare class StateManager {
     private createForkRequestBuffers;
     private readForkRequest;
     /**
+     * Write one account field. A fork account has to be loaded first, so the
+     * write is retried once its pending RPC requests are answered.
+     */
+    private writeAccount;
+    /**
      * Release a request whose RPC call failed. The native side keeps a dequeued
      * request pending until it is answered, so without this every later read of
      * the same account would wait on a request that is never sent again.
