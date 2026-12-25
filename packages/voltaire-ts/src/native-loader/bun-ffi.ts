@@ -450,39 +450,39 @@ export const bunFfiSymbols = {
 		returns: "void",
 	},
 	state_manager_get_balance_sync: {
-		args: ["ptr", "cstring", "ptr", "u64"],
+		args: ["ptr", "ptr", "ptr", "u64"],
 		returns: "i32",
 	},
 	state_manager_get_nonce_sync: {
-		args: ["ptr", "cstring", "ptr"],
+		args: ["ptr", "ptr", "ptr"],
 		returns: "i32",
 	},
 	state_manager_get_code_len_sync: {
-		args: ["ptr", "cstring", "ptr"],
+		args: ["ptr", "ptr", "ptr"],
 		returns: "i32",
 	},
 	state_manager_get_code_sync: {
-		args: ["ptr", "cstring", "ptr", "u64"],
+		args: ["ptr", "ptr", "ptr", "u64"],
 		returns: "i32",
 	},
 	state_manager_get_storage_sync: {
-		args: ["ptr", "cstring", "cstring", "ptr", "u64"],
+		args: ["ptr", "ptr", "ptr", "ptr", "u64"],
 		returns: "i32",
 	},
 	state_manager_set_balance: {
-		args: ["ptr", "cstring", "cstring"],
+		args: ["ptr", "ptr", "ptr"],
 		returns: "i32",
 	},
 	state_manager_set_nonce: {
-		args: ["ptr", "cstring", "u64"],
+		args: ["ptr", "ptr", "u64"],
 		returns: "i32",
 	},
 	state_manager_set_code: {
-		args: ["ptr", "cstring", "ptr", "u64"],
+		args: ["ptr", "ptr", "ptr", "u64"],
 		returns: "i32",
 	},
 	state_manager_set_storage: {
-		args: ["ptr", "cstring", "cstring", "cstring"],
+		args: ["ptr", "ptr", "ptr", "ptr"],
 		returns: "i32",
 	},
 	state_manager_checkpoint: {
@@ -516,7 +516,7 @@ export const bunFfiSymbols = {
 
 	// ForkBackend operations
 	fork_backend_create: {
-		args: ["ptr", "ptr", "cstring", "u64"],
+		args: ["ptr", "ptr", "ptr", "u64"],
 		returns: "ptr",
 	},
 	fork_backend_destroy: {

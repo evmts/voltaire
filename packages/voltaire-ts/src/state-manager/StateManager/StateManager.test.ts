@@ -1040,8 +1040,10 @@ describe("StateManager fork mode async continuation", () => {
 					respond = resolve;
 				}),
 		);
+		const { ffi } = createStateManagerFFISimulator();
+		const answer = vi.spyOn(ffi, "fork_backend_continue");
 		const subject = new StateManager({
-			ffi: createStateManagerFFISimulator().ffi,
+			ffi,
 			rpcClient: { request } as unknown as Provider,
 		});
 
@@ -1049,6 +1051,7 @@ describe("StateManager fork mode async continuation", () => {
 		subject.destroy();
 		respond(null);
 		await expect(read).rejects.toThrow("has been destroyed");
+		expect(answer).not.toHaveBeenCalled();
 	});
 
 	it("loads the fork account before writing its balance or nonce", async () => {
