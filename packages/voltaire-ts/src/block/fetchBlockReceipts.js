@@ -3,6 +3,7 @@
  */
 
 import { BlockStreamAbortedError } from "../stream/errors.js";
+import { mapBounded } from "./mapBounded.js";
 import { sleep } from "./sleep.js";
 
 const DEFAULT_MAX_RETRIES = 3;
@@ -85,7 +86,7 @@ async function fetchSingleReceipt(
  * @param {AbortSignal | undefined} signal
  * @returns {Promise<any[]>}
  */
-async function fetchReceiptsFallback(
+function fetchReceiptsFallback(
 	provider,
 	transactions,
 	maxAttempts,
@@ -93,29 +94,22 @@ async function fetchReceiptsFallback(
 	maxDelay,
 	signal,
 ) {
-	/** @type {any[]} */
-	const results = new Array(transactions.length);
-	let nextIdx = 0;
-
-	const workerCount = Math.min(RECEIPT_CONCURRENCY, transactions.length);
-	const workers = Array.from({ length: workerCount }, async () => {
-		while (nextIdx < transactions.length) {
-			const idx = nextIdx++;
-			const tx = transactions[idx];
-			const txHash = typeof tx === "string" ? tx : tx.hash;
-			results[idx] = await fetchSingleReceipt(
+	return mapBounded(
+		transactions.length,
+		RECEIPT_CONCURRENCY,
+		(index, readSignal) => {
+			const tx = transactions[index];
+			return fetchSingleReceipt(
 				provider,
-				txHash,
+				typeof tx === "string" ? tx : tx.hash,
 				maxAttempts,
 				initialDelay,
 				maxDelay,
-				signal,
+				readSignal,
 			);
-		}
-	});
-
-	await Promise.all(workers);
-	return results;
+		},
+		signal,
+	);
 }
 
 /**

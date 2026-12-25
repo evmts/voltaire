@@ -11,10 +11,11 @@ import {
 	BlockStreamAbortedError,
 	UnrecoverableReorgError,
 } from "../stream/errors.js";
-import { fetchBlock as fetchBlockImpl } from "./fetchBlock.js";
+import { fetchBlock as fetchBlockImpl, fetchHeadNumber } from "./fetchBlock.js";
 import { fetchBlockByHash as fetchBlockByHashImpl } from "./fetchBlockByHash.js";
 import { createFetchBlockReceipts } from "./fetchBlockReceipts.js";
 import { isBlockRangeTooLargeError } from "./isBlockRangeTooLargeError.js";
+import { mapBounded } from "./mapBounded.js";
 import { reconcileBlock } from "./reconcile.js";
 import { sleep } from "./sleep.js";
 import { toLightBlock } from "./toLightBlock.js";
@@ -55,27 +56,17 @@ async function getCurrentBlockNumber(provider, signal) {
  * Fetch an inclusive range of blocks with bounded concurrency while preserving order.
  * @param {bigint} fromBlock
  * @param {bigint} toBlock
- * @param {(num: bigint) => Promise<any>} fetchOne
+ * @param {(num: bigint, signal: AbortSignal) => Promise<any>} fetchOne
  * @param {AbortSignal | undefined} signal
  * @returns {Promise<any[]>}
  */
-async function fetchRangeBounded(fromBlock, toBlock, fetchOne, signal) {
-	const count = Number(toBlock - fromBlock + 1n);
-	if (count <= 0) return [];
-	/** @type {any[]} */
-	const blocks = new Array(count);
-	let nextOffset = 0;
-
-	const workerCount = Math.min(BLOCK_FETCH_CONCURRENCY, count);
-	const workers = Array.from({ length: workerCount }, async () => {
-		while (nextOffset < count) {
-			if (signal?.aborted) throw new BlockStreamAbortedError();
-			const offset = nextOffset++;
-			blocks[offset] = await fetchOne(fromBlock + BigInt(offset));
-		}
-	});
-	await Promise.all(workers);
-	return blocks;
+function fetchRangeBounded(fromBlock, toBlock, fetchOne, signal) {
+	return mapBounded(
+		Math.max(0, Number(toBlock - fromBlock + 1n)),
+		BLOCK_FETCH_CONCURRENCY,
+		(offset, readSignal) => fetchOne(fromBlock + BigInt(offset), readSignal),
+		signal,
+	);
 }
 
 /**
@@ -145,9 +136,19 @@ async function* runBackfill(provider, fetchBlockReceipts, backfillOptions) {
 	let successStreak = 0;
 	let currentFrom = fromBlock;
 
-	const chainHead = await getCurrentBlockNumber(provider, signal);
-	const fetchOne = (/** @type {bigint} */ num) =>
-		fetchBlockImpl(provider, num, include, fetchBlockReceipts, retry, signal);
+	const chainHead = await fetchHeadNumber(provider, retry, signal);
+	const fetchOne = (
+		/** @type {bigint} */ num,
+		/** @type {AbortSignal | undefined} */ readSignal = signal,
+	) =>
+		fetchBlockImpl(
+			provider,
+			num,
+			include,
+			fetchBlockReceipts,
+			retry,
+			readSignal,
+		);
 
 	while (currentFrom <= toBlock) {
 		if (signal?.aborted) throw new BlockStreamAbortedError();
@@ -235,8 +236,18 @@ async function* runWatch(provider, fetchBlockReceipts, watchOptions) {
 
 	/** @type {{ unfinalizedBlocks: LightBlock[] }} */
 	const state = { unfinalizedBlocks: [] };
-	const fetchOne = (/** @type {bigint} */ num) =>
-		fetchBlockImpl(provider, num, include, fetchBlockReceipts, retry, signal);
+	const fetchOne = (
+		/** @type {bigint} */ num,
+		/** @type {AbortSignal | undefined} */ readSignal = signal,
+	) =>
+		fetchBlockImpl(
+			provider,
+			num,
+			include,
+			fetchBlockReceipts,
+			retry,
+			readSignal,
+		);
 	const helpers = {
 		fetchBlocksInRange: (
 			/** @type {bigint} */ from,
@@ -253,15 +264,19 @@ async function* runWatch(provider, fetchBlockReceipts, watchOptions) {
 			),
 	};
 
-	const startBlock =
-		watchOptions?.fromBlock ?? (await getCurrentBlockNumber(provider, signal));
+	let chainHead = await fetchHeadNumber(provider, retry, signal);
+	const startBlock = watchOptions?.fromBlock ?? chainHead;
+	while (chainHead < startBlock) {
+		await sleepOrAbort(pollingInterval, signal);
+		chainHead = await fetchHeadNumber(provider, retry, signal);
+	}
 	const initialBlock = await fetchOne(startBlock);
 	state.unfinalizedBlocks.push(toLightBlock(initialBlock));
 
 	yield/** @type {import('./BlockStreamType.js').BlocksEvent<TInclude>} */ ({
 		type: "blocks",
 		blocks: [initialBlock],
-		metadata: { chainHead: startBlock },
+		metadata: { chainHead },
 	});
 
 	while (true) {

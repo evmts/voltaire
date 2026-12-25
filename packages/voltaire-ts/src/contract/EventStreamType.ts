@@ -81,7 +81,10 @@ export interface BackfillOptions extends EventStreamOptions {
  * Options for watch operation
  */
 export interface WatchOptions extends EventStreamOptions {
-	/** Start watching from this block. Default: current block */
+	/**
+	 * Last block that is already processed (exclusive). The first events come from
+	 * `fromBlock + 1n`. Default: current block
+	 */
 	fromBlock?: bigint;
 }
 
@@ -123,7 +126,7 @@ export interface EventStream<TEvent extends EventType> {
 	 * Backfill historical events within a block range
 	 *
 	 * Uses dynamic chunking to handle large ranges:
-	 * - Starts with configured chunk size (default 500)
+	 * - Starts with configured chunk size (default 100)
 	 * - Reduces on "block range too large" errors
 	 * - Increases after consecutive successes
 	 *
@@ -136,7 +139,7 @@ export interface EventStream<TEvent extends EventType> {
 	 *   fromBlock: 18000000n,
 	 *   toBlock: 19000000n
 	 * })) {
-	 *   console.log(`Block ${metadata.currentBlock}: ${log.args.value}`);
+	 *   console.log(`Block ${metadata.toBlock}: ${log.args.value}`);
 	 * }
 	 * ```
 	 */

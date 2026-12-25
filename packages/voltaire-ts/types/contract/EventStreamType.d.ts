@@ -5,8 +5,7 @@
  *
  * @module contract/EventStreamType
  */
-import type { EncodeTopicsArgs, EventType } from "../primitives/Abi/event/EventType.js";
-import type { ParametersToObject } from "../primitives/Abi/Parameter.js";
+import type { DecodeLogResult, EncodeTopicsArgs, EventType } from "../primitives/Abi/event/EventType.js";
 import type { AddressType } from "../primitives/Address/AddressType.js";
 import type { BlockNumberType } from "../primitives/BlockNumber/BlockNumberType.js";
 import type { HashType } from "../primitives/Hash/HashType.js";
@@ -19,7 +18,7 @@ export type DecodedEventLog<TEvent extends EventType> = {
     /** Event name */
     eventName: TEvent["name"];
     /** Decoded event arguments (typed from ABI) */
-    args: ParametersToObject<TEvent["inputs"]>;
+    args: DecodeLogResult<TEvent["inputs"]>;
     /** Block number where event was emitted */
     blockNumber: BlockNumberType;
     /** Block hash */
@@ -68,7 +67,10 @@ export interface BackfillOptions extends EventStreamOptions {
  * Options for watch operation
  */
 export interface WatchOptions extends EventStreamOptions {
-    /** Start watching from this block. Default: current block */
+    /**
+     * Last block that is already processed (exclusive). The first events come from
+     * `fromBlock + 1n`. Default: current block
+     */
     fromBlock?: bigint;
 }
 /**
@@ -99,7 +101,7 @@ export interface EventStream<TEvent extends EventType> {
      * Backfill historical events within a block range
      *
      * Uses dynamic chunking to handle large ranges:
-     * - Starts with configured chunk size (default 500)
+     * - Starts with configured chunk size (default 100)
      * - Reduces on "block range too large" errors
      * - Increases after consecutive successes
      *
@@ -112,7 +114,7 @@ export interface EventStream<TEvent extends EventType> {
      *   fromBlock: 18000000n,
      *   toBlock: 19000000n
      * })) {
-     *   console.log(`Block ${metadata.currentBlock}: ${log.args.value}`);
+     *   console.log(`Block ${metadata.toBlock}: ${log.args.value}`);
      * }
      * ```
      */
