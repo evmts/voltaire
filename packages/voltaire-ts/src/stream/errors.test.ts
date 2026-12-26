@@ -36,3 +36,14 @@ describe("stream/errors", () => {
 		expect(reorgErr.trackedDepth).toBe(50n);
 	});
 });
+
+it("reports large block range bounds without losing precision", () => {
+	const rangeErr = new BlockRangeTooLargeError(
+		9007199254740992n,
+		9007199254740993n,
+	);
+
+	expect(rangeErr.message).toBe(
+		"Block range too large: 9007199254740992 to 9007199254740993",
+	);
+});
