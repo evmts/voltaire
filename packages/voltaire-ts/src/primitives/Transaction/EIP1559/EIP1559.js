@@ -46,7 +46,6 @@ export {
 /**
  * Factory function for creating EIP-1559 Transaction instances
  *
- * @type {TransactionEIP1559Constructor}
  * @param {Parameters<TransactionEIP1559Constructor>[0]} tx
  */
 export function TransactionEIP1559(tx) {

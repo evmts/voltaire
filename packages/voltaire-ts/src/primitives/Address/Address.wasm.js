@@ -341,7 +341,7 @@ export function toUppercase(address) {
  * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @since 0.0.0
  * @param {BrandedAddress} address - Address to convert
- * @returns {import('../Uint/index.js').Uint256Type} Uint256 bytes
+ * @returns {import('../Uint/Uint256Type.js').Uint256Type} Branded unsigned integer
  * @throws {never} Never throws
  * @example
  * ```javascript
@@ -355,7 +355,7 @@ export function toU256(address) {
 	for (let i = 0; i < SIZE; i++) {
 		value = (value << 8n) + BigInt(/** @type {number} */ (address[i]));
 	}
-	return /** @type {import('../Uint/index.js').Uint256Type} */ (value);
+	return /** @type {import('../Uint/Uint256Type.js').Uint256Type} */ (value);
 }
 
 /**
