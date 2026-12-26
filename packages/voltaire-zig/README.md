@@ -155,7 +155,7 @@ Result decoders expect canonical ABI output, including padding. Boolean results 
 
 Event decoders take all topics, including the signature, as a slice of 32-byte words and the separate raw data bytes. ERC-20 and ERC-721 share Transfer and Approval signature topics. The number of topics and the position of the value distinguish them.
 
-From the repository root, run `zig test packages/voltaire-zig/src/primitives/Standards/standards.test.zig` for the focused cases. After installing the workspace dependencies, run `node verify/diff/erc.mjs` to compare calldata against ethers. The two SMT models check dynamic tail capacity and array length arithmetic on 32-bit and 64-bit targets.
+From the repository root, run `zig test packages/voltaire-zig/src/primitives/Standards/root.zig` for the focused cases. After installing the workspace dependencies, run `node verify/diff/erc.mjs` to compare calldata against ethers. The two SMT models check dynamic tail capacity and array length arithmetic on 32-bit and 64-bit targets.
 
 ## Build & Test Commands
 
