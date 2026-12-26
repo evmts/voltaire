@@ -137,6 +137,26 @@ pub fn main() !void {
 }
 ```
 
+## Token standards
+
+The `primitives` module exports `ERC20`, `ERC165`, `ERC721` and `ERC1155`. Encoders write calldata into a caller-owned buffer and return only the initialized prefix. Supply a separate buffer from all input slices. Addresses are 20 bytes, matching `Address.bytes`, and integer amounts and token IDs use `u256`.
+
+```zig
+const primitives = @import("primitives");
+
+pub fn transfer(out: []u8, recipient: [20]u8, amount: u256) ![]const u8 {
+    return primitives.ERC20.encodeTransfer(out, recipient, amount);
+}
+```
+
+A transfer needs 68 bytes. Short buffers return `error.BufferTooSmall` before writing. The ERC-721 safe transfer overload takes `null` for the three-argument form and a byte slice, even an empty one, for the four-argument form. ERC-1155 batch calls require equal-length arrays.
+
+Result decoders expect canonical ABI output, including padding. Boolean results require a full zero or one word. An empty ERC-20 transfer result is an error. ERC-721 and ERC-1155 safe transfers return no data. A decoded URI or batch view borrows its input. Read batch elements with `len()` and `get(index)`, which returns null past the end.
+
+Event decoders take all topics, including the signature, as a slice of 32-byte words and the separate raw data bytes. ERC-20 and ERC-721 share Transfer and Approval signature topics. The number of topics and the position of the value distinguish them.
+
+From the repository root, run `zig test packages/voltaire-zig/src/primitives/Standards/standards.test.zig` for the focused cases. After installing the workspace dependencies, run `node verify/diff/erc.mjs` to compare calldata against ethers. The two SMT models check dynamic tail capacity and array length arithmetic on 32-bit and 64-bit targets.
+
 ## Build & Test Commands
 
 Run from the repository root:

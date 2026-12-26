@@ -155,6 +155,10 @@ pub const Withdrawal = @import("Withdrawal/Withdrawal.zig").Withdrawal;
 // Encoding/Decoding
 pub const Hex = @import("Hex/Hex.zig");
 pub const Rlp = @import("Rlp/Rlp.zig");
+pub const ERC20 = @import("Standards/ERC20.zig");
+pub const ERC165 = @import("Standards/ERC165.zig");
+pub const ERC721 = @import("Standards/ERC721.zig");
+pub const ERC1155 = @import("Standards/ERC1155.zig");
 pub const Abi = @import("Abi/Abi.zig");
 pub const AbiEncoding = @import("Abi/abi_encoding.zig");
 pub const Contract = @import("Contract/Contract.zig");
@@ -363,6 +367,7 @@ pub const ForkConfig = @import("ForkConfig/ForkConfig.zig");
 test {
     std.testing.refAllDecls(@This());
 
+    _ = @import("Standards/standards.test.zig");
     _ = @import("Opcode/opcode.zig");
     _ = @import("Opcode/opcode_info.zig");
     _ = @import("Opcode/opcode_synthetic.zig");
