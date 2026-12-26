@@ -131,7 +131,6 @@ packages.sort(
 		a.name.localeCompare(b.name),
 );
 
-const npmAuthToken = (process.env.NODE_AUTH_TOKEN || process.env.NPM_TOKEN || "").trim();
 const hasOidc = Boolean(
 	process.env.ACTIONS_ID_TOKEN_REQUEST_URL &&
 		process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
@@ -139,25 +138,21 @@ const hasOidc = Boolean(
 
 /**
  * Build an isolated npm publish environment.
- * @param {string} [token]
  */
-function buildPublishEnv(token) {
+function buildPublishEnv() {
 	const env = { ...process.env };
 	delete env.NODE_AUTH_TOKEN;
 	delete env.NPM_TOKEN;
 	delete env["npm_config_//registry.npmjs.org/:_authToken"];
 	// Prevent any stale or blank _authToken in user .npmrc from shadowing
-	// GitHub Actions OIDC Trusted Publishing or explicit token auth.
+	// GitHub Actions OIDC Trusted Publishing.
 	env.NPM_CONFIG_USERCONFIG = process.platform === "win32" ? "NUL" : "/dev/null";
-	if (token) {
-		env["npm_config_//registry.npmjs.org/:_authToken"] = token;
-	}
 	return env;
 }
 
 /**
- * Publish a packed tarball using OIDC Trusted Publishing first (when running
- * in GitHub Actions with `id-token: write`), falling back to NPM_TOKEN if set.
+ * Publish a packed tarball using OIDC Trusted Publishing
+ * in GitHub Actions with `id-token: write`.
  * @param {string} name
  * @param {string} version
  * @param {string} tarball
@@ -171,37 +166,19 @@ function publishTarball(name, version, tarball) {
 		"public",
 		"--provenance",
 	];
-	/** @type {Array<{ label: string, env: NodeJS.ProcessEnv }>} */
-	const attempts = [];
-	if (hasOidc) {
-		attempts.push({ label: "OIDC Trusted Publishing", env: buildPublishEnv() });
+	if (!hasOidc) {
+		throw new Error("Publishing requires GitHub Actions with id-token: write.");
 	}
-	if (npmAuthToken) {
-		attempts.push({ label: "NPM_TOKEN", env: buildPublishEnv(npmAuthToken) });
-	}
-	if (attempts.length === 0) {
-		attempts.push({ label: "default npm auth", env: buildPublishEnv() });
-	}
-
-	for (let i = 0; i < attempts.length; i++) {
-		const attempt = attempts[i];
-		say(`Publishing ${name}@${version} via ${attempt.label}...`);
-		const result = spawnSync("npm", args, {
-			cwd: rootDir,
-			stdio: "inherit",
-			env: attempt.env,
-		});
-		if (result.status === 0) return;
-		if (i + 1 < attempts.length) {
-			say(
-				`${attempt.label} failed for ${name}@${version} (exit ${result.status}); retrying with ${attempts[i + 1].label}...`,
-			);
-		} else {
-			throw new Error(
-				`Failed to publish ${name}@${version} via ${attempts.map((a) => a.label).join(" and ")}. ` +
-					"Verify npm Trusted Publishing is linked to evmts/voltaire (.github/workflows/release.yml) or rotate NPM_TOKEN.",
-			);
-		}
+	say(`Publishing ${name}@${version} via OIDC Trusted Publishing...`);
+	const result = spawnSync("npm", args, {
+		cwd: rootDir,
+		stdio: "inherit",
+		env: buildPublishEnv(),
+	});
+	if (result.status !== 0) {
+		throw new Error(
+			`Failed to publish ${name}@${version}. Verify npm trusted publishing for evmts/voltaire release.yml.`,
+		);
 	}
 }
 

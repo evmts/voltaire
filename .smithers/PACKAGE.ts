@@ -78,17 +78,15 @@ const factorySources = S.Filegroup({
 })
 
 const wikiSources = S.Filegroup({
-  cwd: "//",
   srcs: [
-    S.file("//.smithers/coding-project.json"),
-    S.glob("//.smithers/wiki/**"),
+    S.file("coding-project.json"),
+    S.glob("wiki/**"),
     S.file("//scripts/publish-feeds.mjs")
   ]
 })
 
 const mythicalSources = S.Filegroup({
-  cwd: "//",
-  srcs: [S.glob("//.smithers/mythical/**")]
+  srcs: [S.glob("mythical/**")]
 })
 
 const uphillSources = S.Filegroup({
