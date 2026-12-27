@@ -24,7 +24,7 @@ Multicall3 is a smart contract deployed on 70+ EVM chains that aggregates multip
 ```typescript
 import { multicall } from './examples/multicall/index.js';
 import * as S from 'effect/Schema';
-import * as AbiSchema from 'voltaire-effect/primitives/Abi';
+import { Abi as AbiSchema } from 'voltaire-effect/primitives';
 
 const erc20Abi = S.decodeUnknownSync(AbiSchema.fromArray)([
   {

@@ -40,6 +40,7 @@ export class Console {
 		const saved = localStorage.getItem("voltaire-console-filter");
 		if (saved && ["all", "log", "error", "warn", "info"].includes(saved)) {
 			this.activeFilter = saved as FilterLevel;
+			this.virtualConsole.setFilter(this.activeFilter);
 		}
 	}
 
@@ -170,6 +171,13 @@ export class Console {
 		this.updateFilterOptions();
 	}
 
+	getOutput(): string {
+		return this.virtualConsole
+			.getEntries()
+			.map((entry) => entry.message)
+			.join("\n");
+	}
+
 	private copyAll(): void {
 		const entries = this.virtualConsole.getEntries();
 		const allText = entries
@@ -216,7 +224,11 @@ export class Console {
 		if (value === null) return "null";
 		if (value === undefined) return "undefined";
 		if (typeof value === "string") return value;
-		if (typeof value === "number" || typeof value === "boolean")
+		if (
+			typeof value === "number" ||
+			typeof value === "boolean" ||
+			typeof value === "bigint"
+		)
 			return String(value);
 		if (value instanceof Uint8Array) {
 			return `Uint8Array(${value.length}) [${Array.from(value.slice(0, 32))
@@ -229,8 +241,7 @@ export class Console {
 		try {
 			return JSON.stringify(
 				value,
-				(_key, nested) =>
-					typeof nested === "bigint" ? `${nested}n` : nested,
+				(_key, item) => (typeof item === "bigint" ? `${item}n` : item),
 				2,
 			);
 		} catch {

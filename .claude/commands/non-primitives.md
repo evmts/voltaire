@@ -480,7 +480,7 @@
   import { foo } from "./foo.js";  // ✅ Always .js even
   for .ts files
 
-  Pitfall 5: Zig ArrayList Syntax (0.15.1)
+  Pitfall 5: Zig ArrayList Syntax (0.17.1)
 
   Problem:
   var list = std.ArrayList(T).init(allocator); // Old
@@ -489,7 +489,7 @@
   list.append(item);                            // Wrong!
 
   Solution:
-  var list = std.ArrayList(T){};  // ✅ 0.15.1 syntax
+  var list: std.ArrayList(T) = .empty;
   defer list.deinit(allocator);   // ✅ Pass allocator
   try list.append(allocator, item); // ✅ Pass allocator
 
@@ -592,7 +592,7 @@
   Zig Resources
 
   - Documentation:
-  https://ziglang.org/documentation/0.15.1/
+  Run `zig std` with Zig 0.17.1.
   - Existing Zig: Look at src/primitives/*/\*.zig files
   for patterns
   - Root modules: src/primitives/root.zig,

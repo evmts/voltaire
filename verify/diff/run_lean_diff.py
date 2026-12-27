@@ -56,6 +56,9 @@ ANCHORS: Sequence[Tuple[str, str]] = (
     ("HEX_DEC 0xDeAd", "OK dead"),
     ("HEX_DEC 0xabc", "ERR"),
     ("ADDR_FROMABI 01" + "00" * 31, "ERR"),
+    ("SIG_CHECK 1 0", "0 1"),  # Zero is below the bound but invalid.
+    ("SIG_CHECK 0 1", "0 1"),  # An invalid r does not change the s bound.
+    ("SIG_CHECK 1 1", "1 1"),
     ("SIG_CHECK 1 %x" % HALF_N, "1 1"),
     ("SIG_CHECK 1 %x" % (HALF_N + 1), "0 0"),
     ("SIG_NORM %x 1b" % (N - 1), "1 1c"),

@@ -559,11 +559,11 @@ Everything else
 - **Build commands:** See `src/content/docs/zig/getting-started.mdx`
 - **Code style:** See `src/content/docs/zig/contributing.mdx`
 - **No build required:** Dev server hot-reloads MDX changes
-- **Zig version:** 0.15.1 (important for API references)
+- **Zig version:** 0.17.1 (important for API references)
 
 ## Resources
 
-- [Zig 0.15.1 Docs](https://ziglang.org/documentation/0.15.1/)
+- Zig 0.17.1 standard library reference (`zig std`)
 - [Ethereum Yellow Paper](https://ethereum.github.io/yellowpaper/paper.pdf)
 - [EIP Repository](https://eips.ethereum.org/)
 - [Starlight MDX Guide](https://starlight.astro.build/guides/authoring-content/)
