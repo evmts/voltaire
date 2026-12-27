@@ -1,0 +1,14 @@
+{
+  "version":1,
+  "forms":{
+    "method": {"fields":{"name":"word"},"key":"name","emit":{"import":"const eth_$name = @import(\"$name/eth_$name.zig\");\n","payload":"    eth_$name: struct {\n        params: eth_$name.Params,\n        result: eth_$name.Result,\n    },\n","dispatch":"            .eth_$name => eth_$name.method,\n","lookup":"            .{ \"eth_$name\", .eth_$name },\n"}},
+    "alias": {"fields":{"public":"id","name":"ref:method"},"key":"public","emit":"pub const $public = eth_$name;\n"}
+  },
+  "regions":[
+    {"form":"method","source":"vibelang-zig/eth.vzig","file":"packages/voltaire-zig/src/jsonrpc/eth/methods.zig","start":4,"lines":40,"view":"import"},
+    {"form":"alias","source":"vibelang-zig/aliases.vzig","file":"packages/voltaire-zig/src/jsonrpc/eth/methods.zig","start":45,"lines":40},
+    {"form":"method","source":"vibelang-zig/eth.vzig","file":"packages/voltaire-zig/src/jsonrpc/eth/methods.zig","start":89,"lines":160,"view":"payload"},
+    {"form":"method","source":"vibelang-zig/eth.vzig","file":"packages/voltaire-zig/src/jsonrpc/eth/methods.zig","start":253,"lines":40,"view":"dispatch"},
+    {"form":"method","source":"vibelang-zig/eth.vzig","file":"packages/voltaire-zig/src/jsonrpc/eth/methods.zig","start":299,"lines":40,"view":"lookup"}
+  ]
+}
