@@ -1,12 +1,45 @@
 import type * as Monaco from "monaco-editor";
+import type { ApiMode } from "./ApiModeToggle.js";
 import type { FileNode } from "./FileTree.js";
 
 export interface Tab {
 	path: string;
 	name: string;
+	/** Unedited file as shown in the current API mode */
 	content: string;
+	/** Unedited file before API mode changes */
+	original: string;
+	/** User's source before API mode changes */
+	source: string;
 	isDirty: boolean;
 	model: Monaco.editor.ITextModel;
+}
+
+type SourceTransform = (source: string, mode: ApiMode) => string;
+
+/** Undo only import lines the mode actually rewrote, even if imports moved. */
+function restoreSource(
+	source: string,
+	edited: string,
+	mode: ApiMode,
+	transform: SourceTransform,
+): string {
+	if (mode === "regular") return edited;
+	if (mode === "swift" || mode === "zig") return source;
+
+	// Matching by ordinal would change explicit WASM imports after a deletion.
+	const originals = new Map<string, string[]>();
+	for (const line of source.split("\n")) {
+		const shown = transform(line, mode);
+		if (shown === line) continue;
+		const matches = originals.get(shown) ?? [];
+		matches.push(line);
+		originals.set(shown, matches);
+	}
+	return edited
+		.split("\n")
+		.map((line) => originals.get(line)?.shift() ?? line)
+		.join("\n");
 }
 
 export class EditorTabs {
@@ -16,17 +49,21 @@ export class EditorTabs {
 	private monaco: typeof Monaco;
 	private editor: Monaco.editor.IStandaloneCodeEditor;
 	private onTabChange?: (tab: Tab | null) => void;
+	private transformSource: SourceTransform;
+	private apiMode: ApiMode = "regular";
 
 	constructor(
 		container: HTMLElement,
 		monaco: typeof Monaco,
 		editor: Monaco.editor.IStandaloneCodeEditor,
 		onTabChange?: (tab: Tab | null) => void,
+		transformSource: SourceTransform = (source) => source,
 	) {
 		this.container = container;
 		this.monaco = monaco;
 		this.editor = editor;
 		this.onTabChange = onTabChange;
+		this.transformSource = transformSource;
 		this.render();
 		this.setupKeyboardShortcuts();
 	}
@@ -57,12 +94,9 @@ export class EditorTabs {
 		}
 
 		// Create Monaco model for this file
+		const content = this.transformSource(file.content, this.apiMode);
 		const uri = this.monaco.Uri.parse(`file:///${file.path}`);
-		const model = this.monaco.editor.createModel(
-			file.content,
-			"typescript",
-			uri,
-		);
+		const model = this.monaco.editor.createModel(content, "typescript", uri);
 
 		// Listen for content changes
 		model.onDidChangeContent(() => {
@@ -77,7 +111,9 @@ export class EditorTabs {
 		const newTab: Tab = {
 			path: file.path,
 			name: file.name,
-			content: file.content,
+			content,
+			original: file.content,
+			source: file.content,
 			isDirty: false,
 			model,
 		};
@@ -124,7 +160,10 @@ export class EditorTabs {
 				this.onTabChange(null);
 			}
 		} else {
-			if (this.activeTabIndex >= this.tabs.length) {
+			if (index < this.activeTabIndex) {
+				// Tabs after the closed one shift left
+				this.activeTabIndex--;
+			} else if (this.activeTabIndex >= this.tabs.length) {
 				this.activeTabIndex = this.tabs.length - 1;
 			}
 			this.switchToTab(this.activeTabIndex);
@@ -225,6 +264,33 @@ export class EditorTabs {
 
 	getAllTabs(): Tab[] {
 		return this.tabs;
+	}
+
+	/** Show every open tab in the given API mode, keeping user edits */
+	setApiMode(mode: ApiMode): void {
+		const previousMode = this.apiMode;
+		if (mode === previousMode) return;
+		this.apiMode = mode;
+		// One-way previews cannot be translated back to TypeScript.
+		this.editor.updateOptions({ readOnly: mode === "swift" || mode === "zig" });
+
+		for (const tab of this.tabs) {
+			const value = tab.model.getValue();
+			if (value !== this.transformSource(tab.source, previousMode)) {
+				tab.source = restoreSource(
+					tab.source,
+					value,
+					previousMode,
+					this.transformSource,
+				);
+			}
+
+			tab.content = this.transformSource(tab.original, mode);
+			const next = this.transformSource(tab.source, mode);
+			if (next !== value) tab.model.setValue(next);
+			tab.isDirty = tab.source !== tab.original;
+		}
+		this.render();
 	}
 
 	switchToTabByIndex(index: number): void {

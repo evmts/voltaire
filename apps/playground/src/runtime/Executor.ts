@@ -43,7 +43,7 @@ export class Executor {
 
 			// Preload Voltaire WASM (idempotent)
 			try {
-				await loadWasm("/wasm/primitives.wasm");
+				await loadWasm(`${import.meta.env.BASE_URL}wasm/primitives.wasm`);
 			} catch {
 				// WASM may not be available in all environments
 			}

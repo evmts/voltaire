@@ -99,7 +99,7 @@ const fileTree: FileNode[] = [
 
 // State
 let currentFile: FileNode | null = null;
-let restoreConsole: (() => void) | null = null;
+let running = false;
 let settingsPanelOpen = false;
 let currentApiMode: ApiMode = "regular";
 let apiModeToggle: ApiModeToggle | null = null;
@@ -151,25 +151,22 @@ function handleFileSelect(file: FileNode): void {
 	// Update URL for deep linking
 	updateUrlWithExample(file.path);
 
-	// Transform content based on current API mode
-	const transformedContent = transformImportsForMode(
-		file.content,
-		currentApiMode,
-	);
-
 	// Use EditorTabs if available, fallback to old behavior
 	if (editorTabs) {
-		// Create a modified file object with transformed content
-		const transformedFile = { ...file, content: transformedContent };
-		editorTabs.openFile(transformedFile);
+		// EditorTabs applies the current API mode to the file's source
+		editorTabs.openFile(file);
 
 		// Store original content for diff view
-		if (diffView) {
-			diffView.storeOriginalContent(file.path, file.content);
+		const openedTab = editorTabs.getActiveTab();
+		if (diffView && openedTab) {
+			diffView.storeOriginalContent(openedTab.path, openedTab.content);
 		}
 	} else {
 		// Fallback: Load file with AutoSave (will restore from LocalStorage if available)
-		autoSave.loadFile(file.path, transformedContent);
+		autoSave.loadFile(
+			file.path,
+			transformImportsForMode(file.content, currentApiMode),
+		);
 	}
 
 	// Update breadcrumbs
@@ -183,9 +180,9 @@ function handleFileSelect(file: FileNode): void {
 
 	const runButton = document.getElementById("run-button") as HTMLButtonElement;
 	// Only enable run button if mode is supported
-	runButton.disabled = isUnsupportedMode(currentApiMode);
+	runButton.disabled = running || isUnsupportedMode(currentApiMode);
 
-	consoleComponent.clear();
+	if (!running) consoleComponent.clear();
 }
 
 // Transform import paths based on API mode
@@ -249,20 +246,16 @@ function transformImportsForMode(code: string, mode: ApiMode): string {
 
 // Update editor content for current mode
 function updateEditorForMode(): void {
-	if (!currentFile?.content) return;
-
-	const transformedCode = transformImportsForMode(
-		currentFile.content,
-		currentApiMode,
-	);
-
 	if (editorTabs) {
-		const activeTab = editorTabs.getActiveTab();
-		if (activeTab) {
-			activeTab.model.setValue(transformedCode);
+		// Re-render every open tab so inactive tabs match the toggle too
+		editorTabs.setApiMode(currentApiMode);
+		for (const tab of editorTabs.getAllTabs()) {
+			diffView?.storeOriginalContent(tab.path, tab.content);
 		}
-	} else {
-		editor.setValue(transformedCode);
+	} else if (currentFile?.content) {
+		editor.setValue(
+			transformImportsForMode(currentFile.content, currentApiMode),
+		);
 	}
 }
 
@@ -315,7 +308,7 @@ function handleApiModeChange(mode: ApiMode): void {
 		runButton.classList.remove("native-disabled");
 		delete runButton.dataset.tooltip;
 		if (currentFile) {
-			runButton.disabled = false;
+			runButton.disabled = running;
 		}
 
 		// Remove unsupported mode banner
@@ -330,8 +323,9 @@ function handleApiModeChange(mode: ApiMode): void {
 
 // Run button handler
 async function handleRun(): Promise<void> {
-	if (!currentFile) return;
-	if (isUnsupportedMode(currentApiMode)) return;
+	if (!currentFile || running || isUnsupportedMode(currentApiMode)) return;
+	running = true;
+	const filePath = currentFile.path;
 
 	const runButton = document.getElementById("run-button") as HTMLButtonElement;
 	runButton.disabled = true;
@@ -339,46 +333,38 @@ async function handleRun(): Promise<void> {
 
 	consoleComponent.clear();
 
-	// Restore previous console capture if exists
-	if (restoreConsole) {
-		restoreConsole();
-	}
-
-	// Capture console output
-	restoreConsole = consoleComponent.captureConsole();
-
+	const restoreConsole = consoleComponent.captureConsole();
 	const startTime = performance.now();
-	// Get code from active tab if available, fallback to editor
 	const code =
-		editorTabs?.getActiveTab()?.model.getValue() || editor.getValue();
-	let output = "";
-
-	// Capture output for history
-	const consoleContainer =
-		document.getElementById("console-content") ?? document.body;
-	const observer = new MutationObserver(() => {
-		output = consoleContainer.textContent || "";
-	});
-	observer.observe(consoleContainer, { childList: true, subtree: true });
+		editorTabs?.getActiveTab()?.model.getValue() ?? editor.getValue();
 
 	try {
-		await executor.execute(code);
-	} catch (_error) {
-		// Error already logged to console by executor
+		const result = await executor.execute(code);
+		if (!result.success) {
+			consoleComponent.log(
+				result.error?.message ?? "Execution failed",
+				"error",
+			);
+		}
+	} catch (error) {
+		consoleComponent.log(
+			error instanceof Error ? error.message : String(error),
+			"error",
+		);
 	} finally {
+		restoreConsole();
+		running = false;
 		const duration = performance.now() - startTime;
-		observer.disconnect();
-
 		// Save to history
 		history.addEntry({
 			timestamp: Date.now(),
 			code,
-			output,
+			output: consoleComponent.getOutput(),
 			duration,
-			filePath: currentFile.path,
+			filePath,
 		});
 
-		runButton.disabled = false;
+		runButton.disabled = !currentFile || isUnsupportedMode(currentApiMode);
 		runButton.textContent = "Run";
 	}
 }
@@ -455,6 +441,13 @@ async function init(): Promise<void> {
 		editorInstance,
 		(tab) => {
 			// Tab change callback
+			currentFile = tab ? findFileByPath(fileTree, tab.path) : null;
+			if (!tab) {
+				const runButton = document.getElementById(
+					"run-button",
+				) as HTMLButtonElement;
+				runButton.disabled = true;
+			}
 			if (diffView) {
 				diffView.onTabChange(tab);
 			}
@@ -462,9 +455,11 @@ async function init(): Promise<void> {
 
 			// Update breadcrumbs
 			if (tab) {
+				updateUrlWithExample(tab.path);
 				breadcrumbs.update(tab.path);
 			}
 		},
+		transformImportsForMode,
 	);
 
 	// Initialize DiffView
