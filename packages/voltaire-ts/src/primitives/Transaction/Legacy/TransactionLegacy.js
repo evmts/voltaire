@@ -68,7 +68,6 @@ export {
 /**
  * Factory function for creating Legacy Transaction instances
  *
- * @type {TransactionLegacyConstructor}
  * @param {Parameters<TransactionLegacyConstructor>[0]} tx
  */
 export function TransactionLegacy(tx) {

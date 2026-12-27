@@ -326,7 +326,7 @@
       "summary": "Daily Zig/TS hardfork, post-quantum crypto, ERC standards parity, and docs/llms.txt freshness audit.",
       "featured": true,
       "kind": "ts",
-      "path": ".smithers/flows/hardfork-parity/flow.ts",
+      "path": ".smithers/workflows/hardfork-parity.ts",
       "capabilities": [
         "sandbox:job"
       ],
@@ -537,7 +537,7 @@
       "summary": "Daily repository gardening across Zig/TS tests, docs/home/wiki parity, and Uphill Lighthouse gates.",
       "featured": false,
       "kind": "ts",
-      "path": ".smithers/flows/gardening/flow.ts",
+      "path": ".smithers/workflows/gardening.ts",
       "capabilities": [
         "sandbox:job"
       ],

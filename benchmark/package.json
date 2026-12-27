@@ -8,12 +8,12 @@
 		"bench:size": "node size.js"
 	},
 	"dependencies": {
-		"viem": "^2.43.5",
+		"viem": "^2.58.14",
 		"voltaire": "*"
 	},
 	"devDependencies": {
-		"esbuild": "^0.24.2",
+		"esbuild": "^0.28.2",
 		"mitata": "^1.0.34",
-		"tsx": "^4.19.0"
+		"tsx": "^4.23.16"
 	}
 }

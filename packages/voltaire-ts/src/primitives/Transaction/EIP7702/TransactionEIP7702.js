@@ -50,7 +50,6 @@ export {
 /**
  * Factory function for creating EIP-7702 Transaction instances
  *
- * @type {TransactionEIP7702Constructor}
  * @param {Parameters<TransactionEIP7702Constructor>[0]} tx
  */
 export function TransactionEIP7702(tx) {
