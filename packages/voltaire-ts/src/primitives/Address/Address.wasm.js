@@ -34,7 +34,6 @@ import {
 
 /**
  * @typedef {import('./AddressType.js').AddressType} BrandedAddress
- * @typedef {import('./AddressClass.js').AddressConstructor} AddressConstructor
  */
 
 // ============================================================================
@@ -94,16 +93,17 @@ export function fromHex(hex) {
 		const bytes = loader.addressFromHex(hex);
 		return /** @type {BrandedAddress} */ (bytes);
 	} catch (e) {
-		if (e.message.includes("Invalid hex")) {
+		const err = e instanceof Error ? e : undefined;
+		if (err?.message.includes("Invalid hex")) {
 			throw new InvalidHexStringError("Invalid hex string", {
 				value: hex,
-				cause: e,
+				cause: err,
 			});
 		}
-		if (e.message.includes("Invalid length")) {
+		if (err?.message.includes("Invalid length")) {
 			throw new InvalidHexFormatError("Invalid hex format for address", {
 				value: hex,
-				cause: e,
+				cause: err,
 			});
 		}
 		throw e;
@@ -165,33 +165,57 @@ export function fromNumber(value) {
  *
  * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @since 0.0.0
- * @param {bigint} x - X coordinate
- * @param {bigint} y - Y coordinate
+ * @param {bigint | Uint8Array} xOrPublicKey - X coordinate or 64-byte uncompressed public key (without 0x04 prefix)
+ * @param {bigint} [y] - Y coordinate (required when first argument is bigint)
  * @returns {BrandedAddress} Address bytes
- * @throws {never} Never throws
+ * @throws {InvalidAddressLengthError} If Uint8Array public key is not 64 bytes
+ * @throws {InvalidValueError} If x is bigint without bigint y
  * @example
  * ```javascript
  * import * as Address from './primitives/Address/Address.wasm.js';
  * const addr = Address.fromPublicKey(xCoord, yCoord);
  * ```
  */
-export function fromPublicKey(x, y) {
-	// Encode uncompressed public key (0x04 + x + y)
-	const pubkey = new Uint8Array(65);
-	pubkey[0] = 0x04;
+export function fromPublicKey(xOrPublicKey, y) {
+	/** @type {Uint8Array} */
+	let pubkey;
+	if (xOrPublicKey instanceof Uint8Array) {
+		if (xOrPublicKey.length !== 64) {
+			throw new InvalidAddressLengthError(
+				`Invalid public key length: expected 64 bytes, got ${xOrPublicKey.length}`,
+				{
+					value: xOrPublicKey.length,
+					expected: "64 bytes",
+				},
+			);
+		}
+		pubkey = xOrPublicKey;
+	} else {
+		if (typeof y !== "bigint") {
+			throw new InvalidValueError(
+				"When x is bigint, y coordinate must also be provided as bigint",
+				{
+					value: typeof y,
+					expected: "bigint",
+				},
+			);
+		}
+		// Encode public key as 64 bytes (x || y, no 0x04 prefix per Yellow Paper)
+		pubkey = new Uint8Array(64);
 
-	// Write x coordinate (32 bytes, big-endian)
-	let tempX = x;
-	for (let i = 32; i >= 1; i--) {
-		pubkey[i] = Number(tempX & 0xffn);
-		tempX >>= 8n;
-	}
+		// Write x coordinate (32 bytes, big-endian)
+		let tempX = xOrPublicKey;
+		for (let i = 31; i >= 0; i--) {
+			pubkey[i] = Number(tempX & 0xffn);
+			tempX >>= 8n;
+		}
 
-	// Write y coordinate (32 bytes, big-endian)
-	let tempY = y;
-	for (let i = 64; i >= 33; i--) {
-		pubkey[i] = Number(tempY & 0xffn);
-		tempY >>= 8n;
+		// Write y coordinate (32 bytes, big-endian)
+		let tempY = y;
+		for (let i = 63; i >= 32; i--) {
+			pubkey[i] = Number(tempY & 0xffn);
+			tempY >>= 8n;
+		}
 	}
 
 	// Hash and take last 20 bytes
@@ -256,7 +280,7 @@ export function toHex(address) {
  * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @since 0.0.0
  * @param {BrandedAddress} address - Address to convert
- * @returns {import('./ChecksumAddress.js').ChecksumAddress} Checksummed hex string
+ * @returns {import('./ChecksumAddress.js').Checksummed} Checksummed hex string
  * @throws {never} Never throws
  * @example
  * ```javascript
@@ -266,7 +290,7 @@ export function toHex(address) {
  * ```
  */
 export function toChecksummed(address) {
-	return /** @type {import('./ChecksumAddress.js').ChecksumAddress} */ (
+	return /** @type {import('./ChecksumAddress.js').Checksummed} */ (
 		loader.addressToChecksumHex(address)
 	);
 }
@@ -277,7 +301,7 @@ export function toChecksummed(address) {
  * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @since 0.0.0
  * @param {BrandedAddress} address - Address to convert
- * @returns {import('./LowercaseAddress.js').LowercaseAddress} Lowercase hex string
+ * @returns {import('./LowercaseAddress.js').Lowercase} Lowercase hex string
  * @throws {never} Never throws
  * @example
  * ```javascript
@@ -286,7 +310,7 @@ export function toChecksummed(address) {
  * ```
  */
 export function toLowercase(address) {
-	return /** @type {import('./LowercaseAddress.js').LowercaseAddress} */ (
+	return /** @type {import('./LowercaseAddress.js').Lowercase} */ (
 		loader.addressToHex(address)
 	);
 }
@@ -297,7 +321,7 @@ export function toLowercase(address) {
  * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @since 0.0.0
  * @param {BrandedAddress} address - Address to convert
- * @returns {import('./UppercaseAddress.js').UppercaseAddress} Uppercase hex string
+ * @returns {import('./UppercaseAddress.js').Uppercase} Uppercase hex string
  * @throws {never} Never throws
  * @example
  * ```javascript
@@ -306,7 +330,7 @@ export function toLowercase(address) {
  * ```
  */
 export function toUppercase(address) {
-	return /** @type {import('./UppercaseAddress.js').UppercaseAddress} */ (
+	return /** @type {import('./UppercaseAddress.js').Uppercase} */ (
 		loader.addressToHex(address).toUpperCase()
 	);
 }
@@ -329,9 +353,9 @@ export function toU256(address) {
 	// Convert 20-byte address to bigint (unsigned 160-bit)
 	let value = 0n;
 	for (let i = 0; i < SIZE; i++) {
-		value = (value << 8n) + BigInt(address[i]);
+		value = (value << 8n) + BigInt(/** @type {number} */ (address[i]));
 	}
-	return value;
+	return /** @type {import('../Uint/index.js').Uint256Type} */ (value);
 }
 
 /**
@@ -387,7 +411,7 @@ export function toShortHex(address, sliceLength = 4, endLength = sliceLength) {
  * equivalent to toChecksummed(address).
  *
  * @param {BrandedAddress} address - Address to format
- * @returns {import('./ChecksumAddress.js').ChecksumAddress} Checksummed hex string
+ * @returns {import('./ChecksumAddress.js').Checksummed} Checksummed hex string
  */
 export function format(address) {
 	return toChecksummed(address);
@@ -512,8 +536,10 @@ export function is(value) {
  */
 export function compare(a, b) {
 	for (let i = 0; i < SIZE; i++) {
-		if (a[i] < b[i]) return -1;
-		if (a[i] > b[i]) return 1;
+		const ai = /** @type {number} */ (a[i]);
+		const bi = /** @type {number} */ (b[i]);
+		if (ai < bi) return -1;
+		if (ai > bi) return 1;
 	}
 	return 0;
 }
@@ -635,7 +661,6 @@ export function zero() {
  *
  * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @since 0.0.0
- * @type {AddressConstructor}
  * @param {number | bigint | string | Uint8Array} value - Value to convert
  * @returns {BrandedAddress} Address instance
  * @throws {Error} If value format is invalid
@@ -650,18 +675,28 @@ export function Address(value) {
 }
 
 // Alias for Address()
+/** @param {number | bigint | string | Uint8Array} value */
 Address.from = (value) => from(value);
 
+/** @param {string} value */
 Address.fromBase64 = (value) => Uint8Array.fromBase64(value);
 
+/** @param {string} value */
 Address.fromHex = (value) => fromHex(value);
 
+/** @param {Uint8Array} value */
 Address.fromBytes = (value) => fromBytes(value);
 
+/** @param {number | bigint} value */
 Address.fromNumber = (value) => fromNumber(value);
 
+/**
+ * @param {bigint | Uint8Array} x
+ * @param {bigint} [y]
+ */
 Address.fromPublicKey = (x, y) => fromPublicKey(x, y);
 
+/** @param {Uint8Array} value */
 Address.fromAbiEncoded = (value) => fromAbiEncoded(value);
 
 // Static utility methods

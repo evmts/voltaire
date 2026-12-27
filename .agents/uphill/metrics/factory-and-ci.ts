@@ -106,6 +106,12 @@ function emit(metric: string, item: string, ok: boolean, note?: string): void {
     "scripts/smthrs",
     "scripts/smthrs-auth.mjs",
   ];
+  const wfDir = join(root, ".github/workflows");
+  if (existsSync(wfDir)) {
+    for (const f of readdirSync(wfDir).sort()) {
+      if (f.endsWith(".yml") || f.endsWith(".yaml")) checkFiles.push(`.github/workflows/${f}`);
+    }
+  }
   for (const rel of checkFiles) {
     const full = join(root, rel);
     if (!existsSync(full)) continue;
@@ -194,12 +200,31 @@ function emit(metric: string, item: string, ok: boolean, note?: string): void {
       const problems: string[] = [];
       if (data.schemaVersion !== 1) problems.push("expected schemaVersion 1");
       if (epics.length < 5) problems.push(`only ${epics.length} epics`);
+      const depMap = new Map(epics.map((e) => [e.id, e.dependsOn ?? []]));
       for (const epic of epics) {
         for (const dep of epic.dependsOn ?? []) {
           if (!ids.has(dep)) problems.push(`${epic.id} unknown dep ${dep}`);
         }
         for (const p of epic.paths ?? []) {
           if (!existsSync(join(root, p))) problems.push(`${epic.id} missing path ${p}`);
+        }
+      }
+      // Verify epic dependency graph is acyclic (DFS 3-color check)
+      const color = new Map<string, number>();
+      const hasCycle = (node: string): boolean => {
+        color.set(node, 1);
+        for (const dep of depMap.get(node) ?? []) {
+          if (!ids.has(dep)) continue;
+          const st = color.get(dep) ?? 0;
+          if (st === 1 || (st === 0 && hasCycle(dep))) return true;
+        }
+        color.set(node, 2);
+        return false;
+      };
+      for (const epic of epics) {
+        if ((color.get(epic.id) ?? 0) === 0 && hasCycle(epic.id)) {
+          problems.push(`cyclic dependsOn involving ${epic.id}`);
+          break;
         }
       }
       emit("mythical-integrity", "epics-ledger", problems.length === 0, problems.slice(0, 3).join("; "));

@@ -51,7 +51,7 @@ fn benchEstimateGasForData(allocator: std.mem.Allocator) void {
 
 pub fn main(init: std.process.Init) !void {
     const stdout = std.Io.File.stdout();
-    var bench = zbench.Benchmark.init(std.heap.page_allocator, .{});
+    var bench = zbench.Benchmark.init(init.gpa, .{});
     defer bench.deinit();
 
     try bench.add("Abi.computeSelector", benchComputeSelector, .{});

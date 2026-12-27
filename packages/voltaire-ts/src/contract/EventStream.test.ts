@@ -282,15 +282,17 @@ describe("EventStream.backfill", () => {
 		});
 
 		const results: unknown[] = [];
-		await expect(async () => {
-			for await (const result of stream.backfill({
-				fromBlock: 0n,
-				toBlock: 10000n,
-				signal: controller.signal,
-			})) {
-				results.push(result);
-			}
-		}).rejects.toThrow(EventStreamAbortedError);
+		await expect(
+			(async () => {
+				for await (const result of stream.backfill({
+					fromBlock: 0n,
+					toBlock: 10000n,
+					signal: controller.signal,
+				})) {
+					results.push(result);
+				}
+			})(),
+		).rejects.toThrow(EventStreamAbortedError);
 	});
 });
 
@@ -395,13 +397,15 @@ describe("EventStream.watch", () => {
 			event: transferEvent,
 		});
 
-		await expect(async () => {
-			for await (const _result of stream.watch({
-				signal: controller.signal,
-			})) {
-				// Should not reach here
-			}
-		}).rejects.toThrow(EventStreamAbortedError);
+		await expect(
+			(async () => {
+				for await (const _result of stream.watch({
+					signal: controller.signal,
+				})) {
+					// Should not reach here
+				}
+			})(),
+		).rejects.toThrow(EventStreamAbortedError);
 	});
 });
 
@@ -460,15 +464,17 @@ describe("Error handling", () => {
 			event: transferEvent,
 		});
 
-		await expect(async () => {
-			for await (const _result of stream.backfill({
-				fromBlock: 0n,
-				toBlock: 1000n,
-				signal: controller.signal,
-			})) {
-				// consume
-			}
-		}).rejects.toThrow();
+		await expect(
+			(async () => {
+				for await (const _result of stream.backfill({
+					fromBlock: 0n,
+					toBlock: 1000n,
+					signal: controller.signal,
+				})) {
+					// consume
+				}
+			})(),
+		).rejects.toThrow();
 
 		expect(callCount).toBe(1);
 	});
@@ -549,3 +555,87 @@ describe("Edge cases", () => {
 		expect(results.length).toBe(3);
 	});
 });
+
+it("sends the raw UTF-8 string digest in an indexed log filter", async () => {
+	let filter: unknown;
+	const provider = createMockProvider({
+		eth_getLogs: (params) => {
+			filter = params[0];
+			return [];
+		},
+	});
+	const stream = EventStream({
+		provider,
+		address: testAddress,
+		event: {
+			name: "Message",
+			type: "event",
+			anonymous: true,
+			inputs: [{ name: "text", type: "string", indexed: true }],
+		},
+		filter: { text: "abc" },
+	});
+	await stream.backfill({ fromBlock: 1n, toBlock: 1n }).next();
+	expect(filter).toMatchObject({
+		topics: [
+			"0x4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45",
+		],
+	});
+});
+
+for (const mode of ["backfill", "watch"] as const) {
+	it(`${mode} splits rejected ranges and delivers every block exactly once`, async () => {
+		const provider = createMockProvider({
+			eth_blockNumber: () => "0x6e",
+			eth_getLogs: ([bounds]) => {
+				const range = bounds as { fromBlock: string; toBlock: string };
+				const count = Number(range.toBlock) - Number(range.fromBlock) + 1;
+				if (count > 2) throw new Error("block range too large");
+				return Array.from({ length: count }, (_, i) =>
+					createMockLog(Number(range.fromBlock) + i),
+				);
+			},
+		});
+		const stream = EventStream({
+			provider,
+			address: testAddress,
+			event: transferEvent,
+		});
+		const results = [];
+		const options = { chunkSize: 100, minChunkSize: 1 };
+		const source =
+			mode === "watch"
+				? stream.watch({ ...options, fromBlock: 100n })
+				: stream.backfill({ ...options, fromBlock: 101n, toBlock: 110n });
+		for await (const { log } of source) {
+			results.push(log.blockNumber);
+			if (results.length === 10) break;
+		}
+		expect(results).toEqual(
+			Array.from({ length: 10 }, (_, i) => BigInt(101 + i)),
+		);
+	});
+
+	it(`${mode} propagates the original error at the minimum range`, async () => {
+		const limit = new Error("block range too large");
+		let requests = 0;
+		const provider = createMockProvider({
+			eth_blockNumber: () => "0x65",
+			eth_getLogs: () => {
+				if (++requests > 1) throw new Error("repeated minimum range");
+				throw limit;
+			},
+		});
+		const stream = EventStream({
+			provider,
+			address: testAddress,
+			event: transferEvent,
+		});
+		const source =
+			mode === "watch"
+				? stream.watch({ fromBlock: 100n })
+				: stream.backfill({ fromBlock: 101n, toBlock: 101n });
+		await expect(source.next()).rejects.toBe(limit);
+		expect(requests).toBe(1);
+	});
+}

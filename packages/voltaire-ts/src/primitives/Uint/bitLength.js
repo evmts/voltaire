@@ -3,7 +3,7 @@
  *
  * @see https://voltaire.tevm.sh/primitives/uint for Uint documentation
  * @since 0.0.0
- * @param {import('./BrandedUint.js').BrandedUint} uint - Value to check
+ * @param {import('./Uint256Type.js').Uint256Type} uint - Value to check
  * @returns {number} Number of bits (0-256)
  * @throws {never}
  * @example

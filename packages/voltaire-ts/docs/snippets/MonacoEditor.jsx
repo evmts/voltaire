@@ -332,15 +332,16 @@ export const MonacoEditor = ({
 			>
 				<button
 					id="run-button"
+					type="button"
 					style={{
 						flex: 1,
-						padding: "0.75rem 1.5rem",
-						background: "linear-gradient(135deg, #E6A23C 0%, #A0522D 100%)",
+						padding: "0.75rem clamp(0.75rem, 4vw, 1.5rem)",
+						background: "linear-gradient(135deg, #984B13 0%, #75391C 100%)",
 						color: "white",
 						border: "none",
 						fontWeight: "600",
 						cursor: "pointer",
-						transition: "all 0.15s ease",
+						transition: "background-color 0.15s ease",
 						fontSize: "0.95rem",
 					}}
 				>
@@ -348,15 +349,16 @@ export const MonacoEditor = ({
 				</button>
 				<button
 					id="clear-console-button"
+					type="button"
 					style={{
 						flex: "0 0 auto",
-						padding: "0.75rem 1.5rem",
+						padding: "0.75rem clamp(0.75rem, 4vw, 1.5rem)",
 						background: "transparent",
 						color: "#999",
 						border: "none",
 						borderLeft: "1px solid rgba(255, 255, 255, 0.1)",
 						cursor: "pointer",
-						transition: "all 0.15s ease",
+						transition: "background-color 0.15s ease",
 						fontSize: "0.95rem",
 					}}
 				>
@@ -365,6 +367,8 @@ export const MonacoEditor = ({
 			</div>
 			<div
 				id="console-output"
+				role="log"
+				aria-label="Console output"
 				style={{
 					minHeight: "150px",
 					maxHeight: "300px",

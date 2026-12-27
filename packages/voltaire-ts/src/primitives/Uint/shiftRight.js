@@ -3,9 +3,9 @@
  *
  * @see https://voltaire.tevm.sh/primitives/uint for Uint documentation
  * @since 0.0.0
- * @param {import('./BrandedUint.js').BrandedUint} uint - Value to shift
- * @param {import('./BrandedUint.js').BrandedUint} bits - Number of bits to shift
- * @returns {import('./BrandedUint.js').BrandedUint} uint >> bits
+ * @param {import('./Uint256Type.js').Uint256Type} uint - Value to shift
+ * @param {import('./Uint256Type.js').Uint256Type} bits - Number of bits to shift
+ * @returns {import('./Uint256Type.js').Uint256Type} uint >> bits
  * @throws {never}
  * @example
  * ```javascript
@@ -16,5 +16,5 @@
  * ```
  */
 export function shiftRight(uint, bits) {
-	return uint >> bits;
+	return /** @type {import('./Uint256Type.js').Uint256Type} */ (uint >> bits);
 }

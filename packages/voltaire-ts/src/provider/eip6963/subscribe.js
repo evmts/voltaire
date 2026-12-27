@@ -82,22 +82,20 @@ export function subscribe(listener) {
 		throw new InvalidArgumentError("subscribe", "function", typeof listener);
 	}
 
-	// Add listener
-	listeners.add(listener);
-
-	// Start listening if not already
+	// Start listening BEFORE adding this subscriber so synchronous announcements
+	// don't double-notify the first subscriber (once in handleAnnounce + once below).
 	if (!listening) {
 		window.addEventListener("eip6963:announceProvider", handleAnnounce);
-		setListening(true);
+		setListening(true, handleAnnounce);
 
 		// Request providers to trigger announcements
-		// Use CustomEvent for better browser/test environment compatibility
 		window.dispatchEvent(
 			new CustomEvent("eip6963:requestProvider", { bubbles: false }),
 		);
 	}
 
-	// Call listener immediately with current state
+	// Register listener and deliver current snapshot once
+	listeners.add(listener);
 	listener([...providers.values()]);
 
 	// Return unsubscribe function
@@ -107,7 +105,7 @@ export function subscribe(listener) {
 		// Stop listening when all unsubscribed
 		if (listeners.size === 0 && listening) {
 			window.removeEventListener("eip6963:announceProvider", handleAnnounce);
-			setListening(false);
+			setListening(false, null);
 		}
 	};
 }

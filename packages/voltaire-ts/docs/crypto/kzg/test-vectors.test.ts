@@ -213,7 +213,7 @@ describe.skipIf(!hasNativeKzg)("docs/crypto/kzg/test-vectors.mdx - Test Vectors"
 
 		it("should reject blob with invalid field element", () => {
 			const blob = KZG.createEmptyBlob();
-			blob[0] = 1; // Invalid: high byte != 0
+			blob[0] = 0x74; // Invalid: >= BLS_MODULUS (0x73eda753...)
 
 			expect(() => KZG.validateBlob(blob)).toThrow();
 		});

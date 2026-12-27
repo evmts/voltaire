@@ -1,7 +1,7 @@
-import { isValidJumpDest } from "../../primitives/Bytecode/isValidJumpDest.js";
 import { SlowStep } from "../../primitives/GasConstants/constants.js";
 import { consumeGas } from "../Frame/consumeGas.js";
 import { popStack } from "../Frame/popStack.js";
+import { isValidJumpDestCached } from "./jumpdestCache.js";
 
 /**
  * JUMPI opcode (0x57) - Conditional jump
@@ -10,9 +10,6 @@ import { popStack } from "../Frame/popStack.js";
  * @returns {import("../Frame/FrameType.js").EvmError | null} Error if operation fails
  */
 export function handler_0x57_JUMPI(frame) {
-	const gasErr = consumeGas(frame, SlowStep);
-	if (gasErr) return gasErr;
-
 	const destResult = popStack(frame);
 	if (destResult.error) return destResult.error;
 	const dest = destResult.value;
@@ -21,16 +18,16 @@ export function handler_0x57_JUMPI(frame) {
 	if (conditionResult.error) return conditionResult.error;
 	const condition = conditionResult.value;
 
+	const gasErr = consumeGas(frame, SlowStep);
+	if (gasErr) return gasErr;
+
 	if (condition !== 0n) {
-		// Check if destination fits in u32 range
-		if (dest > 0xffffffffn) {
-			return { type: "OutOfBounds" };
+		if (dest >= BigInt(frame.bytecode.length)) {
+			return { type: "InvalidJump" };
 		}
 
 		const destPc = Number(dest);
-
-		// Validate jump destination
-		if (!isValidJumpDest(/** @type {*} */ (frame.bytecode), destPc)) {
+		if (!isValidJumpDestCached(frame.bytecode, destPc)) {
 			return { type: "InvalidJump" };
 		}
 

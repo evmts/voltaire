@@ -20,44 +20,46 @@ import { Eip712TypeNotFoundError } from "./errors.js";
  * ```
  */
 export function encodeType(primaryType, types) {
-	const visited = new Set();
-	/** @type {string[]} */
-	const result = [];
+	if (!types[primaryType]) {
+		throw new Eip712TypeNotFoundError(`Type '${primaryType}' not found`, {
+			code: -32602,
+			context: { typeName: primaryType, availableTypes: Object.keys(types) },
+			docsPath: "/crypto/eip712/encode-type#error-handling",
+		});
+	}
 
-	/**
-	 * @param {string} typeName
-	 */
-	function encodeTypeRecursive(typeName) {
-		if (visited.has(typeName)) return;
+	/** @type {Set<string>} */
+	const deps = new Set();
+	/** @type {Set<string>} */
+	const visited = new Set([primaryType]);
 
+	/** @param {string} typeName */
+	function collectDeps(typeName) {
 		const typeProps = types[typeName];
-		if (!typeProps) {
-			throw new Eip712TypeNotFoundError(`Type '${typeName}' not found`, {
-				code: -32602,
-				context: { typeName, availableTypes: Object.keys(types) },
-				docsPath: "/crypto/eip712/encode-type#error-handling",
-			});
-		}
-
-		visited.add(typeName);
-
-		// Add main type definition
-		const fields = typeProps.map((p) => `${p.type} ${p.name}`).join(",");
-		result.push(`${typeName}(${fields})`);
-
-		// Recursively encode referenced custom types (in alphabetical order)
-		const referencedTypes = typeProps
-			.map((p) => p.type)
-			.filter((t) => types[t] !== undefined)
-			.sort();
-
-		for (const refType of referencedTypes) {
-			if (!visited.has(refType)) {
-				encodeTypeRecursive(refType);
+		if (!typeProps) return;
+		for (const prop of typeProps) {
+			// Strip any array suffixes (e.g. "Person[]", "Person[2]", "Person[][]")
+			const bracketIdx = prop.type.indexOf("[");
+			const baseType =
+				bracketIdx === -1 ? prop.type : prop.type.slice(0, bracketIdx);
+			if (types[baseType] !== undefined && !visited.has(baseType)) {
+				visited.add(baseType);
+				deps.add(baseType);
+				collectDeps(baseType);
 			}
 		}
 	}
 
-	encodeTypeRecursive(primaryType);
-	return result.join("");
+	collectDeps(primaryType);
+
+	// EIP-712: primaryType followed by all transitively referenced types sorted alphabetically
+	const orderedTypes = [primaryType, ...Array.from(deps).sort()];
+	return orderedTypes
+		.map((typeName) => {
+			const typeProps = types[typeName];
+			if (!typeProps) return "";
+			const fields = typeProps.map((p) => `${p.type} ${p.name}`).join(",");
+			return `${typeName}(${fields})`;
+		})
+		.join("");
 }

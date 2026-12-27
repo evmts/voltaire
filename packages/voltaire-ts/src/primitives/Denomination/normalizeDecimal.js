@@ -1,3 +1,6 @@
+export const DECIMAL_PATTERN =
+	/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
+
 /** Largest exponent magnitude accepted, bounding the expanded string length. */
 const MAX_EXPONENT = 1000;
 
@@ -60,4 +63,23 @@ export function normalizeDecimal(value) {
 	fracPart = fracPart.replace(/0+$/, "");
 	const plain = fracPart === "" ? intPart : `${intPart}.${fracPart}`;
 	return sign === "-" && plain !== "0" ? `-${plain}` : plain;
+}
+
+/**
+ * Parse an unsigned denomination without rounding the input through Number.
+ * @param {string | number | bigint} value
+ * @param {"Ether" | "Gwei"} unit
+ * @returns {string}
+ */
+export function normalizeUnsignedDecimal(value, unit) {
+	const text = String(value).trim();
+	if (!DECIMAL_PATTERN.test(text)) {
+		throw new Error(`Invalid ${unit} value: ${value}`);
+	}
+	const decimal = normalizeDecimal(text);
+	if (decimal.startsWith("-")) {
+		if (!/[1-9]/.test(decimal)) return "0";
+		throw new Error(`${unit} value cannot be negative: ${value}`);
+	}
+	return decimal.replace(/^\+/, "");
 }

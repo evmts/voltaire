@@ -5,9 +5,9 @@ import { UintDivisionByZeroError } from "./errors.js";
  *
  * @see https://voltaire.tevm.sh/primitives/uint for Uint documentation
  * @since 0.0.0
- * @param {import('./BrandedUint.js').BrandedUint} uint - Dividend
- * @param {import('./BrandedUint.js').BrandedUint} b - Divisor
- * @returns {import('./BrandedUint.js').BrandedUint} Remainder (uint % b)
+ * @param {import('./Uint256Type.js').Uint256Type} uint - Dividend
+ * @param {import('./Uint256Type.js').Uint256Type} b - Divisor
+ * @returns {import('./Uint256Type.js').Uint256Type} Remainder (uint % b)
  * @throws {UintDivisionByZeroError} If divisor is zero
  * @example
  * ```javascript
@@ -21,5 +21,5 @@ export function modulo(uint, b) {
 	if (b === 0n) {
 		throw new UintDivisionByZeroError("Modulo by zero", { dividend: uint });
 	}
-	return uint % b;
+	return /** @type {import('./Uint256Type.js').Uint256Type} */ (uint % b);
 }

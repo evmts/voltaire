@@ -17,7 +17,8 @@ import { hexCharToValue } from "./utils.js";
  * ```
  */
 export function isHex(value) {
-	if (value.length < 3 || !value.startsWith("0x")) return false;
+	if (typeof value !== "string" || value.length < 3 || !value.startsWith("0x"))
+		return false;
 	for (let i = 2; i < value.length; i++) {
 		if (hexCharToValue(value[i]) === null) return false;
 	}

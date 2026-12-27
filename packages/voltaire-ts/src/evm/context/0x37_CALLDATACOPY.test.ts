@@ -144,13 +144,36 @@ describe("CALLDATACOPY (0x37)", () => {
 		expect(frame.pc).toBe(0);
 	});
 
-	it("returns OutOfBounds when offset exceeds u32 max", () => {
-		const calldata = new Uint8Array(32);
+	it("zero-pads memory when source offset exceeds u32 max (Yellow Paper)", () => {
+		const calldata = new Uint8Array(32).fill(0xaa);
 		const frame = createFrame(calldata, [32n, 0x100000000n, 0n]);
+		const err = calldatacopy(frame);
+
+		expect(err).toBeNull();
+		expect(frame.pc).toBe(1);
+		for (let i = 0; i < 32; i++) {
+			expect(frame.memory.get(i)).toBe(0);
+		}
+	});
+
+	it("returns OutOfBounds when destOffset exceeds u32 max for non-zero length", () => {
+		const calldata = new Uint8Array(32);
+		const frame = createFrame(calldata, [32n, 0n, 0x100000000n]);
 		const err = calldatacopy(frame);
 
 		expect(err).toEqual({ type: "OutOfBounds" });
 		expect(frame.pc).toBe(0);
+	});
+
+	it("allows arbitrary offsets when length is 0 without expanding memory", () => {
+		const calldata = new Uint8Array(32);
+		const frame = createFrame(calldata, [0n, 1n << 255n, 1n << 255n], 1000n);
+		const err = calldatacopy(frame);
+
+		expect(err).toBeNull();
+		expect(frame.memorySize).toBe(0);
+		expect(frame.gasRemaining).toBe(997n);
+		expect(frame.pc).toBe(1);
 	});
 
 	it("returns OutOfGas when insufficient gas", () => {

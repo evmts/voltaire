@@ -7,8 +7,8 @@ import { deduplicate } from "./deduplicate.js";
  *
  * @see https://voltaire.tevm.sh/primitives/accesslist
  * @since 0.0.0
- * @param {...import('../BrandedAccessList.js').BrandedAccessList} accessLists - Access lists to merge
- * @returns {import('../BrandedAccessList.js').BrandedAccessList} Merged and deduplicated access list
+ * @param {...import('./AccessListType.js').BrandedAccessList} accessLists - Access lists to merge
+ * @returns {import('./AccessListType.js').BrandedAccessList} Merged and deduplicated access list
  * @throws {never}
  * @example
  * ```javascript

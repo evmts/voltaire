@@ -24,6 +24,8 @@ export interface RetryOptions {
 	shouldRetry?: (error: unknown, attempt: number) => boolean;
 	/** Callback invoked on each retry attempt */
 	onRetry?: (error: unknown, attempt: number, nextDelay: number) => void;
+	/** Optional AbortSignal to cancel retries and backoff waits */
+	signal?: AbortSignal;
 }
 
 /**
@@ -44,6 +46,8 @@ export interface PollOptions<T> {
 	validate?: (result: T) => boolean;
 	/** Callback invoked on each poll attempt */
 	onPoll?: (result: T, attempt: number) => void;
+	/** Optional AbortSignal to cancel polling */
+	signal?: AbortSignal;
 }
 
 /**

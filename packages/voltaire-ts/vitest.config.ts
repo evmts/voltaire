@@ -40,26 +40,25 @@ export default defineConfig({
 			include: ["**/*.test-d.ts"],
 		},
 		benchmark: {
-			include: ["comparisons/**/*.bench.ts"],
+			include: ["src/**/*.bench.ts"],
 		},
 		coverage: {
 			reportOnFailure: true,
-			include: ["src/**/*.ts"],
-			// Benchmarks are not library source; counting them as uncovered
-			// functions drags the global thresholds below their floor.
+			include: ["src/**/*.{ts,js,mjs}"],
+			// Benchmarks and tests are not library source; exclude them from coverage totals.
 			exclude: [
 				"src/**/*.d.ts",
-				"src/**/*.test.ts",
-				"src/**/*.test-d.ts",
-				"src/**/*.spec.ts",
-				"src/**/*.bench.ts",
+				"src/**/*.test.{ts,js,mjs}",
+				"src/**/*.test-d.{ts,js,mjs}",
+				"src/**/*.spec.{ts,js,mjs}",
+				"src/**/*.bench.{ts,js,mjs}",
+				"src/**/test-utils.{ts,js}",
 			],
 			provider: "v8",
 			reporter: ["text", "json-summary", "json"],
 			thresholds: {
-				autoUpdate: true,
-				// Floors sit ~1 point under the totals measured on 2026-11-24
-				// (lines 65.38, functions 60.64, branches 51.67, statements 64.69).
+				autoUpdate: false,
+				// Floors calibrated across both .ts and .js library source
 				lines: 64,
 				functions: 59,
 				branches: 50,

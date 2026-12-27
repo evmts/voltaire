@@ -23,6 +23,8 @@ import { mulmod } from "../arithmetic/0x09_MULMOD.js";
  * @param {boolean} [params.isStatic=false] - Static call flag
  * @param {bigint[]} [params.stack] - Initial stack (overrides default empty)
  * @param {bigint} [params.gasRemaining] - Overrides gas parameter
+ * @param {number} [params.callDepth=0] - Initial call depth
+ * @param {import("../../primitives/Hardfork/HardforkType.js").HardforkType} [params.hardfork] - Optional EVM hardfork
  * @returns {import("./FrameType.js").BrandedFrame} New Frame instance
  */
 export function from({
@@ -39,6 +41,8 @@ export function from({
 	isStatic = false,
 	stack = [],
 	gasRemaining,
+	callDepth = 0,
+	hardfork,
 }) {
 	const frame = /** @type {import("./FrameType.js").BrandedFrame} */ ({
 		stack,
@@ -57,7 +61,8 @@ export function from({
 		reverted: false,
 		isStatic,
 		authorized: null,
-		callDepth: 0,
+		callDepth,
+		...(hardfork !== undefined ? { hardfork } : {}),
 	});
 
 	// Attach arithmetic instance methods

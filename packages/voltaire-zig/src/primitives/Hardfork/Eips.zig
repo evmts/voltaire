@@ -391,9 +391,9 @@ pub const Eips = struct {
 
     /// EIP-3529: Apply gas refund after transaction
     pub fn eip_3529_apply_gas_refund(self: Self, initial_gas: u64, gas_left: u64, gas_refund_counter: u64) u64 {
-        const gas_used = initial_gas - gas_left;
+        const gas_used = initial_gas -| gas_left;
         const capped_refund = self.eip_3529_gas_refund_cap(gas_used, gas_refund_counter);
-        return @min(initial_gas, gas_left + capped_refund);
+        return @min(initial_gas, gas_left +| capped_refund);
     }
 
     // ============================================================================
@@ -433,6 +433,29 @@ pub const Eips = struct {
         };
     }
 
+    fn eipActivationFork(eip: u16) ?Hardfork {
+        return switch (eip) {
+            2, 7, 8 => .HOMESTEAD,
+            150 => .TANGERINE_WHISTLE,
+            155, 160, 161, 170 => .SPURIOUS_DRAGON,
+            100, 140, 196, 197, 198, 211, 214, 649, 658 => .BYZANTIUM,
+            145, 1014, 1052 => .CONSTANTINOPLE,
+            152, 1108, 1344, 1884, 2028, 2200 => .ISTANBUL,
+            2565, 2718, 2929, 2930 => .BERLIN,
+            1559, 3198, 3529, 3541 => .LONDON,
+            4345 => .ARROW_GLACIER,
+            5133 => .GRAY_GLACIER,
+            3675, 4399 => .MERGE,
+            3651, 3855, 3860, 4895 => .SHANGHAI,
+            1153, 4788, 4844, 5656, 6780, 7516 => .CANCUN,
+            2537, 2935, 6110, 7002, 7251, 7702, 7623, 7685, 7691 => .PRAGUE,
+            7883, 7823, 7825, 7934, 7939, 7594, 7642, 7892, 7910, 7918, 7951 => .OSAKA,
+            7732, 7928, 8037, 8038 => .AMSTERDAM,
+            8141, 8250, 8288 => .BOGOTA,
+            else => null,
+        };
+    }
+
     /// Check if a specific EIP is active
     pub fn is_eip_active(self: Self, eip: u16) bool {
         // First check overrides
@@ -440,10 +463,11 @@ pub const Eips = struct {
             if (override.eip == eip) return override.enabled;
         }
 
-        // Then check base hardfork
-        const active_eips = self.get_active_eips();
-        for (active_eips) |active_eip| if (active_eip == eip) return true;
-        return false;
+        // EIP-1283 was activated only in Constantinople and removed in Petersburg.
+        if (eip == 1283) return self.hardfork == .CONSTANTINOPLE;
+
+        const activation = eipActivationFork(eip) orelse return false;
+        return self.hardfork.isAtLeast(activation);
     }
 };
 
@@ -855,4 +879,30 @@ test "gas helpers respect EIP overrides: EIP-2929, EIP-7702, net metering" {
     // Petersburg with EIP-1283 re-enabled uses net metering
     const petersburg_1283 = Eips{ .hardfork = .PETERSBURG, .overrides = &.{.{ .eip = 1283, .enabled = true }} };
     try std.testing.expectEqual(@as(u64, 200), petersburg_1283.sstore_gas_cost(1, 1, 1, false).gas);
+}
+
+test "is_eip_active O(1) lookup matches get_active_eips for every hardfork" {
+    for (std.enums.values(Hardfork)) |fork| {
+        const eips = Eips{ .hardfork = fork };
+        const active = eips.get_active_eips();
+
+        for (active) |eip| {
+            try std.testing.expect(eips.is_eip_active(eip));
+        }
+
+        // Check every EIP in the full set against the fork's list
+        for (Eips.bogota_eips) |eip| {
+            const expected = std.mem.indexOfScalar(u16, active, eip) != null;
+            try std.testing.expectEqual(expected, eips.is_eip_active(eip));
+        }
+        // Check EIP-1283 (Constantinople-only)
+        try std.testing.expectEqual(fork == .CONSTANTINOPLE, eips.is_eip_active(1283));
+        // Unknown EIP must be inactive
+        try std.testing.expect(!eips.is_eip_active(9999));
+    }
+}
+
+test "eip_3529_apply_gas_refund saturates when gas_left > initial_gas" {
+    const london = Eips{ .hardfork = .LONDON };
+    try std.testing.expectEqual(@as(u64, 1000), london.eip_3529_apply_gas_refund(1000, 1500, 500));
 }

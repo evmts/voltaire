@@ -19,6 +19,7 @@ jobs:
     # Fork pull requests cannot access CLAUDE_CODE_OAUTH_TOKEN.
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       # `gh pr comment` posts the review, which needs write access.

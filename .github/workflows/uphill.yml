@@ -15,6 +15,7 @@ jobs:
       contents: read
       pull-requests: write
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       GITHUB_HEAD_REPO_FORK: ${{ github.event.pull_request.head.repo.fork == true && 'true' || 'false' }}
       SMITHERS_UNTRUSTED: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == true) && '1' || '0' }}

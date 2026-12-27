@@ -44,25 +44,26 @@ export function VerifySignature({
 	keccak256,
 	rlpEncode,
 	secp256k1RecoverPublicKey,
-	secp256k1Verify,
+	secp256k1Verify: _secp256k1Verify,
 }) {
 	const getSigningHash = GetSigningHash({ keccak256, rlpEncode });
 
 	return function verifySignature(tx) {
 		try {
+			if (tx.yParity !== 0 && tx.yParity !== 1) return false;
 			const signingHash = getSigningHash(tx);
 			const v = 27 + tx.yParity;
 			const sBytes = tx.s;
-			// EIP-2: Reject high-s signatures to prevent malleability
+			// EIP-2: Reject zero and high-s signatures to prevent malleability
 			const sValue = BigInt(`0x${encodeHexDigits(sBytes)}`);
-			if (sValue > SECP256K1_HALF_N) {
+			if (sValue === 0n || sValue > SECP256K1_HALF_N) {
 				return false;
 			}
 
 			const r = Hash.from(tx.r);
 			const s = Hash.from(sBytes);
-			const publicKey = secp256k1RecoverPublicKey({ r, s, v }, signingHash);
-			return secp256k1Verify({ r, s, v }, signingHash, publicKey);
+			secp256k1RecoverPublicKey({ r, s, v }, signingHash);
+			return true;
 		} catch {
 			return false;
 		}

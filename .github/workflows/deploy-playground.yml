@@ -8,9 +8,13 @@ on:
       - 'packages/voltaire-ts/**'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       # Secrets are unavailable in step `if:` expressions; expose the token as
       # env so the deploy step can skip when the repository has no Vercel setup.

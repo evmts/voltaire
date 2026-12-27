@@ -8,14 +8,26 @@
  */
 
 export * as anvil from "./anvil/methods.js";
+export * as BatchRequest from "./BatchRequest/index.js";
+export * as BatchResponse from "./BatchResponse/index.js";
 export * as debug from "./debug/methods.js";
 export * as engine from "./engine/methods.js";
 // Export namespace-specific methods for tree-shakable imports
 export * as eth from "./eth/methods.js";
+export type { HandlerDependencies } from "./handlers.js";
+export { createRpcHandler } from "./handlers.js";
 export * as hardhat from "./hardhat/methods.js";
 // Re-export all JSON-RPC types and methods
 export * from "./JsonRpc.js";
+export * as JsonRpcError from "./JsonRpcError/index.js";
+export * as JsonRpcId from "./JsonRpcId/index.js";
+export * as JsonRpcRequest from "./JsonRpcRequest/index.js";
+export { createRequest } from "./JsonRpcRequest.js";
+export * as JsonRpcResponse from "./JsonRpcResponse/index.js";
+export * as JsonRpcVersion from "./JsonRpcVersion/index.js";
 export * as net from "./net/methods.js";
+export type { JsonRpcServerConfig } from "./server.js";
+export { createJsonRpcServer } from "./server.js";
 export * as txpool from "./txpool/methods.js";
 // Re-export base JSON-RPC primitive types for JSDoc consumers
 export type {
@@ -28,6 +40,15 @@ export type {
 } from "./types/index.js";
 // Export shared types
 export * as types from "./types/index.js";
+export type {
+	JsonRpcError as JsonRpcErrorObject,
+	JsonRpcRequest as JsonRpcRequestObject,
+	JsonRpcResponse as JsonRpcResponseObject,
+	RpcHandler,
+	RpcMethod,
+	RpcParams,
+} from "./types.js";
+export { JsonRpcErrorCode } from "./types.js";
 export * as wallet from "./wallet/methods.js";
 export * as web3 from "./web3/methods.js";
 

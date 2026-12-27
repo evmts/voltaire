@@ -23,11 +23,19 @@ describe("Keystore KDF limits", () => {
 		expect(scrypt).not.toHaveBeenCalled();
 	});
 
-	it("allows the scrypt parameter limits", () => {
-		deriveScrypt("password", salt, 2 ** 20, 16, 16);
+	it("rejects scrypt combinations exceeding 256 MiB memory cap", () => {
+		vi.mocked(scrypt).mockClear();
+		expect(() => deriveScrypt("password", salt, 2 ** 20, 16, 1)).toThrow(
+			/scrypt memory cost 128 \* N \* r/,
+		);
+		expect(scrypt).not.toHaveBeenCalled();
+	});
+
+	it("allows the scrypt parameter limits within 256 MiB cap", () => {
+		deriveScrypt("password", salt, 2 ** 20, 2, 16);
 		expect(scrypt).toHaveBeenLastCalledWith(expect.any(Uint8Array), salt, {
 			N: 2 ** 20,
-			r: 16,
+			r: 2,
 			p: 16,
 			dkLen: 32,
 		});

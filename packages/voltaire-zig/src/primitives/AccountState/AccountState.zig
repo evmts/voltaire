@@ -399,8 +399,8 @@ fn decodeToU64(data: Rlp.Data) !u64 {
     if (bytes.len == 0) return 0;
     if (bytes.len > 8) return error.InvalidAccountState;
 
-    // Check for leading zeros (non-canonical)
-    if (bytes.len > 1 and bytes[0] == 0) return error.InvalidAccountState;
+    // Check for leading zeros (non-canonical, including single-byte 0x00)
+    if (bytes[0] == 0) return error.InvalidAccountState;
 
     var result: u64 = 0;
     for (bytes) |b| {
@@ -417,8 +417,8 @@ fn decodeToU256(data: Rlp.Data) !u256 {
     if (bytes.len == 0) return 0;
     if (bytes.len > 32) return error.InvalidAccountState;
 
-    // Check for leading zeros (non-canonical)
-    if (bytes.len > 1 and bytes[0] == 0) return error.InvalidAccountState;
+    // Check for leading zeros (non-canonical, including single-byte 0x00)
+    if (bytes[0] == 0) return error.InvalidAccountState;
 
     var result: u256 = 0;
     for (bytes) |b| {

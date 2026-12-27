@@ -16,3 +16,7 @@ const cand = {
 };
 const cmp = compareMicroarchReports(base, cand, { maxRegressionPct: 8 });
 assert.equal(cmp.regressions.some((r) => String(r).includes("cache/keccak_slots_l3_65536")), true);
+assert.equal(cmp.derived.length, 1);
+assert.equal(cmp.derived[0].name, "knee/keccak_l3_vs_l1");
+assert.equal(cmp.derived[0].status, "REGRESSED");
+assert.equal(cmp.regressions.some((r) => String(r).includes("derived knee/keccak_l3_vs_l1")), true);

@@ -5,7 +5,7 @@ import { UintSafeIntegerOverflowError } from "./errors.js";
  *
  * @see https://voltaire.tevm.sh/primitives/uint for Uint documentation
  * @since 0.0.0
- * @param {import('./BrandedUint.js').BrandedUint} uint - Uint256 value to convert
+ * @param {import('./Uint256Type.js').Uint256Type} uint - Uint256 value to convert
  * @returns {number} number value
  * @throws {UintSafeIntegerOverflowError} If value exceeds MAX_SAFE_INTEGER
  * @example

@@ -1,6 +1,8 @@
 import { blake2b } from "@noble/hashes/blake2.js";
 import { Blake2InvalidOutputLengthError } from "./errors.js";
 
+const textEncoder = new TextEncoder();
+
 /**
  * Hash data with BLAKE2b
  *
@@ -22,8 +24,7 @@ export function hash(data, outputLength = 64) {
 		throw new Blake2InvalidOutputLengthError(outputLength);
 	}
 
-	const input =
-		typeof data === "string" ? new TextEncoder().encode(data) : data;
+	const input = typeof data === "string" ? textEncoder.encode(data) : data;
 	return /** @type {import('./Blake2HashType.js').Blake2Hash} */ (
 		blake2b(input, { dkLen: outputLength })
 	);

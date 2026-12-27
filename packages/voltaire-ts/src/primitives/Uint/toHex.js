@@ -3,7 +3,7 @@
  *
  * @see https://voltaire.tevm.sh/primitives/uint for Uint documentation
  * @since 0.0.0
- * @param {import('./BrandedUint.js').BrandedUint} uint - Uint256 value to convert
+ * @param {import('./Uint256Type.js').Uint256Type} uint - Uint256 value to convert
  * @param {boolean} [padded=true] - Whether to pad to 64 characters (32 bytes)
  * @returns {import('../Hex/HexType.js').HexType} Hex string with 0x prefix
  * @throws {never}
@@ -17,5 +17,7 @@
  */
 export function toHex(uint, padded = true) {
 	const hex = uint.toString(16);
-	return padded ? `0x${hex.padStart(64, "0")}` : `0x${hex}`;
+	return /** @type {import('../Hex/HexType.js').HexType} */ (
+		padded ? `0x${hex.padStart(64, "0")}` : `0x${hex}`
+	);
 }

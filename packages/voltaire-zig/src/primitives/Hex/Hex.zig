@@ -101,14 +101,11 @@ pub fn isHex(input: []const u8) bool {
     if (input.len < 3) return false; // At least "0x" + one hex digit
     if (!std.mem.eql(u8, input[0..2], "0x")) return false;
 
+    var invalid: u8 = 0;
     for (input[2..]) |c| {
-        const valid = switch (c) {
-            '0'...'9', 'a'...'f', 'A'...'F' => true,
-            else => false,
-        };
-        if (!valid) return false;
+        invalid |= HEX_DECODE_TABLE[c];
     }
-    return true;
+    return (invalid & 0xF0) == 0;
 }
 
 // Hex to bytes conversion
@@ -125,12 +122,14 @@ pub fn hexToBytes(allocator: std.mem.Allocator, hex: []const u8) ![]u8 {
     const bytes = try allocator.alloc(u8, hex_digits.len / 2);
     errdefer allocator.free(bytes);
 
-    var i: usize = 0;
-    while (i < hex_digits.len) : (i += 2) {
-        const high = hexCharToValue(hex_digits[i]) orelse return HexError.InvalidHexCharacter;
-        const low = hexCharToValue(hex_digits[i + 1]) orelse return HexError.InvalidHexCharacter;
-        bytes[i / 2] = high * 16 + low;
+    var invalid: u8 = 0;
+    for (0..bytes.len) |j| {
+        const high = HEX_DECODE_TABLE[hex_digits[j * 2]];
+        const low = HEX_DECODE_TABLE[hex_digits[j * 2 + 1]];
+        invalid |= high | low;
+        bytes[j] = (high << 4) | low;
     }
+    if ((invalid & 0xF0) != 0) return HexError.InvalidHexCharacter;
 
     return bytes;
 }
@@ -164,12 +163,14 @@ pub fn hexToBytesFixed(comptime N: usize, hex: []const u8) ![N]u8 {
     }
 
     var result: [N]u8 = undefined;
-    var i: usize = 0;
-    while (i < hex_digits.len) : (i += 2) {
-        const high = hexCharToValue(hex_digits[i]) orelse return HexError.InvalidHexCharacter;
-        const low = hexCharToValue(hex_digits[i + 1]) orelse return HexError.InvalidHexCharacter;
-        result[i / 2] = high * 16 + low;
+    var invalid: u8 = 0;
+    for (0..N) |j| {
+        const high = HEX_DECODE_TABLE[hex_digits[j * 2]];
+        const low = HEX_DECODE_TABLE[hex_digits[j * 2 + 1]];
+        invalid |= high | low;
+        result[j] = (high << 4) | low;
     }
+    if ((invalid & 0xF0) != 0) return HexError.InvalidHexCharacter;
 
     return result;
 }
@@ -201,9 +202,7 @@ pub fn fromHex(allocator: std.mem.Allocator, hex: []const u8) ![]u8 {
 
 // String conversions
 pub fn hexToString(allocator: std.mem.Allocator, hex: []const u8) ![]u8 {
-    const bytes = try hexToBytes(allocator, hex);
-    defer allocator.free(bytes);
-    return allocator.dupe(u8, bytes);
+    return hexToBytes(allocator, hex);
 }
 
 pub fn stringToHex(allocator: std.mem.Allocator, str: []const u8) ![]u8 {
@@ -351,17 +350,16 @@ pub fn u64ToHex(allocator: std.mem.Allocator, value: u64) ![]u8 {
     return u256ToHex(allocator, value);
 }
 
-// Equals comparison (case-insensitive)
+// Equals comparison (case-insensitive, validates hex digits)
 pub fn equals(hex1: []const u8, hex2: []const u8) bool {
     if (hex1.len != hex2.len) return false;
     if (hex1.len < 2) return false;
     if (!std.mem.eql(u8, hex1[0..2], "0x") or !std.mem.eql(u8, hex2[0..2], "0x")) return false;
 
-    // Compare case-insensitively
     for (hex1[2..], hex2[2..]) |c1, c2| {
-        const lower1 = if (c1 >= 'A' and c1 <= 'F') c1 + 32 else c1;
-        const lower2 = if (c2 >= 'A' and c2 <= 'F') c2 + 32 else c2;
-        if (lower1 != lower2) return false;
+        const v1 = HEX_DECODE_TABLE[c1];
+        const v2 = HEX_DECODE_TABLE[c2];
+        if (v1 == 0xff or v1 != v2) return false;
     }
     return true;
 }
@@ -371,7 +369,7 @@ pub fn clone(allocator: std.mem.Allocator, hex: []const u8) ![]u8 {
     return allocator.dupe(u8, hex);
 }
 
-// XOR two hex strings (must be same length)
+// XOR two hex strings (must be same length, single allocation)
 pub fn xor(allocator: std.mem.Allocator, hex1: []const u8, hex2: []const u8) ![]u8 {
     if (hex1.len < 2 or !std.mem.eql(u8, hex1[0..2], "0x")) {
         return HexError.InvalidHexFormat;
@@ -386,25 +384,24 @@ pub fn xor(allocator: std.mem.Allocator, hex1: []const u8, hex2: []const u8) ![]
     if (hex1_digits.len != hex2_digits.len) {
         return HexError.InvalidLength;
     }
-
-    // Empty hex XOR
-    if (hex1_digits.len == 0) {
-        return allocator.dupe(u8, "0x");
+    if (hex1_digits.len % 2 != 0) {
+        return HexError.InvalidHexLength;
     }
 
-    const bytes1 = try hexToBytes(allocator, hex1);
-    defer allocator.free(bytes1);
-    const bytes2 = try hexToBytes(allocator, hex2);
-    defer allocator.free(bytes2);
+    const result = try allocator.alloc(u8, 2 + hex1_digits.len);
+    errdefer allocator.free(result);
+    result[0] = '0';
+    result[1] = 'x';
 
-    const result_bytes = try allocator.alloc(u8, bytes1.len);
-    defer allocator.free(result_bytes);
-
-    for (bytes1, bytes2, 0..) |b1, b2, i| {
-        result_bytes[i] = b1 ^ b2;
+    const hex_chars = "0123456789abcdef";
+    for (hex1_digits, hex2_digits, 0..) |c1, c2, i| {
+        const v1 = HEX_DECODE_TABLE[c1];
+        const v2 = HEX_DECODE_TABLE[c2];
+        if (v1 == 0xff or v2 == 0xff) return HexError.InvalidHexCharacter;
+        result[2 + i] = hex_chars[v1 ^ v2];
     }
 
-    return bytesToHex(allocator, result_bytes);
+    return result;
 }
 
 // Generate random hex of specified size
@@ -421,17 +418,15 @@ pub fn random(allocator: std.mem.Allocator, io: std.Io, size_bytes: usize) ![]u8
     return bytesToHex(allocator, bytes);
 }
 
-// Create zero-filled hex of specified size
+// Create zero-filled hex of specified size (single allocation)
 pub fn zero(allocator: std.mem.Allocator, size_bytes: usize) ![]u8 {
-    if (size_bytes == 0) {
-        return allocator.dupe(u8, "0x");
-    }
-
-    const bytes = try allocator.alloc(u8, size_bytes);
-    defer allocator.free(bytes);
-    @memset(bytes, 0);
-
-    return bytesToHex(allocator, bytes);
+    const digits_len = std.math.mul(usize, size_bytes, 2) catch return HexError.InvalidLength;
+    const total_len = std.math.add(usize, 2, digits_len) catch return HexError.InvalidLength;
+    const result = try allocator.alloc(u8, total_len);
+    result[0] = '0';
+    result[1] = 'x';
+    @memset(result[2..], '0');
+    return result;
 }
 
 // Validate hex string (returns input if valid, otherwise error)
@@ -441,21 +436,22 @@ pub fn validate(hex: []const u8) ![]const u8 {
     }
 
     for (hex[2..]) |c| {
-        const valid = switch (c) {
-            '0'...'9', 'a'...'f', 'A'...'F' => true,
-            else => false,
-        };
-        if (!valid) return HexError.InvalidHexCharacter;
+        if (HEX_DECODE_TABLE[c] == 0xff) return HexError.InvalidHexCharacter;
     }
 
     return hex;
 }
 
-// Check if hex has specific size in bytes
+// Check if hex has specific size in bytes (validates hex characters & guards overflow)
 pub fn isSized(hex: []const u8, size_bytes: usize) bool {
     if (hex.len < 2 or !std.mem.eql(u8, hex[0..2], "0x")) return false;
+    const expected_digits = std.math.mul(usize, size_bytes, 2) catch return false;
     const hex_digits = hex[2..];
-    return hex_digits.len == size_bytes * 2;
+    if (hex_digits.len != expected_digits) return false;
+    for (hex_digits) |c| {
+        if (HEX_DECODE_TABLE[c] == 0xff) return false;
+    }
+    return true;
 }
 
 // Assert hex has specific size (throws if not)
@@ -472,7 +468,7 @@ pub fn fromBoolean(allocator: std.mem.Allocator, value: bool) ![]u8 {
     return bytesToHex(allocator, &[_]u8{byte});
 }
 
-// Convert hex to boolean (any non-zero = true, all zero = false)
+// Convert hex to boolean (any non-zero = true, all zero = false; validates hex characters)
 pub fn toBoolean(hex: []const u8) !bool {
     if (hex.len < 2 or !std.mem.eql(u8, hex[0..2], "0x")) {
         return HexError.InvalidHexFormat;
@@ -481,20 +477,28 @@ pub fn toBoolean(hex: []const u8) !bool {
     const hex_digits = hex[2..];
     if (hex_digits.len == 0) return false;
 
+    var any_nonzero = false;
     for (hex_digits) |c| {
-        if (c != '0') return true;
+        const v = HEX_DECODE_TABLE[c];
+        if (v == 0xff) return HexError.InvalidHexCharacter;
+        if (v != 0) any_nonzero = true;
     }
-    return false;
+    return any_nonzero;
 }
+
+// 256-byte branchless hex nibble lookup table (0xff = invalid).
+const HEX_DECODE_TABLE: [256]u8 = blk: {
+    var table: [256]u8 = @splat(0xff);
+    for ('0'..'9' + 1) |c| table[c] = @intCast(c - '0');
+    for ('a'..'f' + 1) |c| table[c] = @intCast(c - 'a' + 10);
+    for ('A'..'F' + 1) |c| table[c] = @intCast(c - 'A' + 10);
+    break :blk table;
+};
 
 // Helper functions
 fn hexCharToValue(c: u8) ?u8 {
-    return switch (c) {
-        '0'...'9' => c - '0',
-        'a'...'f' => c - 'a' + 10,
-        'A'...'F' => c - 'A' + 10,
-        else => null,
-    };
+    const v = HEX_DECODE_TABLE[c];
+    return if (v == 0xff) null else v;
 }
 
 // Tests

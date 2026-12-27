@@ -83,8 +83,14 @@ export function AccessList(value) {
 /**
  * Alias for AccessList() constructor
  * @deprecated Use AccessList() directly
+ * @param {readonly Item[] | Uint8Array} value - Access list items or RLP-encoded bytes
+ * @returns {BrandedAccessList} Access list instance
  */
 AccessList.from = (value) => from(value);
+/**
+ * @param {Uint8Array} value - RLP-encoded access list bytes
+ * @returns {BrandedAccessList} Access list instance
+ */
 AccessList.fromBytes = (value) => fromBytes(value);
 
 AccessList.is = is;
@@ -119,21 +125,34 @@ AccessList.prototype.includesAddress =
 AccessList.prototype.includesStorageKey =
 	Function.prototype.call.bind(includesStorageKey);
 AccessList.prototype.keysFor = Function.prototype.call.bind(keysFor);
-AccessList.prototype.deduplicate = function () {
-	const result = deduplicate(this);
-	Object.setPrototypeOf(result, AccessList.prototype);
-	return result;
-};
-AccessList.prototype.withAddress = function (address) {
-	const result = withAddress(this, address);
-	Object.setPrototypeOf(result, AccessList.prototype);
-	return result;
-};
-AccessList.prototype.withStorageKey = function (address, key) {
-	const result = withStorageKey(this, address, key);
-	Object.setPrototypeOf(result, AccessList.prototype);
-	return result;
-};
+AccessList.prototype.deduplicate =
+	/** @this {BrandedAccessList} */
+	function () {
+		const result = deduplicate(this);
+		Object.setPrototypeOf(result, AccessList.prototype);
+		return result;
+	};
+AccessList.prototype.withAddress =
+	/**
+	 * @this {BrandedAccessList}
+	 * @param {import('../Address/AddressType.js').AddressType} address
+	 */
+	function (address) {
+		const result = withAddress(this, address);
+		Object.setPrototypeOf(result, AccessList.prototype);
+		return result;
+	};
+AccessList.prototype.withStorageKey =
+	/**
+	 * @this {BrandedAccessList}
+	 * @param {import('../Address/AddressType.js').AddressType} address
+	 * @param {import('../Hash/HashType.js').HashType} key
+	 */
+	function (address, key) {
+		const result = withStorageKey(this, address, key);
+		Object.setPrototypeOf(result, AccessList.prototype);
+		return result;
+	};
 AccessList.prototype.assertValid = Function.prototype.call.bind(assertValid);
 AccessList.prototype.toBytes = Function.prototype.call.bind(toBytes);
 AccessList.prototype.addressCount = Function.prototype.call.bind(addressCount);

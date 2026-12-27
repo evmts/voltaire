@@ -6,7 +6,7 @@ import { MAX } from "./constants.js";
  * @see https://voltaire.tevm.sh/primitives/uint for Uint documentation
  * @since 0.0.0
  * @param {unknown} value - Value to check
- * @returns {boolean} true if value is valid Uint256
+ * @returns {value is import('./Uint256Type.js').Uint256Type} true if value is valid Uint256
  * @throws {never}
  * @example
  * ```javascript

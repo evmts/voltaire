@@ -11,6 +11,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { hasNativeKzg } from "./test-utils.js";
 
+// Each cold setup load can take ~30s on CI. The reload test performs two.
+const setupTimeoutMs = 60_000;
+
 describe.skipIf(!hasNativeKzg)("docs/crypto/kzg/trusted-setup.mdx - Trusted Setup", async () => {
 	const {
 		KZG,
@@ -31,7 +34,7 @@ describe.skipIf(!hasNativeKzg)("docs/crypto/kzg/trusted-setup.mdx - Trusted Setu
 		 * Trusted Setup: Must call loadTrustedSetup() before any KZG operations.
 		 * Setup loads Ethereum KZG Ceremony parameters (~1 MB).
 		 */
-		it("should load trusted setup", { timeout: 60000 }, () => {
+		it("should load trusted setup", { timeout: setupTimeoutMs }, () => {
 			KZG.freeTrustedSetup();
 			expect(KZG.isInitialized()).toBe(false);
 
@@ -116,7 +119,7 @@ describe.skipIf(!hasNativeKzg)("docs/crypto/kzg/trusted-setup.mdx - Trusted Setu
 		/**
 		 * Tests that trusted setup can be freed and reloaded
 		 */
-		it("should support free and reload cycle", { timeout: 60000 }, () => {
+		it("should support free and reload cycle", { timeout: 2 * setupTimeoutMs }, () => {
 			KZG.loadTrustedSetup();
 			expect(KZG.isInitialized()).toBe(true);
 
@@ -217,7 +220,7 @@ describe.skipIf(!hasNativeKzg)("docs/crypto/kzg/trusted-setup.mdx - Trusted Setu
 			// afterAll will reload
 		});
 
-		it("should check initialization status", { timeout: 60000 }, () => {
+		it("should check initialization status", { timeout: setupTimeoutMs }, () => {
 			KZG.freeTrustedSetup();
 			expect(KZG.isInitialized()).toBe(false);
 

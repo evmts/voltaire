@@ -1,6 +1,8 @@
+import { secp256k1 } from "@noble/curves/secp256k1.js";
 import * as Keccak256 from "../../crypto/Keccak256/index.js";
 import * as Secp256k1 from "../../crypto/Secp256k1/index.js";
 import * as BrandedAddress from "../Address/internal-index.js";
+import { computeStealthPrivateKey } from "./computeStealthPrivateKey.js";
 import { computeViewTag } from "./computeViewTag.js";
 import { COMPRESSED_PUBLIC_KEY_SIZE, PRIVATE_KEY_SIZE } from "./constants.js";
 import { decompressPublicKey } from "./decompressPublicKey.js";
@@ -24,7 +26,8 @@ import { StealthAddressError } from "./errors.js";
  * @param {import('./StealthAddressType.js').ViewTag} viewTag - View tag from announcement
  * @param {import('./StealthAddressType.js').SpendingPublicKey} spendingPublicKey - 33-byte compressed spending public key
  * @param {import('../Address/AddressType.js').AddressType} stealthAddress - Announced stealth address
- * @returns {import('./StealthAddressType.js').CheckStealthAddressResult} Match result with optional stealth private key
+ * @param {Uint8Array} [spendingPrivateKey] - Optional 32-byte spending private key to derive the spendable stealth private key directly
+ * @returns {import('./StealthAddressType.js').CheckStealthAddressResult} Match result with optional stealth private key and hashedSecret
  * @example
  * ```javascript
  * import * as StealthAddress from './primitives/StealthAddress/index.js';
@@ -50,6 +53,7 @@ export function checkStealthAddress(
 	viewTag,
 	spendingPublicKey,
 	stealthAddress,
+	spendingPrivateKey,
 ) {
 	if (viewingPrivateKey.length !== PRIVATE_KEY_SIZE) {
 		throw new StealthAddressError(
@@ -82,56 +86,43 @@ export function checkStealthAddress(
 	}
 
 	try {
-		// 1. Decompress ephemeral public key for ECDH
-		const ephemeralPubKeyUncompressed = decompressPublicKey(ephemeralPublicKey);
-
-		// 2. Compute shared secret: ECDH(viewingPrivKey, ephemeralPubKey)
-		const sharedSecret = Secp256k1.ecdh(
-			/** @type {*} */ (viewingPrivateKey),
-			/** @type {*} */ (ephemeralPubKeyUncompressed),
+		// 1. Compute shared secret per ERC-5564 Scheme ID 1:
+		// 33-byte compressed SEC1 point S = p_view * P_ephemeral
+		const sharedSecret = secp256k1.getSharedSecret(
+			viewingPrivateKey,
+			ephemeralPublicKey,
+			true,
 		);
 
-		// 3. Hash shared secret
+		// 2. Hash compressed shared secret: s_h = keccak256(compress(S))
 		const hashedSecret = Keccak256.hash(sharedSecret);
 
-		// 4. Check view tag for fast rejection
+		// 3. Check view tag for fast rejection
 		const computedViewTag = computeViewTag(hashedSecret);
 		if (computedViewTag !== viewTag) {
 			// Not for this recipient (255/256 probability)
 			return { isForRecipient: false };
 		}
 
-		// 5. View tag matches, compute stealth point: hashedSecret * G
+		// 4. View tag matches, compute stealth point: hashedSecret * G
 		const stealthPoint = Secp256k1.scalarMultiply(hashedSecret);
 
-		// 6. Decompress spending public key
+		// 5. Decompress spending public key
 		const spendingPubKeyUncompressed = decompressPublicKey(spendingPublicKey);
 
-		// 7. Compute stealth public key: spendingPubKey + stealthPoint
+		// 6. Compute stealth public key: spendingPubKey + stealthPoint
 		const stealthPubKey = Secp256k1.addPoints(
 			/** @type {*} */ (spendingPubKeyUncompressed),
 			stealthPoint,
 		);
 
-		// 8. Derive address from stealth public key
-		const x = stealthPubKey.slice(0, 32);
-		const y = stealthPubKey.slice(32, 64);
+		// 7. Derive 20-byte Ethereum address directly from 64-byte uncompressed pubkey
+		const computedStealthAddress =
+			/** @type {import('../Address/AddressType.js').AddressType} */ (
+				Keccak256.hash(stealthPubKey).slice(12)
+			);
 
-		let xBigInt = 0n;
-		for (let i = 0; i < 32; i++) {
-			xBigInt = (xBigInt << 8n) | BigInt(/** @type {number} */ (x[i]));
-		}
-		let yBigInt = 0n;
-		for (let i = 0; i < 32; i++) {
-			yBigInt = (yBigInt << 8n) | BigInt(/** @type {number} */ (y[i]));
-		}
-
-		const computedStealthAddress = BrandedAddress.fromPublicKey(
-			xBigInt,
-			yBigInt,
-		);
-
-		// 9. Check if addresses match
+		// 8. Check if addresses match
 		const addressesMatch = BrandedAddress.equals(
 			computedStealthAddress,
 			stealthAddress,
@@ -141,14 +132,17 @@ export function checkStealthAddress(
 			return { isForRecipient: false };
 		}
 
-		// 10. Compute stealth private key: spendingPrivKey + hashedSecret (mod n)
-		// This requires spending private key as input
-		// For now, just return the hashedSecret which can be used with spending key
-		// Full implementation: stealthPrivKey = (spendingPrivKey + hashedSecret) mod n
+		// When spendingPrivateKey is supplied, derive the spendable stealth private key
+		// (spendingPrivateKey + hashedSecret) mod n. Otherwise preserve legacy behavior
+		// returning hashedSecret as stealthPrivateKey for computeStealthPrivateKey().
+		const stealthPrivateKey = spendingPrivateKey
+			? computeStealthPrivateKey(spendingPrivateKey, hashedSecret)
+			: hashedSecret;
 
 		return {
 			isForRecipient: true,
-			stealthPrivateKey: hashedSecret, // This is the offset, not the full key
+			stealthPrivateKey,
+			hashedSecret,
 		};
 	} catch (error) {
 		throw new StealthAddressError(`Stealth address checking failed: ${error}`, {

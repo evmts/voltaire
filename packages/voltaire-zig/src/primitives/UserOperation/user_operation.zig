@@ -137,28 +137,26 @@ pub const UserOperation = struct {
         return result;
     }
 
-    /// Compute userOpHash for signing
-    /// userOpHash = keccak256(pack(userOp) || entryPoint || chainId)
+    /// Compute ERC-4337 userOpHash for signing:
+    /// userOpHash = keccak256(abi.encode(keccak256(pack(userOp)), entryPoint, chainId))
+    /// Layout: 32-byte userOpHash || 12 zero pad bytes || 20-byte entryPoint || 32-byte chainId = 96 bytes.
     pub fn hash(self: *const Self, allocator: std.mem.Allocator, entry_point: Address.Address, chain_id: u256) ![32]u8 {
-        // Pack the user operation
-        const pack_result = try self.pack(allocator);
-        defer allocator.free(pack_result);
+        var pack_buf: [320]u8 = undefined;
+        var fba = std.heap.FixedBufferAllocator.init(&pack_buf);
+        const pack_result = self.pack(fba.allocator()) catch try self.pack(allocator);
+        defer if (pack_result.ptr != &pack_buf) allocator.free(pack_result);
 
-        // Hash the pack_result user operation
         var user_op_hash: [32]u8 = undefined;
         crypto.Keccak256.hash(pack_result, &user_op_hash, .{});
 
-        // Pack with entryPoint and chainId: userOpHash || entryPoint || chainId
-        // 32 + 20 + 32 = 84 bytes
-        var final_data: [84]u8 = undefined;
+        // ABI encode (bytes32, address, uint256) = 96 bytes
+        var final_data: [96]u8 = @splat(0);
         @memcpy(final_data[0..32], &user_op_hash);
-        @memcpy(final_data[32..52], &entry_point.bytes);
-        writeU256(final_data[52..84], chain_id);
+        @memcpy(final_data[44..64], &entry_point.bytes);
+        writeU256(final_data[64..96], chain_id);
 
-        // Final hash
         var result: [32]u8 = undefined;
         crypto.Keccak256.hash(&final_data, &result, .{});
-
         return result;
     }
 
@@ -598,6 +596,19 @@ test "UserOperation.hash - deterministic" {
     const hash2 = try user_op.hash(allocator, entry_point, 1);
 
     try std.testing.expectEqualSlices(u8, &hash1, &hash2);
+
+    // Verify exact 96-byte ERC-4337 abi.encode(keccak256(pack(userOp)), entryPoint, chainId)
+    const packed_op = try user_op.pack(allocator);
+    defer allocator.free(packed_op);
+    var inner_hash: [32]u8 = undefined;
+    crypto.Keccak256.hash(packed_op, &inner_hash, .{});
+    var abi_buf: [96]u8 = @splat(0);
+    @memcpy(abi_buf[0..32], &inner_hash);
+    @memcpy(abi_buf[44..64], &entry_point.bytes);
+    abi_buf[95] = 1;
+    var expected_hash: [32]u8 = undefined;
+    crypto.Keccak256.hash(&abi_buf, &expected_hash, .{});
+    try std.testing.expectEqualSlices(u8, &expected_hash, &hash1);
 }
 
 test "UserOperation.hash - different chain id produces different hash" {

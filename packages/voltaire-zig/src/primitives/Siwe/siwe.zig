@@ -266,7 +266,7 @@ pub fn parseSiweMessage(allocator: Allocator, text: []const u8) !SiweMessage {
     if (!std.mem.startsWith(u8, issued_line, "Issued At: ")) return SiweError.InvalidFormat;
     const issued_at = issued_line[11..];
 
-    const borrowed = SiweMessage{
+    var borrowed = SiweMessage{
         .domain = domain,
         .address = addr,
         .statement = statement,
@@ -280,7 +280,59 @@ pub fn parseSiweMessage(allocator: Allocator, text: []const u8) !SiweMessage {
         .request_id = null,
         .resources = null,
     };
+    try parseOptionalFields(allocator, &lines, &borrowed);
+    defer if (borrowed.resources) |r| allocator.free(r);
     return dupeParsed(allocator, &borrowed);
+}
+
+fn parseOptionalFields(
+    allocator: Allocator,
+    lines: *std.mem.SplitIterator(u8, .scalar),
+    msg: *SiweMessage,
+) !void {
+    var resources = std.ArrayList([]const u8).empty;
+    errdefer resources.deinit(allocator);
+    var in_resources = false;
+
+    while (lines.next()) |line| {
+        if (in_resources) {
+            if (!std.mem.startsWith(u8, line, "- ")) return SiweError.InvalidFormat;
+            try resources.append(allocator, line[2..]);
+        } else if (std.mem.startsWith(u8, line, "Expiration Time: ")) {
+            if (msg.expiration_time != null) return SiweError.InvalidFormat;
+            msg.expiration_time = line["Expiration Time: ".len..];
+        } else if (std.mem.startsWith(u8, line, "Not Before: ")) {
+            if (msg.not_before != null) return SiweError.InvalidFormat;
+            msg.not_before = line["Not Before: ".len..];
+        } else if (std.mem.startsWith(u8, line, "Request ID: ")) {
+            if (msg.request_id != null) return SiweError.InvalidFormat;
+            msg.request_id = line["Request ID: ".len..];
+        } else if (std.mem.eql(u8, line, "Resources:")) {
+            in_resources = true;
+        } else {
+            return SiweError.InvalidFormat;
+        }
+    }
+
+    if (in_resources) {
+        if (resources.items.len == 0) return SiweError.InvalidFormat;
+        msg.resources = try resources.toOwnedSlice(allocator);
+    }
+}
+
+fn dupeResources(allocator: Allocator, list: ?[]const []const u8) Allocator.Error!?[]const []const u8 {
+    const src = list orelse return null;
+    const out = try allocator.alloc([]const u8, src.len);
+    var filled: usize = 0;
+    errdefer {
+        for (out[0..filled]) |item| allocator.free(item);
+        allocator.free(out);
+    }
+    for (src) |item| {
+        out[filled] = try allocator.dupe(u8, item);
+        filled += 1;
+    }
+    return out;
 }
 
 /// Copy the text fields parseSiweMessage reads into allocator-owned memory.
@@ -297,15 +349,29 @@ fn dupeParsed(allocator: Allocator, m: *const SiweMessage) Allocator.Error!SiweM
     const nonce = try allocator.dupe(u8, m.nonce);
     errdefer allocator.free(nonce);
     const issued_at = try allocator.dupe(u8, m.issued_at);
+    errdefer allocator.free(issued_at);
+    const expiration_time = if (m.expiration_time) |s| try allocator.dupe(u8, s) else null;
+    errdefer if (expiration_time) |s| allocator.free(s);
+    const not_before = if (m.not_before) |s| try allocator.dupe(u8, s) else null;
+    errdefer if (not_before) |s| allocator.free(s);
+    const request_id = if (m.request_id) |s| try allocator.dupe(u8, s) else null;
+    errdefer if (request_id) |s| allocator.free(s);
+    const resources = try dupeResources(allocator, m.resources);
 
-    var owned = m.*;
-    owned.domain = domain;
-    owned.statement = statement;
-    owned.uri = uri;
-    owned.version = version;
-    owned.nonce = nonce;
-    owned.issued_at = issued_at;
-    return owned;
+    return .{
+        .domain = domain,
+        .address = m.address,
+        .statement = statement,
+        .uri = uri,
+        .version = version,
+        .chain_id = m.chain_id,
+        .nonce = nonce,
+        .issued_at = issued_at,
+        .expiration_time = expiration_time,
+        .not_before = not_before,
+        .request_id = request_id,
+        .resources = resources,
+    };
 }
 
 // Tests
@@ -1119,4 +1185,45 @@ test "parseSiweMessage frees earlier copies when a later copy fails" {
         \\Issued At: 2021-09-30T16:25:24Z
     ;
     try std.testing.checkAllAllocationFailures(testing.allocator, parseAndFree, .{text});
+}
+
+fn parseOptionalAndFree(allocator: Allocator, text: []const u8) !void {
+    const parsed = try parseSiweMessage(allocator, text);
+    defer parsed.deinit(allocator);
+    try testing.expectEqualStrings("2021-10-01T16:25:24Z", parsed.expiration_time.?);
+    try testing.expectEqualStrings("2021-09-30T16:00:00Z", parsed.not_before.?);
+    try testing.expectEqualStrings("req-123", parsed.request_id.?);
+    try testing.expectEqual(@as(usize, 2), parsed.resources.?.len);
+    try testing.expectEqualStrings("https://example.com/a", parsed.resources.?[0]);
+    try testing.expectEqualStrings("https://example.com/b", parsed.resources.?[1]);
+}
+
+test "parseSiweMessage roundtrips all optional fields and survives OOM" {
+    const allocator = testing.allocator;
+    const resources = [_][]const u8{
+        "https://example.com/a",
+        "https://example.com/b",
+    };
+    const msg = SiweMessage{
+        .domain = "example.com",
+        .address = try address.fromHex("0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"),
+        .statement = "Sign in to Example",
+        .uri = "https://example.com",
+        .version = "1",
+        .chain_id = 1,
+        .nonce = "32891756",
+        .issued_at = "2021-09-30T16:25:24Z",
+        .expiration_time = "2021-10-01T16:25:24Z",
+        .not_before = "2021-09-30T16:00:00Z",
+        .request_id = "req-123",
+        .resources = &resources,
+    };
+    const formatted = try msg.format(allocator);
+    defer allocator.free(formatted);
+
+    try std.testing.checkAllAllocationFailures(allocator, parseOptionalAndFree, .{formatted});
+
+    const bad = try std.fmt.allocPrint(allocator, "{s}\nUnexpected: line", .{formatted});
+    defer allocator.free(bad);
+    try testing.expectError(SiweError.InvalidFormat, parseSiweMessage(allocator, bad));
 }

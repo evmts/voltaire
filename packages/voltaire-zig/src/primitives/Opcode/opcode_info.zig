@@ -198,9 +198,10 @@ pub fn getMinStackRequired(opcode: u8) u16 {
 pub fn getMaxStackAfter(opcode: u8) u16 {
     const info_entry = OPCODE_INFO[opcode];
 
-    // Operations that produce output need room on stack
-    if (info_entry.stack_outputs > 0) {
-        return 1023; // Stack size - 1
+    // Only net stack-growing operations (outputs > inputs) reduce the maximum
+    // pre-execution stack depth below 1024 (Yellow Paper Section 9.4.2).
+    if (info_entry.stack_outputs > info_entry.stack_inputs) {
+        return 1024 - @as(u16, info_entry.stack_outputs - info_entry.stack_inputs);
     }
 
     return 1024; // Full stack size
@@ -792,10 +793,13 @@ test "min stack required for regular operations" {
 }
 
 test "max stack after operations with outputs" {
-    // Operations that produce output need room on stack (1023 items already)
-    try std.testing.expectEqual(@as(u16, 1023), getMaxStackAfter(0x01)); // ADD produces output
-    try std.testing.expectEqual(@as(u16, 1023), getMaxStackAfter(0x60)); // PUSH1 produces output
-    try std.testing.expectEqual(@as(u16, 1023), getMaxStackAfter(0x80)); // DUP1 produces output
+    // Operations with net positive stack growth need room on stack (1023 items max before)
+    try std.testing.expectEqual(@as(u16, 1023), getMaxStackAfter(0x60)); // PUSH1 (+1)
+    try std.testing.expectEqual(@as(u16, 1023), getMaxStackAfter(0x80)); // DUP1 (+1)
+    try std.testing.expectEqual(@as(u16, 1023), getMaxStackAfter(0x30)); // ADDRESS (+1)
+    // Operations that pop >= push do not overflow a full 1024-item stack
+    try std.testing.expectEqual(@as(u16, 1024), getMaxStackAfter(0x01)); // ADD (-1)
+    try std.testing.expectEqual(@as(u16, 1024), getMaxStackAfter(0x15)); // ISZERO (0)
 }
 
 test "max stack after operations without outputs" {

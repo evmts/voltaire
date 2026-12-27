@@ -82,7 +82,18 @@ export function signatureNormalize(signature) {
 	if (s > halfN) {
 		const normalizedS = Secp256k1Wasm.CURVE_ORDER - s;
 		const sBytes = bigIntToBytes32(normalizedS);
-		return signatureSerialize({ r: parsed.r, s: sBytes, v: parsed.v });
+		// Negating s flips the y-parity of R, so v must flip (27<->28 or 0<->1)
+		const flippedV =
+			parsed.v === 27
+				? 28
+				: parsed.v === 28
+					? 27
+					: parsed.v === 0
+						? 1
+						: parsed.v === 1
+							? 0
+							: parsed.v;
+		return signatureSerialize({ r: parsed.r, s: sBytes, v: flippedV });
 	}
 
 	return signature;

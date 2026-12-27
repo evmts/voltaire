@@ -23,142 +23,173 @@ export function validate(message, options) {
 	return validateLegacy(message, options);
 }
 
-// Legacy validation for detailed error messages
+const SINGLE_LINE_CONTROL_REGEX = /[\r\n]/;
+const NONCE_ALNUM_REGEX = /^[A-Za-z0-9]{8,}$/;
+// RFC 3339 date-time per EIP-4361
+const RFC3339_REGEX =
+	/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * @param {string} value
+ * @returns {Date | null}
+ */
+function parseStrictRfc3339(value) {
+	if (typeof value !== "string" || !RFC3339_REGEX.test(value)) return null;
+	const date = new Date(value);
+	return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/**
+ * @param {import('./SiweMessageType.js').ValidationError['type']} type
+ * @param {string} message
+ * @returns {import('./SiweMessageType.js').ValidationResult}
+ */
+function invalid(type, message) {
+	return { valid: false, error: { type, message } };
+}
+
+/**
+ * Validate required SIWE identity fields.
+ * @param {import('./SiweMessageType.js').SiweMessageType} message
+ * @returns {import('./SiweMessageType.js').ValidationResult | null}
+ */
+function validateCoreFields(message) {
+	if (
+		!message.domain ||
+		message.domain.length === 0 ||
+		SINGLE_LINE_CONTROL_REGEX.test(message.domain)
+	) {
+		return invalid("invalid_domain", "Domain is required");
+	}
+	if (
+		!(message.address instanceof Uint8Array) ||
+		message.address.length !== 20
+	) {
+		return invalid("invalid_address", "Invalid Ethereum address format");
+	}
+	if (!message.uri || SINGLE_LINE_CONTROL_REGEX.test(message.uri)) {
+		return invalid("invalid_uri", "URI is required");
+	}
+	if (message.version !== "1") {
+		return invalid(
+			"invalid_version",
+			`Invalid version: expected "1", got "${message.version}"`,
+		);
+	}
+	if (!Number.isSafeInteger(message.chainId) || message.chainId < 1) {
+		return invalid("invalid_chain_id", "Chain ID must be a positive integer");
+	}
+	if (!message.nonce || !NONCE_ALNUM_REGEX.test(message.nonce)) {
+		return invalid(
+			"invalid_nonce",
+			"Nonce must be at least 8 characters (alphanumeric)",
+		);
+	}
+	return null;
+}
+
+/**
+ * Validate optional SIWE text fields against CRLF/LF field-smuggling.
+ * @param {import('./SiweMessageType.js').SiweMessageType} message
+ * @returns {import('./SiweMessageType.js').ValidationResult | null}
+ */
+function validateOptionalFields(message) {
+	if (
+		message.statement !== undefined &&
+		(message.statement.includes("\r") || message.statement.includes("\n\n"))
+	) {
+		return invalid(
+			"invalid_domain",
+			"Statement must not contain carriage returns or blank lines",
+		);
+	}
+	if (
+		message.requestId !== undefined &&
+		SINGLE_LINE_CONTROL_REGEX.test(message.requestId)
+	) {
+		return invalid("invalid_uri", "Request ID must not contain line breaks");
+	}
+	if (
+		message.resources?.some((resource) =>
+			SINGLE_LINE_CONTROL_REGEX.test(resource),
+		)
+	) {
+		return invalid("invalid_uri", "Resources must not contain line breaks");
+	}
+	return null;
+}
+
+/**
+ * Validate required string fields & reject CRLF/LF field-smuggling characters.
+ * @param {import('./SiweMessageType.js').SiweMessageType} message
+ * @returns {import('./SiweMessageType.js').ValidationResult | null}
+ */
+function validateFields(message) {
+	return validateCoreFields(message) ?? validateOptionalFields(message);
+}
+
 /**
  * @param {import('./SiweMessageType.js').SiweMessageType} message
  * @param {Object} [options]
  * @param {Date} [options.now]
  * @returns {import('./SiweMessageType.js').ValidationResult}
  */
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: SIWE validation requires many conditions
 function validateLegacy(message, options) {
-	// Domain validation
-	if (!message.domain || message.domain.length === 0) {
-		return {
-			valid: false,
-			error: { type: "invalid_domain", message: "Domain is required" },
-		};
-	}
+	const fieldError = validateFields(message);
+	if (fieldError) return fieldError;
 
-	// Address validation (check it's a proper Uint8Array with 20 bytes)
-	if (
-		!message.address ||
-		!(message.address instanceof Uint8Array) ||
-		message.address.length !== 20
-	) {
-		return {
-			valid: false,
-			error: {
-				type: "invalid_address",
-				message: "Invalid Ethereum address format",
-			},
-		};
-	}
-
-	// URI validation
-	if (!message.uri) {
-		return {
-			valid: false,
-			error: { type: "invalid_uri", message: "URI is required" },
-		};
-	}
-
-	// Version validation
-	if (message.version !== "1") {
-		return {
-			valid: false,
-			error: {
-				type: "invalid_version",
-				message: `Invalid version: expected "1", got "${message.version}"`,
-			},
-		};
-	}
-
-	// Chain ID validation
-	if (!Number.isInteger(message.chainId) || message.chainId < 1) {
-		return {
-			valid: false,
-			error: {
-				type: "invalid_chain_id",
-				message: "Chain ID must be a positive integer",
-			},
-		};
-	}
-
-	// Nonce validation
-	if (!message.nonce || message.nonce.length < 8) {
-		return {
-			valid: false,
-			error: {
-				type: "invalid_nonce",
-				message: "Nonce must be at least 8 characters",
-			},
-		};
-	}
-
-	// Timestamp validation
 	const now = options?.now || new Date();
 
-	try {
-		const issuedAt = new Date(message.issuedAt);
-		if (Number.isNaN(issuedAt.getTime())) {
-			return {
-				valid: false,
-				error: {
-					type: "invalid_timestamp",
-					message: "Invalid issuedAt timestamp",
-				},
-			};
-		}
-
-		if (message.expirationTime) {
-			const expirationTime = new Date(message.expirationTime);
-			if (Number.isNaN(expirationTime.getTime())) {
-				return {
-					valid: false,
-					error: {
-						type: "invalid_timestamp",
-						message: "Invalid expirationTime timestamp",
-					},
-				};
-			}
-			if (now >= expirationTime) {
-				return {
-					valid: false,
-					error: { type: "expired", message: "Message has expired" },
-				};
-			}
-		}
-
-		if (message.notBefore) {
-			const notBefore = new Date(message.notBefore);
-			if (Number.isNaN(notBefore.getTime())) {
-				return {
-					valid: false,
-					error: {
-						type: "invalid_timestamp",
-						message: "Invalid notBefore timestamp",
-					},
-				};
-			}
-			if (now < notBefore) {
-				return {
-					valid: false,
-					error: {
-						type: "not_yet_valid",
-						message: "Message is not yet valid",
-					},
-				};
-			}
-		}
-	} catch (e) {
+	const issuedAt = parseStrictRfc3339(message.issuedAt);
+	if (!issuedAt) {
 		return {
 			valid: false,
 			error: {
 				type: "invalid_timestamp",
-				message: `Timestamp parsing error: ${e instanceof Error ? e.message : String(e)}`,
+				message: "Invalid issuedAt timestamp",
 			},
 		};
+	}
+
+	if (message.expirationTime) {
+		const expirationTime = parseStrictRfc3339(message.expirationTime);
+		if (!expirationTime) {
+			return {
+				valid: false,
+				error: {
+					type: "invalid_timestamp",
+					message: "Invalid expirationTime timestamp",
+				},
+			};
+		}
+		if (now >= expirationTime) {
+			return {
+				valid: false,
+				error: { type: "expired", message: "Message has expired" },
+			};
+		}
+	}
+
+	if (message.notBefore) {
+		const notBefore = parseStrictRfc3339(message.notBefore);
+		if (!notBefore) {
+			return {
+				valid: false,
+				error: {
+					type: "invalid_timestamp",
+					message: "Invalid notBefore timestamp",
+				},
+			};
+		}
+		if (now < notBefore) {
+			return {
+				valid: false,
+				error: {
+					type: "not_yet_valid",
+					message: "Message is not yet valid",
+				},
+			};
+		}
 	}
 
 	return { valid: true };

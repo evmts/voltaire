@@ -2,7 +2,10 @@ import { fromNumber } from "../../primitives/Address/fromNumber.js";
 import { consumeGas } from "../Frame/consumeGas.js";
 import { popStack } from "../Frame/popStack.js";
 import { pushStack } from "../Frame/pushStack.js";
-import { gasCostAccessAddress } from "./gasCostAccessAddress.js";
+import {
+	gasCostAccessAddress,
+	markAddressWarm,
+} from "./gasCostAccessAddress.js";
 
 /**
  * BALANCE opcode (0x31) - Get balance of an account
@@ -32,9 +35,10 @@ export function balance(frame, host) {
 	const addr = fromNumber(addrU256);
 
 	// Calculate hardfork-aware gas cost with warm/cold tracking
-	const gasCost = gasCostAccessAddress(frame, addr);
+	const gasCost = gasCostAccessAddress(frame, addr, 400n);
 	const gasErr = consumeGas(frame, gasCost);
 	if (gasErr) return gasErr;
+	markAddressWarm(frame, addr);
 
 	const bal = host.getBalance(addr);
 	const pushErr = pushStack(frame, bal);

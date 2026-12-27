@@ -24,10 +24,14 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   docs-and-feeds:
     name: Verify Docs & Publish Smithers Feeds
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       SMITHERS_FEED_KEY: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && secrets.SMITHERS_FEED_KEY || '' }}
       MINTLIFY_DEPLOY_HOOK: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && secrets.MINTLIFY_DEPLOY_HOOK || '' }}

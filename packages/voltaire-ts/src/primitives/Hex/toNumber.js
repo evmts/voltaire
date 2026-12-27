@@ -1,4 +1,6 @@
-import { InvalidRangeError } from "../errors/index.js";
+import { InvalidFormatError, InvalidRangeError } from "../errors/index.js";
+
+const HEX_DIGITS_REGEX = /^[0-9a-fA-F]+$/;
 
 /**
  * Convert hex to number
@@ -7,7 +9,8 @@ import { InvalidRangeError } from "../errors/index.js";
  * @since 0.0.0
  * @param {import('./HexType.js').HexType} hex - Hex string to convert
  * @returns {number} Number value
- * @throws {InvalidRangeError} If hex represents value larger than MAX_SAFE_INTEGER
+ * @throws {InvalidFormatError} If hex has invalid format or non-hex characters
+ * @throws {InvalidRangeError} If hex is empty or represents value larger than MAX_SAFE_INTEGER
  * @example
  * ```javascript
  * import * as Hex from './primitives/Hex/index.js';
@@ -16,7 +19,35 @@ import { InvalidRangeError } from "../errors/index.js";
  * ```
  */
 export function toNumber(hex) {
-	const num = Number.parseInt(hex.slice(2), 16);
+	if (typeof hex !== "string" || !hex.startsWith("0x")) {
+		throw new InvalidFormatError("Invalid hex format: missing 0x prefix", {
+			code: "HEX_MISSING_PREFIX",
+			value: hex,
+			expected: "0x-prefixed hex string",
+			docsPath: "/primitives/hex#error-handling",
+		});
+	}
+	const digits = hex.slice(2);
+	if (digits.length === 0) {
+		throw new InvalidRangeError(
+			"Empty hex string cannot be converted to number",
+			{
+				code: -32602,
+				value: hex,
+				expected: `value <= ${Number.MAX_SAFE_INTEGER}`,
+				docsPath: "/primitives/hex#error-handling",
+			},
+		);
+	}
+	if (!HEX_DIGITS_REGEX.test(digits)) {
+		throw new InvalidFormatError(`Invalid hex characters in: ${hex}`, {
+			code: "HEX_INVALID_CHARACTER",
+			value: hex,
+			expected: "valid hex characters (0-9, a-f, A-F)",
+			docsPath: "/primitives/hex#error-handling",
+		});
+	}
+	const num = Number.parseInt(digits, 16);
 	if (!Number.isSafeInteger(num)) {
 		throw new InvalidRangeError("Hex value exceeds MAX_SAFE_INTEGER", {
 			code: -32602,

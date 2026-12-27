@@ -1160,3 +1160,17 @@ test "StateCache - revert allocates nothing under zero-budget FailingAllocator" 
     try std.testing.expect(!cleared.contains(addr2));
     try std.testing.expect(!cleared.contains(addr3));
 }
+
+fn contractCacheOverwriteOom(allocator: std.mem.Allocator) !void {
+    var cache = try ContractCache.init(allocator);
+    defer cache.deinit();
+
+    const addr = Address{ .bytes = [_]u8{0x22} ++ @as([19]u8, @splat(0)) };
+    try cache.put(addr, &[_]u8{ 0x60, 0x01 });
+    try cache.put(addr, &[_]u8{ 0x60, 0x02, 0x60, 0x03 });
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0x60, 0x02, 0x60, 0x03 }, cache.get(addr).?);
+}
+
+test "ContractCache - overwrite does not UAF or leak on OutOfMemory" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, contractCacheOverwriteOom, .{});
+}

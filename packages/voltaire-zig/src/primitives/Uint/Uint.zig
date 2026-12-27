@@ -313,8 +313,10 @@ pub fn Uint(comptime bits: usize, comptime limbs: usize) type {
                 return (@intFromBool(xhi < yhi) | (@intFromBool(xhi == yhi) & @intFromBool(xlo < ylo))) != 0;
             }
 
-            // General branch-free comparison using XOR folding
-            var eq_mask: u64 = std.math.maxInt(u64);
+            // General branch-free comparison: eq_mask stays 1 while all higher
+            // limbs match and flips to 0 on the first differing limb; lt_flag
+            // latches 1 iff that first differing limb satisfies a < b.
+            var eq_mask: u64 = 1;
             var lt_flag: u64 = 0;
 
             var i = limbs;
@@ -322,11 +324,11 @@ pub fn Uint(comptime bits: usize, comptime limbs: usize) type {
                 i -= 1;
                 const a = self.limbs[i];
                 const b = other.limbs[i];
-                const is_lt = @intFromBool(a < b);
-                const is_eq = @intFromBool(a == b);
+                const is_lt: u64 = @intFromBool(a < b);
+                const is_eq: u64 = @intFromBool(a == b);
 
-                lt_flag = (lt_flag & eq_mask) | (is_lt & eq_mask);
-                eq_mask = eq_mask & (is_eq | ~@as(u64, 1));
+                lt_flag |= is_lt & eq_mask;
+                eq_mask &= is_eq;
             }
 
             return lt_flag != 0;
@@ -1082,30 +1084,51 @@ pub fn Uint(comptime bits: usize, comptime limbs: usize) type {
         }
 
         pub fn reverse_bits(self: Self) Self {
+            if (bits == 0) return ZERO;
             var result = ZERO;
             for (0..limbs) |i| {
                 result.limbs[limbs - 1 - i] = @bitReverse(self.limbs[i]);
             }
 
-            // Adjust for non-limb-aligned sizes
+            // Adjust for non-limb-aligned sizes directly on raw limbs
+            // (wrapping_shr clamps shifts >= bits to 0, breaking bits <= 32).
             if (bits % 64 != 0) {
-                const extra_bits = limbs * 64 - bits;
-                result = result.wrapping_shr(@intCast(extra_bits));
+                const extra_bits: u6 = @intCast(limbs * 64 - bits);
+                if (limbs == 1) {
+                    result.limbs[0] >>= extra_bits;
+                } else {
+                    const inv_shift: u6 = @intCast(64 - @as(u7, extra_bits));
+                    for (0..limbs - 1) |i| {
+                        result.limbs[i] = (result.limbs[i] >> extra_bits) | (result.limbs[i + 1] << inv_shift);
+                    }
+                    result.limbs[limbs - 1] >>= extra_bits;
+                }
             }
 
             return result.masked();
         }
 
         pub fn swap_bytes(self: Self) Self {
+            if (bits == 0) return ZERO;
             var result = ZERO;
             for (0..limbs) |i| {
                 result.limbs[limbs - 1 - i] = @byteSwap(self.limbs[i]);
             }
 
-            // Adjust for non-limb-aligned sizes
+            // Adjust for non-limb-aligned sizes directly on raw limbs.
             if (bits % 64 != 0) {
-                const extra_bytes = (limbs * 8) - (bits / 8);
-                result = result.wrapping_shr(@intCast(extra_bytes * 8));
+                const extra_bits: u6 = @intCast(((limbs * 8) - (bits / 8)) * 8);
+                if (extra_bits > 0) {
+                    if (limbs == 1) {
+                        result.limbs[0] >>= extra_bits;
+                    } else {
+                        const inv_shift: u6 = @intCast(64 - @as(u7, extra_bits));
+                        for (0..limbs - 1) |i| {
+                            result.limbs[i] = (result.limbs[i] >> extra_bits) | (result.limbs[i + 1] << inv_shift);
+                        }
+                        result.limbs[limbs - 1] >>= extra_bits;
+                    }
+                }
             }
 
             return result.masked();
@@ -1185,13 +1208,17 @@ pub fn Uint(comptime bits: usize, comptime limbs: usize) type {
             if (bits == 0 or self.is_zero()) return ZERO;
             if (self.eq(ONE)) return ONE;
 
-            // Newton's method for integer square root
-            var x = self;
-            var y = (x.wrapping_add(ONE)).wrapping_shr(1);
+            // Newton's method with overflow-free initial estimate 2^ceil(bit_len / 2)
+            // and overflow-free floor average: (a & b) + ((a ^ b) >> 1).
+            const shift: u32 = @intCast((self.bit_len() + 1) / 2);
+            var x = if (shift < bits) ONE.wrapping_shl(shift) else self;
+            var q = self.wrapping_div(x);
+            var y = x.bit_and(q).wrapping_add(x.bit_xor(q).wrapping_shr(1));
 
             while (y.lt(x)) {
                 x = y;
-                y = (x.wrapping_add(self.wrapping_div(x))).wrapping_shr(1);
+                q = self.wrapping_div(x);
+                y = x.bit_and(q).wrapping_add(x.bit_xor(q).wrapping_shr(1));
             }
 
             return x;
@@ -1353,7 +1380,8 @@ pub fn Uint(comptime bits: usize, comptime limbs: usize) type {
                 return;
             }
 
-            var buffer: [80]u8 = undefined;
+            const max_dec_digits = (bits * 302) / 1000 + 2;
+            var buffer: [max_dec_digits]u8 = undefined;
             var index: usize = buffer.len;
             var n = self;
             const base = Self.from_u64(10);
@@ -1409,7 +1437,8 @@ pub fn Uint(comptime bits: usize, comptime limbs: usize) type {
             }
 
             try writer.writeAll("0o");
-            var buffer: [90]u8 = undefined;
+            const max_oct_digits = (bits + 2) / 3 + 1;
+            var buffer: [max_oct_digits]u8 = undefined;
             var index: usize = buffer.len;
             var n = self;
             const base = Self.from_u64(8);
@@ -1593,21 +1622,19 @@ pub fn Uint(comptime bits: usize, comptime limbs: usize) type {
             return bytes;
         }
 
-        // Optimized memory-aligned load from big-endian bytes
+        // Optimized unaligned-safe load from big-endian bytes
         pub fn loadBE(bytes: *const [(bits + 7) / 8]u8) Self {
             if (bits == 0) return ZERO;
 
             var result = ZERO;
             const byte_count = (bits + 7) / 8;
 
-            // For aligned 256-bit loads, use optimized path
+            // For 256-bit loads, read four big-endian u64 words safely without alignment UB
             if (comptime bits == 256 and limbs == 4 and byte_count == 32) {
-                const src_ptr = @as([*]const u64, @ptrCast(@alignCast(bytes)));
-                // Load in reverse order for big-endian
-                result.limbs[0] = @byteSwap(src_ptr[3]);
-                result.limbs[1] = @byteSwap(src_ptr[2]);
-                result.limbs[2] = @byteSwap(src_ptr[1]);
-                result.limbs[3] = @byteSwap(src_ptr[0]);
+                result.limbs[3] = std.mem.readInt(u64, bytes[0..8], .big);
+                result.limbs[2] = std.mem.readInt(u64, bytes[8..16], .big);
+                result.limbs[1] = std.mem.readInt(u64, bytes[16..24], .big);
+                result.limbs[0] = std.mem.readInt(u64, bytes[24..32], .big);
                 return result;
             }
 
@@ -1615,20 +1642,18 @@ pub fn Uint(comptime bits: usize, comptime limbs: usize) type {
             return Self.from_be_bytes(bytes);
         }
 
-        // Optimized memory-aligned store to big-endian bytes
+        // Optimized unaligned-safe store to big-endian bytes
         pub fn storeBE(self: Self, bytes: *[(bits + 7) / 8]u8) void {
             if (bits == 0) return;
 
             const byte_count = (bits + 7) / 8;
 
-            // For aligned 256-bit stores, use optimized path
+            // For 256-bit stores, write four big-endian u64 words safely without alignment UB
             if (comptime bits == 256 and limbs == 4 and byte_count == 32) {
-                const dst_ptr = @as([*]u64, @ptrCast(@alignCast(bytes)));
-                // Store in reverse order for big-endian
-                dst_ptr[0] = @byteSwap(self.limbs[3]);
-                dst_ptr[1] = @byteSwap(self.limbs[2]);
-                dst_ptr[2] = @byteSwap(self.limbs[1]);
-                dst_ptr[3] = @byteSwap(self.limbs[0]);
+                std.mem.writeInt(u64, bytes[0..8], self.limbs[3], .big);
+                std.mem.writeInt(u64, bytes[8..16], self.limbs[2], .big);
+                std.mem.writeInt(u64, bytes[16..24], self.limbs[1], .big);
+                std.mem.writeInt(u64, bytes[24..32], self.limbs[0], .big);
                 return;
             }
 
@@ -4138,4 +4163,53 @@ test "maximum" {
     };
     const with_max_result = U256.maximum(&with_max);
     try testing.expect(with_max_result.eq(U256.MAX));
+}
+
+test "Uint regressions: ltBranchFree non-256, sqrt(MAX), unaligned loadBE/storeBE, format >256, reverse/swap <=32" {
+    const U256 = Uint(256, 4);
+    // 1. ltBranchFree for non-256-bit multi-limb types (Uint(128, 2), Uint(512, 8))
+    const U128 = Uint(128, 2);
+    const a128 = U128.from_limbs(.{ 0, 1 }); // 1 << 64
+    const b128 = U128.from_limbs(.{ 0, 2 }); // 2 << 64
+    try testing.expect(a128.ltBranchFree(b128));
+    try testing.expect(!b128.ltBranchFree(a128));
+    try testing.expect(!a128.ltBranchFree(a128));
+    const c128 = U128.from_limbs(.{ 5, 2 });
+    const d128 = U128.from_limbs(.{ 10, 2 });
+    try testing.expect(c128.ltBranchFree(d128));
+    try testing.expect(!d128.ltBranchFree(c128));
+
+    // 2. sqrt(U256.MAX) == 2^128 - 1 (must not wrap to 0)
+    const root_max = U256.MAX.sqrt();
+    const expected_root = U256.from_int((@as(u256, 1) << 128) - 1);
+    try testing.expect(root_max.eq(expected_root));
+    try testing.expectEqual(@as(u256, 1), U256.from_int(2).sqrt().to_native());
+    try testing.expectEqual(@as(u256, 1), U256.from_int(3).sqrt().to_native());
+    try testing.expectEqual(@as(u256, 2), U256.from_int(4).sqrt().to_native());
+
+    // 3. loadBE / storeBE on unaligned 1-byte-aligned buffer
+    var unaligned_buf: [33]u8 = @splat(0);
+    const sample = U256.from_int(0x0102030405060708090a0b0c0d0e0f10);
+    sample.storeBE(unaligned_buf[1..33]);
+    const loaded = U256.loadBE(unaligned_buf[1..33]);
+    try testing.expect(loaded.eq(sample));
+
+    // 4. format_decimal / format_octal on Uint(512, 8) (must not underflow buffer)
+    const U512 = Uint(512, 8);
+    var dec_buf: [256]u8 = undefined;
+    const dec_str = try std.fmt.bufPrint(&dec_buf, "{d}", .{U512.MAX});
+    try testing.expectEqual(@as(usize, 155), dec_str.len);
+    var oct_buf: [256]u8 = undefined;
+    const oct_str = try std.fmt.bufPrint(&oct_buf, "{o}", .{U512.MAX});
+    try testing.expectEqual(@as(usize, 173), oct_str.len); // "0o" + 171 octal digits
+
+    // 5. reverse_bits / swap_bytes for bits <= 32
+    const U32 = Uint(32, 1);
+    const v32 = U32.from_u64(0x12345678);
+    try testing.expectEqual(@as(u64, 0x78563412), v32.swap_bytes().limbs[0]);
+    try testing.expectEqual(@as(u64, @bitReverse(@as(u32, 0x12345678))), v32.reverse_bits().limbs[0]);
+    const U16 = Uint(16, 1);
+    const v16 = U16.from_u64(0x1234);
+    try testing.expectEqual(@as(u64, 0x3412), v16.swap_bytes().limbs[0]);
+    try testing.expectEqual(@as(u64, @bitReverse(@as(u16, 0x1234))), v16.reverse_bits().limbs[0]);
 }

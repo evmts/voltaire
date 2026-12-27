@@ -70,6 +70,15 @@ export function modexpBytes(
  * Arbitrary-precision modular exponentiation `base^exp mod modulus` via native Zig FFI.
  */
 export function modexp(base: bigint, exp: bigint, modulus: bigint): bigint {
+	if (base < 0n) {
+		throw new RangeError("Base cannot be negative");
+	}
+	if (exp < 0n) {
+		throw new RangeError("Exponent cannot be negative");
+	}
+	if (modulus < 0n) {
+		throw new RangeError("Modulus cannot be negative");
+	}
 	if (modulus === 0n) {
 		throw new Error("Division by zero: modulus cannot be zero");
 	}

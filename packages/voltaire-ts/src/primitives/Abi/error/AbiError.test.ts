@@ -22,7 +22,7 @@ const getSelector = GetSelector({ keccak256String });
 // Mock AbiError factory for testing
 // biome-ignore lint/suspicious/noExplicitAny: test mock requires any
 function AbiError(error: any) {
-	if (!error || error.type !== "error") {
+	if (error?.type !== "error") {
 		throw new TypeError("Invalid error definition: must have type='error'");
 	}
 	const result = { ...error };

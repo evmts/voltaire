@@ -25,7 +25,8 @@ describe("PackedUserOperation", () => {
 		expect(packed.gasFees.length).toBe(32);
 	});
 
-	test("computes hash", () => {
+	test("computes hash matching ERC-4337 v0.7 96-byte outer abi.encode", async () => {
+		const { hash: keccak256 } = await import("../../crypto/Keccak256/hash.js");
 		const accountGasLimits = new Uint8Array(32);
 		const gasFees = new Uint8Array(32);
 
@@ -41,9 +42,27 @@ describe("PackedUserOperation", () => {
 			signature: "0x",
 		});
 
-		const hash = PackedUserOperation.hash(packed, EntryPoint.ENTRYPOINT_V07, 1);
-		expect(hash).toBeInstanceOf(Uint8Array);
-		expect(hash.length).toBe(32);
+		const computed = PackedUserOperation.hash(
+			packed,
+			EntryPoint.ENTRYPOINT_V07,
+			1,
+		);
+		expect(computed).toBeInstanceOf(Uint8Array);
+		expect(computed.length).toBe(32);
+
+		const inner = new Uint8Array(256);
+		inner.set(packed.sender, 12);
+		inner.set(keccak256(new Uint8Array(0)), 64);
+		inner.set(keccak256(new Uint8Array(0)), 96);
+		const view = new DataView(inner.buffer);
+		view.setBigUint64(160 + 24, 50000n, false);
+		inner.set(keccak256(new Uint8Array(0)), 224);
+
+		const outer = new Uint8Array(96);
+		outer.set(keccak256(inner), 0);
+		outer.set(EntryPoint.ENTRYPOINT_V07, 32 + 12);
+		outer[95] = 1;
+		expect(computed).toEqual(keccak256(outer));
 	});
 
 	test("unpacks to UserOperation", () => {

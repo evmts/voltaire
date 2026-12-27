@@ -1,48 +1,28 @@
 const std = @import("std");
-const basicTypes = @import("basicTypes.zig");
+const container = @import("container.zig");
 
 /// SSZ encoding for variable-length types
 /// See: https://github.com/ethereum/consensus-specs/blob/dev/ssz/simple-serialize.md
 /// Encodes a vector (fixed-length homogeneous collection)
 /// Caller owns returned memory
 pub fn encodeVector(allocator: std.mem.Allocator, comptime T: type, items: []const T) ![]u8 {
-    const item_size = @sizeOf(T);
-    const total_size = items.len * item_size;
+    const item_size = try container.fixedSize(T);
+    const total_size = try std.math.mul(usize, items.len, item_size);
     const result = try allocator.alloc(u8, total_size);
     errdefer allocator.free(result);
 
     for (items, 0..) |item, i| {
-        const offset = i * item_size;
-        const item_bytes = std.mem.asBytes(&item);
-        @memcpy(result[offset..][0..item_size], item_bytes);
+        try container.encodeFixedInto(T, item, result[i * item_size ..][0..item_size]);
     }
-
     return result;
 }
 
-/// Encodes a list (variable-length with max size)
-/// List encoding: length prefix (4 bytes) + serialized items
-/// Caller owns returned memory
+/// A list of fixed-size elements has the same wire format as a vector.
+/// Its size bound is a validation constraint and is not included in the payload.
+/// Caller owns returned memory.
 pub fn encodeList(allocator: std.mem.Allocator, comptime T: type, items: []const T, max: usize) ![]u8 {
     if (items.len > max) return error.ExceedsMaxLength;
-
-    const item_size = @sizeOf(T);
-    const total_size = 4 + (items.len * item_size);
-    const result = try allocator.alloc(u8, total_size);
-    errdefer allocator.free(result);
-
-    // Write length prefix
-    const len_bytes = basicTypes.encodeUint32(@intCast(items.len));
-    @memcpy(result[0..4], &len_bytes);
-
-    // Write items
-    for (items, 0..) |item, i| {
-        const offset = 4 + (i * item_size);
-        const item_bytes = std.mem.asBytes(&item);
-        @memcpy(result[offset..][0..item_size], item_bytes);
-    }
-
-    return result;
+    return encodeVector(allocator, T, items);
 }
 
 /// Encodes a bitvector (fixed-length collection of bits)
@@ -135,16 +115,26 @@ test "encodeList" {
     const result = try encodeList(allocator, u8, &items, 10);
     defer allocator.free(result);
 
-    try std.testing.expectEqual(@as(usize, 7), result.len); // 4 byte prefix + 3 items
-    // Check length prefix (little-endian)
-    try std.testing.expectEqual(@as(u8, 3), result[0]);
-    try std.testing.expectEqual(@as(u8, 0), result[1]);
-    try std.testing.expectEqual(@as(u8, 0), result[2]);
-    try std.testing.expectEqual(@as(u8, 0), result[3]);
-    // Check items
-    try std.testing.expectEqual(@as(u8, 1), result[4]);
-    try std.testing.expectEqual(@as(u8, 2), result[5]);
-    try std.testing.expectEqual(@as(u8, 3), result[6]);
+    try std.testing.expectEqualSlices(u8, &items, result);
+    const empty = try encodeList(allocator, u8, &.{}, 10);
+    defer allocator.free(empty);
+    try std.testing.expectEqual(0, empty.len);
+    const words = try encodeList(allocator, u16, &.{ 0x1234, 0x5678 }, 2);
+    defer allocator.free(words);
+    try std.testing.expectEqualSlices(u8, &.{ 0x34, 0x12, 0x78, 0x56 }, words);
+}
+
+test "collections encode fields in declaration order without native padding" {
+    const allocator = std.testing.allocator;
+    const Item = struct { a: u8, b: u64 };
+    const item = Item{ .a = 1, .b = 2 };
+    const single = try container.encodeContainer(allocator, Item, item);
+    defer allocator.free(single);
+    const vector = try encodeVector(allocator, Item, &.{item});
+    defer allocator.free(vector);
+    try std.testing.expectEqualSlices(u8, single, vector);
+    try std.testing.expectEqualSlices(u8, &.{ 1, 2, 0, 0, 0, 0, 0, 0, 0 }, vector);
+    try std.testing.expectError(error.NotFixedSize, encodeList(allocator, []const u8, &.{"a"}, 1));
 }
 
 test "encodeList exceeds max" {

@@ -23,7 +23,7 @@ export function decode(functionName, data) {
 		(item) => item.type === "function" && item.name === functionName,
 	);
 
-	if (!item || item.type !== "function") {
+	if (item?.type !== "function") {
 		throw new AbiItemNotFoundError(
 			`Function "${functionName}" not found in ABI`,
 			{

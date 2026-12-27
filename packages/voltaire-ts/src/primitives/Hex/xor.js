@@ -1,6 +1,33 @@
 import { InvalidFormatError, InvalidLengthError } from "../errors/index.js";
-import { fromBytes } from "./fromBytes.js";
 import { hexCharToValue } from "./utils.js";
+
+const HEX_CHARS = "0123456789abcdef";
+
+/**
+ * Validate hex operand prefix and even digit length.
+ * @param {string} value
+ * @returns {string}
+ */
+function validateHexDigits(value) {
+	if (!value.startsWith("0x")) {
+		throw new InvalidFormatError("Invalid hex format: missing 0x prefix", {
+			code: "HEX_MISSING_PREFIX",
+			value,
+			expected: "0x-prefixed hex string",
+			docsPath: "/primitives/hex#error-handling",
+		});
+	}
+	const digits = value.slice(2);
+	if (digits.length % 2 !== 0) {
+		throw new InvalidLengthError("Invalid hex length: odd number of digits", {
+			code: "HEX_ODD_LENGTH",
+			value,
+			expected: "even number of hex digits",
+			docsPath: "/primitives/hex#error-handling",
+		});
+	}
+	return digits;
+}
 
 /**
  * XOR with another hex string of same length
@@ -19,102 +46,53 @@ import { hexCharToValue } from "./utils.js";
  * const result = Hex.xor(hex, '0x34'); // '0x26'
  * ```
  */
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: XOR requires inline hex parsing for both operands
 export function xor(hex, other) {
-	// Convert hex to bytes
-	if (!hex.startsWith("0x"))
-		throw new InvalidFormatError("Invalid hex format: missing 0x prefix", {
-			code: "HEX_MISSING_PREFIX",
+	const digitsA = validateHexDigits(hex);
+	const digitsB = validateHexDigits(other);
+
+	if (digitsA.length !== digitsB.length) {
+		throw new InvalidLengthError("Hex strings must have same length for XOR", {
+			code: "HEX_LENGTH_MISMATCH",
 			value: hex,
-			expected: "0x-prefixed hex string",
+			expected: `${digitsB.length / 2} bytes`,
+			context: {
+				hexLength: digitsA.length / 2,
+				otherLength: digitsB.length / 2,
+			},
 			docsPath: "/primitives/hex#error-handling",
 		});
+	}
 
-	const hexDigitsA = hex.slice(2);
-	if (hexDigitsA.length % 2 !== 0)
-		throw new InvalidLengthError("Invalid hex length: odd number of digits", {
-			code: "HEX_ODD_LENGTH",
-			value: hex,
-			expected: "even number of hex digits",
-			docsPath: "/primitives/hex#error-handling",
-		});
-
-	const bytesA = new Uint8Array(hexDigitsA.length / 2);
-	for (let i = 0; i < hexDigitsA.length; i += 2) {
-		const charHigh = hexDigitsA[i];
-		const charLow = hexDigitsA[i + 1];
-		const high = hexCharToValue(charHigh);
-		const low = hexCharToValue(charLow);
-		if (high === null || low === null)
+	let result = "0x";
+	for (let i = 0; i < digitsA.length; i++) {
+		const nibA = hexCharToValue(digitsA[i]);
+		if (nibA === null) {
 			throw new InvalidFormatError(
-				`Invalid hex character at position ${i + 2}: '${charHigh ?? ""}${charLow ?? ""}'`,
+				`Invalid hex character at position ${i + 2}: '${digitsA[i] ?? ""}'`,
 				{
 					code: "HEX_INVALID_CHARACTER",
 					value: hex,
 					expected: "valid hex characters (0-9, a-f, A-F)",
-					context: {
-						position: i + 2,
-						character: (charHigh ?? "") + (charLow ?? ""),
-					},
+					context: { position: i + 2, character: digitsA[i] ?? "" },
 					docsPath: "/primitives/hex#error-handling",
 				},
 			);
-		bytesA[i / 2] = high * 16 + low;
-	}
-
-	// Convert other to bytes
-	if (!other.startsWith("0x"))
-		throw new InvalidFormatError("Invalid hex format: missing 0x prefix", {
-			code: "HEX_MISSING_PREFIX",
-			value: other,
-			expected: "0x-prefixed hex string",
-			docsPath: "/primitives/hex#error-handling",
-		});
-
-	const hexDigitsB = other.slice(2);
-	if (hexDigitsB.length % 2 !== 0)
-		throw new InvalidLengthError("Invalid hex length: odd number of digits", {
-			code: "HEX_ODD_LENGTH",
-			value: other,
-			expected: "even number of hex digits",
-			docsPath: "/primitives/hex#error-handling",
-		});
-
-	const bytesB = new Uint8Array(hexDigitsB.length / 2);
-	for (let i = 0; i < hexDigitsB.length; i += 2) {
-		const charHigh = hexDigitsB[i];
-		const charLow = hexDigitsB[i + 1];
-		const high = hexCharToValue(charHigh);
-		const low = hexCharToValue(charLow);
-		if (high === null || low === null)
+		}
+		const nibB = hexCharToValue(digitsB[i]);
+		if (nibB === null) {
 			throw new InvalidFormatError(
-				`Invalid hex character at position ${i + 2}: '${charHigh ?? ""}${charLow ?? ""}'`,
+				`Invalid hex character at position ${i + 2}: '${digitsB[i] ?? ""}'`,
 				{
 					code: "HEX_INVALID_CHARACTER",
 					value: other,
 					expected: "valid hex characters (0-9, a-f, A-F)",
-					context: {
-						position: i + 2,
-						character: (charHigh ?? "") + (charLow ?? ""),
-					},
+					context: { position: i + 2, character: digitsB[i] ?? "" },
 					docsPath: "/primitives/hex#error-handling",
 				},
 			);
-		bytesB[i / 2] = high * 16 + low;
+		}
+		result += HEX_CHARS[nibA ^ nibB];
 	}
 
-	if (bytesA.length !== bytesB.length) {
-		throw new InvalidLengthError("Hex strings must have same length for XOR", {
-			code: "HEX_LENGTH_MISMATCH",
-			value: hex,
-			expected: `${bytesB.length} bytes`,
-			context: { hexLength: bytesA.length, otherLength: bytesB.length },
-			docsPath: "/primitives/hex#error-handling",
-		});
-	}
-	const result = new Uint8Array(bytesA.length);
-	for (let i = 0; i < bytesA.length; i++) {
-		result[i] = (bytesA[i] ?? 0) ^ (bytesB[i] ?? 0);
-	}
-	return fromBytes(result);
+	return /** @type {import('./HexType.js').HexType} */ (result);
 }

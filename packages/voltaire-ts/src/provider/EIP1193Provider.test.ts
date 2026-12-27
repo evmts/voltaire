@@ -8,8 +8,17 @@
  * - Standard events (connect, disconnect, chainChanged, accountsChanged, message)
  */
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
+import { Keccak256 } from "../crypto/Keccak256/index.js";
+import type { EIP1193EventMap } from "./events/EIP1193Events.js";
+import { ProviderRpcError } from "./events/ProviderRpcError.js";
+import type { HttpProvider } from "./HttpProvider.js";
+import { InMemoryProvider } from "./InMemoryProvider.js";
+import type { Provider } from "./Provider.js";
+import { clearTransientStorage, StateManagerHost } from "./StateManagerHost.js";
+import type { TypedProvider } from "./TypedProvider.js";
 import type { RequestArguments } from "./types.js";
+import type { WebSocketProvider } from "./WebSocketProvider.js";
 
 describe("EIP-1193 Compliance", () => {
 	describe("RequestArguments Interface", () => {
@@ -408,6 +417,79 @@ describe("EIP-1193 Compliance", () => {
 			eventNames.forEach((name) => {
 				expect(typeof name).toBe("string");
 			});
+		});
+
+		it("concrete providers satisfy Provider and TypedProvider contracts", () => {
+			expectTypeOf<HttpProvider>().toExtend<Provider>();
+			expectTypeOf<WebSocketProvider>().toExtend<Provider>();
+			expectTypeOf<InMemoryProvider>().toExtend<Provider>();
+			expectTypeOf<Provider>().toExtend<
+				Pick<TypedProvider<never, EIP1193EventMap>, "on" | "removeListener">
+			>();
+		});
+
+		it("InMemoryProvider enforces real keccak, genesis 0, balance checks, and ProviderRpcError", async () => {
+			const provider = new InMemoryProvider({
+				accounts: [
+					{
+						address: "0x1111111111111111111111111111111111111111",
+						balance: "0x1000000000000000",
+					},
+				],
+			});
+
+			expect(await provider.request({ method: "eth_blockNumber" })).toBe("0x0");
+
+			const sha3 = await provider.request({
+				method: "web3_sha3",
+				params: ["0x68656c6c6f"],
+			});
+			const expected = `0x${Array.from(
+				Keccak256.hash(new Uint8Array([0x68, 0x65, 0x6c, 0x6c, 0x6f])),
+			)
+				.map((b) => b.toString(16).padStart(2, "0"))
+				.join("")}`;
+			expect(sha3).toBe(expected);
+
+			// Insufficient balance tx fails with status 0x0 and does not debit sender
+			const txHash = (await provider.request({
+				method: "eth_sendTransaction",
+				params: [
+					{
+						from: "0x1111111111111111111111111111111111111111",
+						to: "0x2222222222222222222222222222222222222222",
+						value: "0xffffffffffffffffffffffff",
+					},
+				],
+			})) as string;
+			const receipt = (await provider.request({
+				method: "eth_getTransactionReceipt",
+				params: [txHash],
+			})) as { status: string };
+			expect(receipt.status).toBe("0x0");
+
+			// Unsupported method throws ProviderRpcError (instanceof Error)
+			await expect(
+				provider.request({ method: "eth_nonExistentMethod" }),
+			).rejects.toBeInstanceOf(ProviderRpcError);
+
+			// Accumulating evm_increaseTime advances timestamp across calls
+			await provider.request({ method: "evm_increaseTime", params: [100] });
+			await provider.request({ method: "evm_increaseTime", params: [50] });
+			await provider.request({ method: "evm_mine" });
+			const latest = (await provider.request({
+				method: "eth_getBlockByNumber",
+				params: ["latest", false],
+			})) as { timestamp: string };
+			expect(BigInt(latest.timestamp)).toBeGreaterThan(0n);
+
+			// Clear transient storage helper isolates per-host WeakMap state
+			const host = StateManagerHost({} as never);
+			const addr = new Uint8Array(20) as never;
+			host.setTransientStorage(addr, 1n, 99n);
+			expect(host.getTransientStorage(addr, 1n)).toBe(99n);
+			clearTransientStorage(host);
+			expect(host.getTransientStorage(addr, 1n)).toBe(0n);
 		});
 	});
 });

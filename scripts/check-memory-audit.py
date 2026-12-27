@@ -38,6 +38,7 @@ What this linter enforces
 from __future__ import annotations
 
 import argparse
+import bisect
 import collections
 import json
 import os
@@ -215,37 +216,26 @@ WEAK_ARG_PATTERNS = (
 )
 
 
+ZIG_NONCODE_RE = re.compile(
+    r'//[^\n]*|\\\\[^\n]*|@"(?:\\.|[^"\\\n])*"|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\''
+)
+BRACKET_RE = re.compile(r"[(){}]")
+
+
+def _blank_zig_token(m: re.Match[str]) -> str:
+    s = m.group(0)
+    if s.startswith('@"'):
+        return s
+    if s[0] in ('"', "'"):
+        if len(s) >= 2 and s[-1] == s[0]:
+            return s[0] + (" " * (len(s) - 2)) + s[-1]
+        return s[0] + (" " * (len(s) - 1))
+    return " " * len(s)
+
+
 def blank_noncode(text: str) -> str:
     """Replace comments and string/char literal bodies with spaces, preserving offsets/newlines."""
-    out = list(text)
-    i = 0
-    n = len(text)
-    while i < n:
-        c = text[i]
-        two = text[i : i + 2]
-        if two == "//" or two == "\\\\":
-            end = text.find("\n", i)
-            end = n if end == -1 else end
-            for k in range(i, end):
-                out[k] = " "
-            i = end
-        elif c == '"' or c == "'":
-            # Keep @"identifier" intact so escaped Zig identifiers like @"return" still parse.
-            if c == '"' and i > 0 and text[i - 1] == "@":
-                k = i + 1
-                while k < n and text[k] != '"' and text[k] != "\n":
-                    k += 2 if text[k] == "\\" else 1
-                i = min(k, n) + 1
-                continue
-            k = i + 1
-            while k < n and text[k] != c and text[k] != "\n":
-                k += 2 if text[k] == "\\" else 1
-            for j in range(i + 1, min(k, n)):
-                out[j] = " "
-            i = min(k, n) + 1
-        else:
-            i += 1
-    return "".join(out)
+    return ZIG_NONCODE_RE.sub(_blank_zig_token, text)
 
 
 def blank_rust_noncode(text: str) -> str:
@@ -290,8 +280,37 @@ def blank_rust_noncode(text: str) -> str:
     return "".join(out)
 
 
-def matching_close(code: str, open_pos: int, open_ch: str, close_ch: str) -> int:
+def build_bracket_map(code: str) -> dict[int, int]:
+    """Map every opening '(' or '{' index to index just past its matching closing char in O(N)."""
+    matches: dict[int, int] = {}
+    paren_stack: list[int] = []
+    brace_stack: list[int] = []
+    for m in BRACKET_RE.finditer(code):
+        ch = m.group(0)
+        pos = m.start()
+        if ch == "(":
+            paren_stack.append(pos)
+        elif ch == ")":
+            if paren_stack:
+                matches[paren_stack.pop()] = pos + 1
+        elif ch == "{":
+            brace_stack.append(pos)
+        else:
+            if brace_stack:
+                matches[brace_stack.pop()] = pos + 1
+    return matches
+
+
+def matching_close(
+    code: str,
+    open_pos: int,
+    open_ch: str,
+    close_ch: str,
+    bmap: dict[int, int] | None = None,
+) -> int:
     """Return index just past matching `close_ch` for `open_ch` at `open_pos`."""
+    if bmap is not None:
+        return bmap.get(open_pos, len(code))
     depth = 0
     for k in range(open_pos, len(code)):
         ch = code[k]
@@ -331,13 +350,17 @@ def collect_prod_zig_files(repo: pathlib.Path) -> list[str]:
     return sorted(files)
 
 
-def _find_fn_body(code: str, paren_pos: int) -> tuple[int, int] | None:
+def _find_fn_body(
+    code: str,
+    paren_pos: int,
+    bmap: dict[int, int] | None = None,
+) -> tuple[int, int] | None:
     """Given the `(` of a function declaration, return `(brace_start, brace_end)` or None."""
-    k = matching_close(code, paren_pos, "(", ")")
+    k = matching_close(code, paren_pos, "(", ")", bmap)
     n = len(code)
     while k < n and code[k] not in "{;":
         if code[k] == "(":
-            k = matching_close(code, k, "(", ")")
+            k = matching_close(code, k, "(", ")", bmap)
             continue
         k += 1
     # Skip inline `error{...}` and anonymous `struct/union/enum {...}` return type
@@ -345,14 +368,14 @@ def _find_fn_body(code: str, paren_pos: int) -> tuple[int, int] | None:
     while k < n and code[k] == "{" and re.search(
         r"(?:error|struct|union|enum(?:\([^)]*\))?)$", code[max(0, k - 40) : k].rstrip()
     ):
-        k = matching_close(code, k, "{", "}")
+        k = matching_close(code, k, "{", "}", bmap)
         while k < n and code[k] not in "{;":
             if code[k] == "(":
-                k = matching_close(code, k, "(", ")")
+                k = matching_close(code, k, "(", ")", bmap)
                 continue
             k += 1
     if k < n and code[k] == "{":
-        return (k, matching_close(code, k, "{", "}"))
+        return (k, matching_close(code, k, "{", "}", bmap))
     return None
 
 
@@ -365,26 +388,30 @@ def _blank_span(buf: list[str], start: int, end: int) -> None:
 def scan_zig_source(text: str) -> dict[str, dict[str, int]]:
     """Return `{qualified_scope: {op_name: count}}` for every production memory op in `text`."""
     raw_code = blank_noncode(text)
+    raw_bmap = build_bracket_map(raw_code)
     buf = list(raw_code)
 
     # 1. Blank all `test ... { ... }` blocks (including nested ones).
+    changed = False
     for m in TEST_DECL_RE.finditer(raw_code):
         brace = m.end() - 1
-        end = matching_close(raw_code, brace, "{", "}")
+        end = matching_close(raw_code, brace, "{", "}", raw_bmap)
         _blank_span(buf, m.start(), end)
+        changed = True
 
-    code = "".join(buf)
+    code = "".join(buf) if changed else raw_code
+    bmap = build_bracket_map(code) if changed else raw_bmap
 
     # 2. Collect all type containers (`const Foo = struct { ... }`) and function bodies.
     containers: list[tuple[int, int, str]] = []
     for m in TYPE_DECL_RE.finditer(code):
         brace = m.end() - 1
-        end = matching_close(code, brace, "{", "}")
+        end = matching_close(code, brace, "{", "}", bmap)
         containers.append((brace, end, m.group("name")))
 
     fn_spans: list[tuple[int, int, int, str, bool]] = []
     for m in FN_DECL_RE.finditer(code):
-        body = _find_fn_body(code, m.end() - 1)
+        body = _find_fn_body(code, m.end() - 1, bmap)
         if body is None:
             continue
         b_start, b_end = body
@@ -393,61 +420,88 @@ def scan_zig_source(text: str) -> dict[str, dict[str, int]]:
 
     # 3. Blank private test-only helper functions that directly reference `std.testing` / `testing.*`.
     #    (Production Zig functions never reference `std.testing`.)
-    test_helper_ranges: list[tuple[int, int]] = []
+    blanked_helpers = False
     for decl_start, b_start, b_end, _name, is_pub in fn_spans:
         if not is_pub and TEST_ONLY_MARKERS_RE.search(code[b_start:b_end]):
-            test_helper_ranges.append((decl_start, b_end))
             _blank_span(buf, decl_start, b_end)
+            blanked_helpers = True
 
     # Also blank private `const <Name> = struct { ... }` test-only mock types that use `std.testing`.
     for c_start, c_end, _cname in containers:
         prefix = code[max(0, c_start - 80) : c_start]
         if "pub const " not in prefix and TEST_ONLY_MARKERS_RE.search(code[c_start:c_end]):
             _blank_span(buf, c_start, c_end)
+            blanked_helpers = True
 
-    code = "".join(buf)
+    if blanked_helpers:
+        code = "".join(buf)
+        bmap = build_bracket_map(code)
 
     # 4. Rebuild surviving functions and containers on the cleaned code.
-    containers = []
-    for m in TYPE_DECL_RE.finditer(code):
-        brace = m.end() - 1
-        end = matching_close(code, brace, "{", "}")
-        containers.append((brace, end, m.group("name")))
+    if blanked_helpers:
+        containers = []
+        for m in TYPE_DECL_RE.finditer(code):
+            brace = m.end() - 1
+            end = matching_close(code, brace, "{", "}", bmap)
+            containers.append((brace, end, m.group("name")))
 
     live_fns: list[tuple[int, int, int, str]] = []
     fn_decl_name_spans: set[tuple[int, int]] = set()
     for m in FN_DECL_RE.finditer(code):
         fn_decl_name_spans.add((m.start("name"), m.end("name")))
-        body = _find_fn_body(code, m.end() - 1)
+        body = _find_fn_body(code, m.end() - 1, bmap)
         if body is None:
             continue
         live_fns.append((m.start(), body[0], body[1], m.group("name")))
 
-    # Compute unique qualified names for every live function.
+    # Compute unique qualified names for every live function using prefix-max-end pruning.
+    all_enclosers: list[tuple[int, int, str]] = [
+        (c_start, c_end, cname) for c_start, c_end, cname in containers
+    ] + [(o_start, o_end, oname) for _o_decl, o_start, o_end, oname in live_fns]
+    all_enclosers.sort(key=lambda x: x[0])
+    enc_starts = [e[0] for e in all_enclosers]
+    enc_max_end: list[int] = []
+    cur_max = 0
+    for _s, e, _n in all_enclosers:
+        if e > cur_max:
+            cur_max = e
+        enc_max_end.append(cur_max)
+
     fn_records: list[tuple[int, int, str]] = []
     seen_qnames: collections.Counter[str] = collections.Counter()
     for decl_start, b_start, b_end, fname in sorted(live_fns, key=lambda x: x[1]):
         enclosing: list[tuple[int, str]] = []
-        for c_start, c_end, cname in containers:
-            if c_start < decl_start and b_end <= c_end:
-                enclosing.append((c_start, cname))
-        for _o_decl, o_start, o_end, oname in live_fns:
-            if o_start < decl_start and b_end <= o_end:
-                enclosing.append((o_start, oname))
-        enclosing.sort(key=lambda x: x[0])
+        idx = bisect.bisect_left(enc_starts, decl_start) - 1
+        while idx >= 0 and enc_max_end[idx] >= b_end:
+            e_start, e_end, ename = all_enclosers[idx]
+            if e_start < decl_start and b_end <= e_end:
+                enclosing.append((e_start, ename))
+            idx -= 1
+        enclosing.reverse()
         parts = [name for _, name in enclosing] + [fname]
         base_qname = ".".join(parts)
         seen_qnames[base_qname] += 1
         qname = base_qname if seen_qnames[base_qname] == 1 else f"{base_qname}#{seen_qnames[base_qname]}"
         fn_records.append((b_start, b_end, qname))
 
+    fn_starts = [r[0] for r in fn_records]
+    fn_max_end: list[int] = []
+    cur_fn_max = 0
+    for _s, e, _q in fn_records:
+        if e > cur_fn_max:
+            cur_fn_max = e
+        fn_max_end.append(cur_fn_max)
+
     def scope_at(pos: int) -> str:
         best: tuple[int, str] | None = None
-        for b_start, b_end, qname in fn_records:
+        idx = bisect.bisect_right(fn_starts, pos) - 1
+        while idx >= 0 and fn_max_end[idx] > pos:
+            b_start, b_end, qname = fn_records[idx]
             if b_start <= pos < b_end:
                 span = b_end - b_start
                 if best is None or span < best[0]:
                     best = (span, qname)
+            idx -= 1
         return best[1] if best is not None else "<module>"
 
     # 5. Extract every memory operation call and allocator constructor/reference.

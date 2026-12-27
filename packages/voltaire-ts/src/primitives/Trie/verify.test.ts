@@ -69,4 +69,59 @@ describe("verify", () => {
 			expect(result.value).toEqual(val);
 		}
 	});
+
+	it("rejects forged short (<32B) child leaf when parent references a 32-byte hash", () => {
+		// Create a trie whose branch child is >= 32 bytes (so parent stores its 32-byte hash)
+		let trie = init();
+		const keyA = new Uint8Array([0x10]);
+		const keyB = new Uint8Array([0x20]);
+		trie = put(trie, keyA, new Uint8Array(40).fill(0xaa));
+		trie = put(trie, keyB, new Uint8Array(40).fill(0xbb));
+		const root = rootHash(trie);
+
+		const legitProof = prove(trie, keyA).proof;
+		expect(legitProof.length).toBeGreaterThanOrEqual(2);
+
+		// Forge a short (<32B) RLP leaf for remaining nibble [0] with fake value [0xde, 0xad]
+		// HP([0], leaf=true) = 0x30 (odd leaf with nibble 0); RLP([0x30, 0xdead]) = [0xc4, 0x30, 0x82, 0xde, 0xad]
+		const forgedLeaf = rlpEncode([
+			new Uint8Array([0x30]),
+			new Uint8Array([0xde, 0xad]),
+		]);
+		expect(forgedLeaf.length).toBeLessThan(32);
+
+		const forgedProof = [legitProof[0], forgedLeaf];
+		const res = verify(root, keyA, forgedProof);
+		expect(res.valid).toBe(false);
+		expect(res.value).toBe(null);
+	});
+
+	it("rejects proofs with extra trailing nodes or truncated RLP", () => {
+		let trie = init();
+		const key = new Uint8Array([0x01]);
+		trie = put(trie, key, new Uint8Array([0xaa]));
+		const root = rootHash(trie);
+		const legitProof = prove(trie, key).proof;
+
+		const withTrailing = [...legitProof, new Uint8Array([0xc0])];
+		expect(verify(root, key, withTrailing).valid).toBe(false);
+
+		// Truncated RLP node whose hash is used as rootHash
+		const truncatedNode = new Uint8Array([0xc5, 0x83, 0x01]);
+		const fakeRoot = keccak256(truncatedNode);
+		expect(verify(fakeRoot, key, [truncatedNode]).valid).toBe(false);
+	});
+
+	it("put clones caller value so external mutation does not corrupt trie", () => {
+		let trie = init();
+		const key = new Uint8Array([0x01]);
+		const value = new Uint8Array([0xaa, 0xbb]);
+		trie = put(trie, key, value);
+		const rootBefore = rootHash(trie);
+		value[0] = 0xff;
+		const p = prove(trie, key);
+		const res = verify(rootBefore, key, p.proof);
+		expect(res.valid).toBe(true);
+		expect(res.value).toEqual(new Uint8Array([0xaa, 0xbb]));
+	});
 });

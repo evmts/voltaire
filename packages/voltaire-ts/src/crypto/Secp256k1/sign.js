@@ -4,7 +4,6 @@ import {
 	InvalidPrivateKeyError,
 } from "../../primitives/errors/index.js";
 import { Hash } from "../../primitives/Hash/index.js";
-import { constantTimeEqual } from "../ConstantTime/constantTimeEqual.js";
 import { constantTimeIsZero } from "../ConstantTime/constantTimeIsZero.js";
 
 /**
@@ -42,6 +41,17 @@ import { constantTimeIsZero } from "../ConstantTime/constantTimeIsZero.js";
  * ```
  */
 export function sign(messageHash, privateKey, options = {}) {
+	// Validate message hash length
+	if (messageHash.length !== 32) {
+		throw new CryptoError(
+			`Message hash must be 32 bytes, got ${messageHash.length}`,
+			{
+				code: "INVALID_HASH_LENGTH",
+				context: { hashLength: messageHash.length, expected: 32 },
+				docsPath: "/crypto/secp256k1/sign#error-handling",
+			},
+		);
+	}
 	// Validate private key length
 	if (privateKey.length !== 32) {
 		throw new InvalidPrivateKeyError("Private key must be 32 bytes", {
@@ -59,42 +69,17 @@ export function sign(messageHash, privateKey, options = {}) {
 	}
 
 	try {
-		// Build sign options
-		/** @type {{ prehash: boolean; extraEntropy?: Uint8Array | boolean }} */
-		const signOptions = { prehash: false };
+		/** @type {{ prehash: boolean; format: "recovered"; extraEntropy?: Uint8Array | boolean }} */
+		const signOptions = { prehash: false, format: "recovered" };
 		if (options.extraEntropy !== undefined) {
 			signOptions.extraEntropy = options.extraEntropy;
 		}
 
-		// Sign with compact format (prehash:false since we already have the hash)
-		const sigCompact = secp256k1.sign(messageHash, privateKey, signOptions);
-		const sig = secp256k1.Signature.fromBytes(sigCompact);
-
-		// Extract r and s
-		const r = sigCompact.slice(0, 32);
-		const s = sigCompact.slice(32, 64);
-
-		// Compute recovery bit by trying all possibilities (0-3)
-		// In practice, only 0-1 are typically needed for secp256k1
-		const publicKey = secp256k1.getPublicKey(privateKey, false);
-
-		let recoveryBit = 0;
-		for (let i = 0; i < 4; i++) {
-			try {
-				const sigWithRecovery = sig.addRecoveryBit(i);
-				const recovered = sigWithRecovery.recoverPublicKey(messageHash);
-				const uncompressed = recovered.toBytes(false);
-
-				if (constantTimeEqual(uncompressed, publicKey)) {
-					recoveryBit = i;
-					break;
-				}
-			} catch {
-				// This recovery bit doesn't work, try next
-			}
-		}
-
-		// Convert recovery bit to Ethereum v (27 or 28)
+		// Sign directly in recovered format ([recovery(1), r(32), s(32)]) in one ECC op
+		const sigRecovered = secp256k1.sign(messageHash, privateKey, signOptions);
+		const recoveryBit = sigRecovered[0] ?? 0;
+		const r = sigRecovered.slice(1, 33);
+		const s = sigRecovered.slice(33, 65);
 		const v = 27 + recoveryBit;
 
 		return { r: Hash.from(r), s: Hash.from(s), v };

@@ -2,22 +2,8 @@ import { InvalidFormatError, InvalidLengthError } from "../errors/index.js";
 import { decode } from "../Rlp/decode.js";
 
 /**
- * Decode RLP bytes to access list (EIP-2930)
- *
- * @param {Uint8Array} bytes - RLP-encoded access list
- * @returns {import('../BrandedAccessList.js').BrandedAccessList} Decoded access list
- * @throws {DecodingError} If RLP decoding fails
- * @throws {InvalidFormatError} If structure is invalid
- * @throws {InvalidLengthError} If address or storage key length is invalid
- *
- * @example
- * ```typescript
- * const list = AccessList.fromBytes(bytes);
- * ```
- */
-/**
  * Parse a single RLP-decoded [address, storageKeys] entry
- * @param {import('../Rlp/RlpType.js').RlpData} itemData
+ * @param {import('../Rlp/RlpType.js').BrandedRlp} itemData
  */
 function parseAccessListItem(itemData) {
 	if (itemData.type !== "list" || itemData.value.length !== 2) {
@@ -75,6 +61,19 @@ function parseAccessListItem(itemData) {
 	return { address: addressData.value, storageKeys };
 }
 
+/**
+ * Decode RLP bytes to access list (EIP-2930)
+ *
+ * @param {Uint8Array} bytes - RLP-encoded access list
+ * @returns {import('./AccessListType.js').BrandedAccessList} Decoded access list
+ * @throws {InvalidFormatError} If structure is invalid
+ * @throws {InvalidLengthError} If address or storage key length is invalid
+ *
+ * @example
+ * ```typescript
+ * const list = AccessList.fromBytes(bytes);
+ * ```
+ */
 export function fromBytes(bytes) {
 	const decoded = decode(bytes);
 
@@ -87,7 +86,7 @@ export function fromBytes(bytes) {
 		});
 	}
 
-	/** @type {import('../BrandedAccessList.js').BrandedAccessList} */
+	/** @type {import('./AccessListType.js').BrandedAccessList} */
 	const result = [];
 	/** @type {any} */ const typedResult = result;
 	for (const itemData of decoded.data.value) {

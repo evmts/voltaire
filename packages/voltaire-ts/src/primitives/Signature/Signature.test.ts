@@ -172,16 +172,17 @@ describe("Signature", () => {
 		});
 
 		it("should create from DER", () => {
-			// Minimal DER: SEQUENCE { INTEGER r, INTEGER s }
+			// Minimal canonical DER: SEQUENCE { INTEGER r, INTEGER s }
 			const der = new Uint8Array([
 				0x30,
-				0x06, // SEQUENCE, length 6
+				0x07, // SEQUENCE, length 7
 				0x02,
 				0x01,
 				0x42, // INTEGER r = 0x42
 				0x02,
-				0x01,
-				0x84, // INTEGER s = 0x84
+				0x02,
+				0x00,
+				0x84, // INTEGER s = 0x84 (needs 0x00 positive sign padding)
 			]);
 			const sig = Signature.fromDER(der, "secp256k1", 27);
 			expect(sig.algorithm).toBe("secp256k1");
@@ -338,7 +339,7 @@ describe("Signature", () => {
 	});
 
 	describe("DER encoding edge cases", () => {
-		it("should handle DER with leading zeros in r", () => {
+		it("should reject DER with non-minimal leading zeros in r (BIP-66)", () => {
 			const der = new Uint8Array([
 				0x30,
 				0x09, // SEQUENCE, length 9
@@ -346,16 +347,15 @@ describe("Signature", () => {
 				0x03,
 				0x00,
 				0x00,
-				0x42, // INTEGER r with leading zeros
+				0x42, // INTEGER r with redundant leading zeros
 				0x02,
 				0x02,
 				0x00,
 				0x84, // INTEGER s with padding
 			]);
-			const sig = Signature.fromDER(der, "secp256k1", 27);
-			expect(sig.algorithm).toBe("secp256k1");
-			const r = Signature.getR(sig);
-			expect(r[31]).toBe(0x42);
+			expect(() => Signature.fromDER(der, "secp256k1", 27)).toThrow(
+				Signature.InvalidDERError,
+			);
 		});
 
 		it("should handle DER with high bit set requiring padding", () => {
@@ -1009,14 +1009,14 @@ describe("Signature", () => {
 				0x06, // SEQUENCE, length 6
 				0x02,
 				0x01,
-				0x80, // INTEGER r = 0x80 (negative without padding)
+				0x80, // INTEGER r = 0x80 (negative without 0x00 sign padding)
 				0x02,
 				0x01,
 				0x01, // INTEGER s = 0x01
 			]);
-			// Should work - implementation handles this
-			const sig = Signature.fromDER(der, "secp256k1", 27);
-			expect(sig.algorithm).toBe("secp256k1");
+			expect(() => Signature.fromDER(der, "secp256k1", 27)).toThrow(
+				Signature.InvalidDERError,
+			);
 		});
 
 		it("should handle DER with minimal r and s", () => {

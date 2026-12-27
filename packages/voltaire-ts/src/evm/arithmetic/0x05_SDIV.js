@@ -5,6 +5,8 @@
  * @returns {import("../Frame/FrameType.js").EvmError | null} Error if any
  */
 export function sdiv(frame) {
+	if (frame.stack.length < 2) return { type: "StackUnderflow" };
+
 	const gasErr = consumeGas(frame, 5n);
 	if (gasErr) return gasErr;
 

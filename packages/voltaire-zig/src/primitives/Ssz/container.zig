@@ -80,7 +80,7 @@ pub const EncodeFixedError = error{ NotFixedSize, UnsupportedType, UnsupportedIn
 /// Serialize a fixed-size SSZ value into `out` (exactly `fixedSize(T)` bytes):
 /// unsigned ints little-endian, bools as one byte, arrays and nested
 /// containers element by element with no padding.
-fn encodeFixedInto(comptime T: type, value: T, out: []u8) EncodeFixedError!void {
+pub fn encodeFixedInto(comptime T: type, value: T, out: []u8) EncodeFixedError!void {
     switch (@typeInfo(T)) {
         .int => |int| {
             if (int.signedness != .unsigned) return error.UnsupportedIntSize;

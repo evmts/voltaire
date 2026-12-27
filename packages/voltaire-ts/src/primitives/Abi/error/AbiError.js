@@ -11,7 +11,7 @@ import { getSignature as _getSignature } from "./getSignature.js";
  */
 export function AbiError(error) {
 	// Validate error structure
-	if (!error || error.type !== "error") {
+	if (error?.type !== "error") {
 		throw new TypeError("Invalid error definition: must have type='error'");
 	}
 	/** @type {import('./ErrorType.js').ErrorType} */

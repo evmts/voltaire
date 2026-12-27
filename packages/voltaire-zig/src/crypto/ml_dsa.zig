@@ -37,11 +37,18 @@ fn Scheme(comptime Impl: type) type {
         pub const KeyPair = struct {
             public_key: [public_key_length]u8,
             secret_key: [secret_key_length]u8,
+
+            pub fn deinit(self: *KeyPair) void {
+                std.crypto.secureZero(u8, &self.secret_key);
+            }
         };
 
         /// Deterministically derive an ML-DSA key pair from a 32-byte seed.
         pub fn keyGenFromSeed(seed: [seed_length]u8) KeyPair {
-            const keys = Impl.newKeyFromSeed(&seed);
+            var seed_copy = seed;
+            defer std.crypto.secureZero(u8, &seed_copy);
+            var keys = Impl.newKeyFromSeed(&seed_copy);
+            defer std.crypto.secureZero(u8, std.mem.asBytes(&keys.sk));
             return .{
                 .public_key = keys.pk.toBytes(),
                 .secret_key = keys.sk.toBytes(),
@@ -51,6 +58,7 @@ fn Scheme(comptime Impl: type) type {
         /// Generate a random ML-DSA key pair using the provided `std.Io` CSPRNG.
         pub fn keyGen(io: std.Io) KeyPair {
             var seed: [seed_length]u8 = undefined;
+            defer std.crypto.secureZero(u8, &seed);
             io.random(&seed);
             return keyGenFromSeed(seed);
         }
@@ -64,8 +72,12 @@ fn Scheme(comptime Impl: type) type {
             noise: ?[noise_length]u8,
         ) Error![signature_length]u8 {
             if (context.len > 255) return error.ContextTooLong;
-            const sk = Impl.SecretKey.fromBytes(secret_key.*) catch return error.InvalidSecretKey;
-            var signer = sk.signerWithContext(noise, context) catch return error.ContextTooLong;
+            var noise_copy = noise;
+            defer if (noise_copy) |*n| std.crypto.secureZero(u8, n);
+            var sk = Impl.SecretKey.fromBytes(secret_key.*) catch return error.InvalidSecretKey;
+            defer std.crypto.secureZero(u8, std.mem.asBytes(&sk));
+            var signer = sk.signerWithContext(noise_copy, context) catch return error.ContextTooLong;
+            defer std.crypto.secureZero(u8, std.mem.asBytes(&signer));
             signer.update(message);
             return signer.finalize().toBytes();
         }

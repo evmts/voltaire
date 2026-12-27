@@ -6,7 +6,7 @@ import { from } from "./from.js";
  * @see https://voltaire.tevm.sh/primitives/uint for Uint documentation
  * @since 0.0.0
  * @param {bigint | number | string} value - bigint, number, or string
- * @returns {import('./BrandedUint.js').BrandedUint | undefined} Uint256 value or undefined
+ * @returns {import('./Uint256Type.js').Uint256Type | undefined} Uint256 value or undefined
  * @throws {never}
  * @example
  * ```javascript

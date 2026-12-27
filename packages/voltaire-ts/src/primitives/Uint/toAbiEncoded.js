@@ -8,7 +8,7 @@ import { toBytes } from "./toBytes.js";
  *
  * @see https://voltaire.tevm.sh/primitives/uint for Uint documentation
  * @since 0.0.0
- * @param {import('./BrandedUint.js').BrandedUint} uint - Uint256 value to encode
+ * @param {import('./Uint256Type.js').Uint256Type} uint - Uint256 value to encode
  * @returns {Uint8Array} 32-byte ABI-encoded Uint8Array
  * @throws {never}
  * @example

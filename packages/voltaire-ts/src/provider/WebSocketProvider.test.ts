@@ -6,19 +6,16 @@
  * - EventEmitter pattern (on, removeListener, emit)
  * - Real-time events via WebSocket subscriptions
  * - EIP-1193 standard events (connect, disconnect, chainChanged, etc)
- * - Throws errors instead of Response<T> unions
- *
- * NOTE: These tests are currently SKIPPED as they test the future EIP-1193
- * compliant interface. Current WebSocketProvider uses individual methods and
- * Response<T> unions. These tests will be enabled when the implementation
- * is migrated to EIP-1193.
+ * - Throws ProviderRpcError instead of Response<T> unions
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ProviderRpcError } from "./events/ProviderRpcError.js";
 import { WebSocketProvider } from "./WebSocketProvider.js";
 
 // Mock WebSocket
 class MockWebSocket {
+	static instances: MockWebSocket[] = [];
 	// biome-ignore lint/suspicious/noExplicitAny: Mock WebSocket event handlers
 	onopen: ((event: any) => void) | null = null;
 	// biome-ignore lint/suspicious/noExplicitAny: Mock WebSocket event handlers
@@ -33,6 +30,7 @@ class MockWebSocket {
 		public url: string,
 		public protocols?: string | string[],
 	) {
+		MockWebSocket.instances.push(this);
 		setTimeout(() => this.onopen?.({}), 0);
 	}
 
@@ -46,17 +44,20 @@ class MockWebSocket {
 	}
 }
 
-describe.skip("WebSocketProvider - EIP-1193 (Future Implementation)", () => {
+describe("WebSocketProvider - EIP-1193", () => {
 	let provider: WebSocketProvider;
 	const mockUrl = "wss://localhost:8546";
 
 	beforeEach(() => {
+		MockWebSocket.instances = [];
 		// biome-ignore lint/suspicious/noExplicitAny: Mock WebSocket for testing
-		global.WebSocket = MockWebSocket as any;
+		vi.stubGlobal("WebSocket", MockWebSocket as any);
 		provider = new WebSocketProvider(mockUrl);
 	});
 
 	afterEach(() => {
+		provider.disconnect();
+		vi.unstubAllGlobals();
 		vi.restoreAllMocks();
 	});
 
@@ -277,16 +278,33 @@ describe.skip("WebSocketProvider - EIP-1193 (Future Implementation)", () => {
 		});
 
 		it("emits connect event on successful connection", async () => {
+			class ChainIdMockWebSocket extends MockWebSocket {
+				override send(data: string) {
+					const msg = JSON.parse(data);
+					if (msg.method === "eth_chainId") {
+						queueMicrotask(() => {
+							this.onmessage?.({
+								data: JSON.stringify({
+									jsonrpc: "2.0",
+									id: msg.id,
+									result: "0x1",
+								}),
+							});
+						});
+					}
+				}
+			}
+			// biome-ignore lint/suspicious/noExplicitAny: Mock WebSocket for testing
+			vi.stubGlobal("WebSocket", ChainIdMockWebSocket as any);
+			const p = new WebSocketProvider(mockUrl);
 			const listener = vi.fn();
-			provider.on("connect", listener);
+			p.on("connect", listener);
 
-			await provider.connect();
+			await p.connect();
+			await new Promise((resolve) => setTimeout(resolve, 10));
 
-			expect(listener).toHaveBeenCalledWith(
-				expect.objectContaining({
-					chainId: expect.any(String),
-				}),
-			);
+			expect(listener).toHaveBeenCalledWith({ chainId: "0x1" });
+			p.disconnect();
 		});
 
 		it("emits disconnect event on connection close", async () => {
@@ -517,10 +535,30 @@ describe.skip("WebSocketProvider - EIP-1193 (Future Implementation)", () => {
 
 		it("disconnects successfully", async () => {
 			await provider.connect();
+			// biome-ignore lint/suspicious/noExplicitAny: Access internal ws for testing
+			const ws = (provider as any).ws as MockWebSocket;
 			provider.disconnect();
 
+			expect(ws.readyState).toBe(3); // CLOSED
 			// biome-ignore lint/suspicious/noExplicitAny: Access internal ws for testing
-			expect((provider as any).ws?.readyState).toBe(3); // CLOSED
+			expect((provider as any).ws).toBeNull();
+		});
+
+		it("deduplicates concurrent connect() calls", async () => {
+			await Promise.all([provider.connect(), provider.connect()]);
+			expect(MockWebSocket.instances).toHaveLength(1);
+		});
+
+		it("rejects pending requests on disconnect and ignores malformed JSON", async () => {
+			await provider.connect();
+			// biome-ignore lint/suspicious/noExplicitAny: Access internal ws for testing
+			const ws = (provider as any).ws as MockWebSocket;
+			expect(() => ws.onmessage?.({ data: "{not valid json" })).not.toThrow();
+
+			const pending = provider.request({ method: "eth_blockNumber" });
+			provider.disconnect();
+
+			await expect(pending).rejects.toBeInstanceOf(ProviderRpcError);
 		});
 
 		it("reconnects automatically on disconnect", async () => {
@@ -536,10 +574,13 @@ describe.skip("WebSocketProvider - EIP-1193 (Future Implementation)", () => {
 			const ws = (p as any).ws as MockWebSocket;
 			ws.onclose?.({ code: 1006, reason: "Abnormal close" });
 
-			await new Promise((resolve) => setTimeout(resolve, 20));
+			await new Promise((resolve) => setTimeout(resolve, 30));
 
-			// biome-ignore lint/suspicious/noExplicitAny: Access internal reconnectAttempts for testing
-			expect((p as any).reconnectAttempts).toBeGreaterThan(0);
+			// biome-ignore lint/suspicious/noExplicitAny: Access internal ws for testing
+			expect((p as any).ws).not.toBe(ws);
+			// biome-ignore lint/suspicious/noExplicitAny: Access internal ws for testing
+			expect((p as any).ws).not.toBeNull();
+			p.disconnect();
 		});
 
 		it("respects maxReconnectAttempts", async () => {
@@ -560,6 +601,7 @@ describe.skip("WebSocketProvider - EIP-1193 (Future Implementation)", () => {
 
 			// biome-ignore lint/suspicious/noExplicitAny: Access internal reconnectAttempts for testing
 			expect((p as any).reconnectAttempts).toBeLessThanOrEqual(2);
+			p.disconnect();
 		});
 	});
 
@@ -606,10 +648,12 @@ describe.skip("WebSocketProvider - EIP-1193 (Future Implementation)", () => {
 				"eth_getBalance",
 			];
 
+			// biome-ignore lint/suspicious/noExplicitAny: Access internal ws for testing
+			const ws = (provider as any).ws as MockWebSocket;
+			const sendSpy = vi.spyOn(ws, "send");
+
 			for (const method of methods) {
-				// biome-ignore lint/suspicious/noExplicitAny: Access internal ws for testing
-				const ws = (provider as any).ws as MockWebSocket;
-				const sendSpy = vi.spyOn(ws, "send");
+				sendSpy.mockClear();
 
 				setTimeout(() => {
 					const message = JSON.parse(sendSpy.mock.calls[0][0]);

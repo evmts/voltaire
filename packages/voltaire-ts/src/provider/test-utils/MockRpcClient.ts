@@ -72,89 +72,68 @@ export class MockRpcClient implements Provider {
 		switch (method) {
 			case "eth_blockNumber":
 				return `0x${this.currentBlockNumber.toString(16)}`;
-
-			case "eth_getBalance": {
-				const addr = (p[0] as string).toLowerCase();
-				const account = this.accounts.get(addr);
-				return `0x${(account?.balance || 0n).toString(16)}`;
-			}
-
-			case "eth_getTransactionCount": {
-				const addr = (p[0] as string).toLowerCase();
-				const account = this.accounts.get(addr);
-				return `0x${(account?.nonce || 0n).toString(16)}`;
-			}
-
-			case "eth_getCode": {
-				const addr = (p[0] as string).toLowerCase();
-				const account = this.accounts.get(addr);
-				return account?.code || "0x";
-			}
-
-			case "eth_getStorageAt": {
-				const addr = (p[0] as string).toLowerCase();
-				const slot = BigInt(p[1] as string);
-				const account = this.accounts.get(addr);
-				const value = account?.storage.get(slot) || 0n;
-				return `0x${value.toString(16).padStart(64, "0")}`;
-			}
-
-			case "eth_getBlockByNumber": {
-				const blockNum = this.parseBlockTag(p[0] as string);
-				const block = this.blocksByNumber.get(blockNum);
-				if (!block) return null;
-				return this.formatBlock(block);
-			}
-
-			case "eth_getBlockByHash": {
-				const hash = p[0] as string;
-				const block = this.blocks.get(hash);
-				if (!block) return null;
-				return this.formatBlock(block);
-			}
-
-			case "eth_getProof": {
-				const addr = (p[0] as string).toLowerCase();
-				const slots = p[1] as string[];
-				const account = this.accounts.get(addr) || {
-					balance: 0n,
-					nonce: 0n,
-					code: "0x",
-					storage: new Map(),
-				};
-
-				return {
-					address: addr,
-					balance: `0x${account.balance.toString(16)}`,
-					nonce: `0x${account.nonce.toString(16)}`,
-					codeHash:
-						"0x" +
-						"c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
-					storageHash:
-						"0x" +
-						"56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421",
-					storageProof: slots.map((slot) => {
-						const slotBig = BigInt(slot);
-						const value = account.storage.get(slotBig) || 0n;
-						return {
-							key: slot,
-							value: `0x${value.toString(16)}`,
-							proof: [],
-						};
-					}),
-					accountProof: [],
-				};
-			}
-
+			case "eth_getBalance":
+				return `0x${(this.accounts.get((p[0] as string).toLowerCase())?.balance ?? 0n).toString(16)}`;
+			case "eth_getTransactionCount":
+				return `0x${(this.accounts.get((p[0] as string).toLowerCase())?.nonce ?? 0n).toString(16)}`;
+			case "eth_getCode":
+				return this.accounts.get((p[0] as string).toLowerCase())?.code ?? "0x";
+			case "eth_getStorageAt":
+				return this.handleGetStorageAt(p[0] as string, p[1] as string);
+			case "eth_getBlockByNumber":
+				return this.handleGetBlockByNumber(p[0] as string);
+			case "eth_getBlockByHash":
+				return this.handleGetBlockByHash(p[0] as string);
+			case "eth_getProof":
+				return this.handleGetProof(p[0] as string, p[1] as string[]);
 			case "eth_chainId":
 				return "0x1";
-
 			case "net_version":
 				return "1";
-
 			default:
 				throw new Error(`Mock RPC method not implemented: ${method}`);
 		}
+	}
+
+	private handleGetStorageAt(address: string, slotHex: string): string {
+		const account = this.accounts.get(address.toLowerCase());
+		const value = account?.storage.get(BigInt(slotHex)) ?? 0n;
+		return `0x${value.toString(16).padStart(64, "0")}`;
+	}
+
+	private handleGetBlockByNumber(blockTag: string) {
+		const block = this.blocksByNumber.get(this.parseBlockTag(blockTag));
+		return block ? this.formatBlock(block) : null;
+	}
+
+	private handleGetBlockByHash(hash: string) {
+		const block = this.blocks.get(hash);
+		return block ? this.formatBlock(block) : null;
+	}
+
+	private handleGetProof(address: string, slots: string[]) {
+		const addr = address.toLowerCase();
+		const account = this.accounts.get(addr) ?? {
+			balance: 0n,
+			nonce: 0n,
+			code: "0x",
+			storage: new Map(),
+		};
+		return {
+			address: addr,
+			balance: `0x${account.balance.toString(16)}`,
+			nonce: `0x${account.nonce.toString(16)}`,
+			codeHash:
+				"0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+			storageHash:
+				"0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421",
+			storageProof: slots.map((slot) => ({
+				key: slot,
+				value: `0x${(account.storage.get(BigInt(slot)) ?? 0n).toString(16)}`,
+				proof: [],
+			})),
+			accountProof: [],
+		};
 	}
 
 	private parseBlockTag(tag: string): bigint {
@@ -175,9 +154,10 @@ export class MockRpcClient implements Provider {
 			timestamp: `0x${block.timestamp.toString(16)}`,
 			gasLimit: `0x${block.gasLimit.toString(16)}`,
 			gasUsed: `0x${block.gasUsed.toString(16)}`,
-			baseFeePerGas: block.baseFeePerGas
-				? `0x${block.baseFeePerGas.toString(16)}`
-				: undefined,
+			baseFeePerGas:
+				block.baseFeePerGas !== undefined
+					? `0x${block.baseFeePerGas.toString(16)}`
+					: undefined,
 			miner: block.miner,
 			difficulty: "0x0",
 			totalDifficulty: "0x0",

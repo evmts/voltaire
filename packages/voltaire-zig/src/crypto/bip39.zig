@@ -530,10 +530,12 @@ pub fn mnemonicToEntropy(
 
     // Verify checksum
     var hash: [32]u8 = undefined;
+    defer std.crypto.secureZero(u8, &hash);
     Sha256.hash(out_entropy[0..entropy_bytes], &hash, .{});
 
     // Extract checksum from last word
     const last_word_idx = indices[word_count - 1];
+    std.crypto.secureZero(u8, std.mem.asBytes(&indices));
     const checksum_mask: u11 = (@as(u11, 1) << @intCast(checksum_bits)) - 1;
     const provided_checksum: u8 = @intCast(last_word_idx & checksum_mask);
 
@@ -541,6 +543,7 @@ pub fn mnemonicToEntropy(
     const expected_checksum: u8 = @intCast(hash[0] >> @intCast(8 - checksum_bits));
 
     if (provided_checksum != expected_checksum) {
+        std.crypto.secureZero(u8, out_entropy[0..entropy_bytes]);
         return Bip39Error.InvalidChecksum;
     }
 
@@ -551,6 +554,7 @@ pub fn mnemonicToEntropy(
 /// Returns true if the mnemonic is valid (correct words and checksum)
 pub fn validateMnemonic(words: []const []const u8) bool {
     var entropy: [32]u8 = undefined;
+    defer std.crypto.secureZero(u8, &entropy);
     _ = mnemonicToEntropy(words, &entropy) catch return false;
     return true;
 }

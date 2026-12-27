@@ -1,13 +1,13 @@
-import { MAX } from "./constants.js";
+import { MAX, ZERO } from "./constants.js";
 
 /**
  * Left shift
  *
  * @see https://voltaire.tevm.sh/primitives/uint for Uint documentation
  * @since 0.0.0
- * @param {import('./BrandedUint.js').BrandedUint} uint - Value to shift
- * @param {import('./BrandedUint.js').BrandedUint} bits - Number of bits to shift
- * @returns {import('./BrandedUint.js').BrandedUint} uint << bits (mod 2^256)
+ * @param {import('./Uint256Type.js').Uint256Type} uint - Value to shift
+ * @param {import('./Uint256Type.js').Uint256Type} bits - Number of bits to shift
+ * @returns {import('./Uint256Type.js').Uint256Type} uint << bits (mod 2^256)
  * @throws {never}
  * @example
  * ```javascript
@@ -18,6 +18,7 @@ import { MAX } from "./constants.js";
  * ```
  */
 export function shiftLeft(uint, bits) {
+	if (bits >= 256n) return ZERO;
 	const shifted = uint << bits;
-	return shifted & MAX;
+	return /** @type {import('./Uint256Type.js').Uint256Type} */ (shifted & MAX);
 }

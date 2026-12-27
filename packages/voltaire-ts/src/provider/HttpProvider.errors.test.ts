@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ProviderRpcError } from "./events/ProviderRpcError.js";
 import { HttpProvider } from "./HttpProvider.js";
 
 const request = { method: "eth_chainId" };
@@ -14,59 +15,84 @@ describe("HttpProvider error mapping", () => {
 	afterEach(() => vi.unstubAllGlobals());
 
 	it.each([200, 400, 500])(
-		"preserves JSON-RPC errors on HTTP %i",
+		"preserves JSON-RPC errors on HTTP %i as ProviderRpcError without retrying",
 		async (status) => {
 			const error = {
 				code: -32000,
 				message: "Execution reverted",
 				data: { reason: "0xdead" },
 			};
-			const fetch = vi
-				.fn()
-				.mockResolvedValue(
-					Response.json({ jsonrpc: "2.0", id: 1, error }, { status }),
-				);
+			const fetch = vi.fn(async () =>
+				Response.json({ jsonrpc: "2.0", id: 1, error }, { status }),
+			);
 			vi.stubGlobal("fetch", fetch);
 
-			await expect(provider.request(request)).rejects.toEqual(error);
+			await expect(provider.request(request)).rejects.toSatisfy(
+				(err: unknown) =>
+					err instanceof ProviderRpcError &&
+					err.code === error.code &&
+					err.message === error.message &&
+					JSON.stringify(err.data) === JSON.stringify(error.data),
+			);
 			expect(fetch).toHaveBeenCalledTimes(1);
 		},
 	);
 
 	it.each([
-		[401, "Unauthorized", 4100],
-		[429, "Too Many Requests", -32005],
-		[503, "Service Unavailable", -32002],
-		[500, "Internal Server Error", -32603],
+		[401, "Unauthorized", 4100, 1],
+		[429, "Too Many Requests", -32005, 2],
+		[503, "Service Unavailable", -32002, 2],
+		[500, "Internal Server Error", -32603, 1],
 	])(
-		"maps HTTP %i and preserves its body",
-		async (status, statusText, code) => {
+		"maps HTTP %i and preserves its body (calls=%i)",
+		async (status, statusText, code, expectedCalls) => {
 			const body = "Upstream diagnostic";
-			const fetch = vi
-				.fn()
-				.mockResolvedValue(new Response(body, { status, statusText }));
+			const fetch = vi.fn(
+				async () => new Response(body, { status, statusText }),
+			);
 			vi.stubGlobal("fetch", fetch);
 
-			await expect(provider.request(request)).rejects.toEqual({
+			await expect(provider.request(request)).rejects.toMatchObject({
+				name: "ProviderRpcError",
 				code,
 				message: `HTTP ${status}: ${statusText}`,
 				data: { status, body },
 			});
-			expect(fetch).toHaveBeenCalledTimes(1);
+			expect(fetch).toHaveBeenCalledTimes(expectedCalls);
 		},
 	);
 
+	it("retries transient HTTP 429 and succeeds on next attempt", async () => {
+		let calls = 0;
+		const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+			calls++;
+			if (calls === 1) {
+				return new Response("Rate limited", {
+					status: 429,
+					statusText: "Too Many Requests",
+				});
+			}
+			const parsed = JSON.parse(String(init?.body));
+			return Response.json({ jsonrpc: "2.0", id: parsed.id, result: "0x1" });
+		});
+		vi.stubGlobal("fetch", fetch);
+
+		await expect(provider.request(request)).resolves.toBe("0x1");
+		expect(fetch).toHaveBeenCalledTimes(2);
+	});
+
 	it("reports invalid JSON on a successful HTTP response", async () => {
-		const fetch = vi.fn().mockResolvedValue(new Response("not JSON"));
+		const fetch = vi.fn(async () => new Response("not JSON"));
 		vi.stubGlobal("fetch", fetch);
 
 		await expect(provider.request(request)).rejects.toMatchObject({
+			name: "ProviderRpcError",
 			code: -32700,
 		});
 		expect(fetch).toHaveBeenCalledTimes(1);
 	});
 
-	it("reports a timeout while reading the response body", async () => {
+	it("reports a timeout while reading the response body and retries", async () => {
 		const fetch = vi.fn(
 			async (_url: string, { signal }: RequestInit) =>
 				new Response(
@@ -81,18 +107,20 @@ describe("HttpProvider error mapping", () => {
 		);
 		vi.stubGlobal("fetch", fetch);
 
-		await expect(provider.request(request)).rejects.toEqual({
+		await expect(provider.request(request)).rejects.toMatchObject({
+			name: "ProviderRpcError",
 			code: -32002,
 			message: "Request timeout after 20ms",
 		});
-		expect(fetch).toHaveBeenCalledTimes(1);
+		expect(fetch).toHaveBeenCalledTimes(2);
 	});
 
 	it("reports disconnection after exhausting network retries", async () => {
 		const fetch = vi.fn().mockRejectedValue(new TypeError("fetch failed"));
 		vi.stubGlobal("fetch", fetch);
 
-		await expect(provider.request(request)).rejects.toEqual({
+		await expect(provider.request(request)).rejects.toMatchObject({
+			name: "ProviderRpcError",
 			code: 4900,
 			message: "fetch failed",
 		});

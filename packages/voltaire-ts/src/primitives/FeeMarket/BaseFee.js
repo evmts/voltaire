@@ -30,6 +30,11 @@ export function BaseFee(parentGasUsed, parentGasLimit, parentBaseFee) {
 	// Target is 50% of gas limit (elasticity multiplier = 2)
 	const parentGasTarget = parentGasLimit / Eip1559.ELASTICITY_MULTIPLIER;
 
+	// Guard against division by zero when parentGasLimit < 2n
+	if (parentGasTarget === 0n) {
+		return parentBaseFee;
+	}
+
 	// At target: base fee stays same
 	if (parentGasUsed === parentGasTarget) {
 		return parentBaseFee;

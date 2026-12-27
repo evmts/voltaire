@@ -6,9 +6,56 @@
 
 import { sleep } from "../block/sleep.js";
 import { EventStreamAbortedError } from "../stream/errors.js";
-import { fetchLogsWithRetry } from "./fetchLogsWithRetry.js";
+import { backfillEvents } from "./backfillEvents.js";
 
 const DEFAULT_POLLING_INTERVAL = 1000;
+const DEFAULT_MAX_RETRIES = 3;
+const DEFAULT_INITIAL_DELAY = 1000;
+const DEFAULT_MAX_DELAY = 30000;
+
+/**
+ * Sleep with abort mapped to EventStreamAbortedError.
+ * @param {number} ms
+ * @param {AbortSignal | undefined} signal
+ */
+async function sleepAbortable(ms, signal) {
+	try {
+		await sleep(ms, signal);
+	} catch {
+		throw new EventStreamAbortedError();
+	}
+}
+
+/**
+ * Fetch current block number with retry and abort-aware exponential backoff.
+ * @param {TypedProvider} provider
+ * @param {import('./EventStreamType.js').RetryOptions | undefined} retry
+ * @param {AbortSignal | undefined} signal
+ * @returns {Promise<bigint>}
+ */
+async function fetchBlockNumberWithRetry(provider, retry, signal) {
+	const maxAttempts = Math.max(1, retry?.maxRetries ?? DEFAULT_MAX_RETRIES);
+	let delay = retry?.initialDelay ?? DEFAULT_INITIAL_DELAY;
+	const maxDelay = retry?.maxDelay ?? DEFAULT_MAX_DELAY;
+
+	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+		if (signal?.aborted) throw new EventStreamAbortedError();
+		try {
+			const hex = /** @type {string} */ (
+				await provider.request(
+					/** @type {*} */ ({ method: "eth_blockNumber", params: [] }),
+				)
+			);
+			return BigInt(hex);
+		} catch (error) {
+			if (signal?.aborted) throw new EventStreamAbortedError();
+			if (attempt >= maxAttempts) throw error;
+			await sleepAbortable(delay, signal);
+			delay = Math.min(delay * 2, maxDelay);
+		}
+	}
+	throw new EventStreamAbortedError();
+}
 
 /**
  * @typedef {import('./EventStreamType.js').WatchOptions} WatchOptions
@@ -34,13 +81,11 @@ const DEFAULT_POLLING_INTERVAL = 1000;
  * @param {WatchOptions} [watchOptions]
  * @returns {AsyncGenerator<import('./EventStreamType.js').EventStreamResult<TEvent>>}
  */
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: streaming logic
 export async function* watchEvents(context, watchOptions) {
-	const { provider, addressHex, topicsHex, decodeLog, getLogKey } = context;
+	const { provider } = context;
 	const signal = watchOptions?.signal;
 	const pollingInterval =
 		watchOptions?.pollingInterval ?? DEFAULT_POLLING_INTERVAL;
-	const retry = watchOptions?.retry;
 
 	// Check abort immediately
 	if (signal?.aborted) {
@@ -50,20 +95,12 @@ export async function* watchEvents(context, watchOptions) {
 	// Get starting block
 	let lastBlock = watchOptions?.fromBlock;
 	if (lastBlock === undefined) {
-		const currentBlockHex = /** @type {string} */ (
-			await provider.request(
-				/** @type {*} */ ({
-					method: "eth_blockNumber",
-					params: [],
-				}),
-			)
+		lastBlock = await fetchBlockNumberWithRetry(
+			provider,
+			watchOptions?.retry,
+			signal,
 		);
-		lastBlock = BigInt(currentBlockHex);
 	}
-
-	// Track seen logs for deduplication
-	const seen = new Set();
-	const fetchContext = { provider, addressHex, topicsHex };
 
 	while (true) {
 		// Check abort at start of each iteration
@@ -71,45 +108,19 @@ export async function* watchEvents(context, watchOptions) {
 			throw new EventStreamAbortedError();
 		}
 
-		// Get current block
-		const currentBlockHex = /** @type {string} */ (
-			await provider.request(
-				/** @type {*} */ ({
-					method: "eth_blockNumber",
-					params: [],
-				}),
-			)
+		const currentBlock = await fetchBlockNumberWithRetry(
+			provider,
+			watchOptions?.retry,
+			signal,
 		);
-		const currentBlock = BigInt(currentBlockHex);
 
-		// Fetch logs if new blocks
+		// Fetch logs if new blocks (propagate backfill errors directly)
 		if (currentBlock > lastBlock) {
-			const fromBlock = lastBlock + 1n;
-			const toBlock = currentBlock;
-
-			const { logs } = await fetchLogsWithRetry(
-				fetchContext,
-				fromBlock,
-				toBlock,
-				retry,
-				signal,
+			yield* backfillEvents(
+				context,
+				{ ...watchOptions, fromBlock: lastBlock + 1n, toBlock: currentBlock },
+				currentBlock,
 			);
-
-			for (const log of logs) {
-				const key = getLogKey(log);
-				if (seen.has(key)) continue;
-				seen.add(key);
-
-				yield {
-					log: decodeLog(log),
-					metadata: {
-						chainHead: currentBlock,
-						fromBlock,
-						toBlock,
-					},
-				};
-			}
-
 			lastBlock = currentBlock;
 		}
 
@@ -118,6 +129,10 @@ export async function* watchEvents(context, watchOptions) {
 			throw new EventStreamAbortedError();
 		}
 
-		await sleep(pollingInterval);
+		try {
+			await sleep(pollingInterval, signal);
+		} catch {
+			throw new EventStreamAbortedError();
+		}
 	}
 }

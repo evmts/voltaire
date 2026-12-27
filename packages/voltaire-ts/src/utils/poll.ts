@@ -8,13 +8,14 @@
  * @module utils/poll
  */
 
+import { sleep, TimeoutError, withTimeout } from "./timeout.js";
 import type { PollOptions } from "./types.js";
 
 /**
  * Default polling configuration
  */
 const DEFAULT_POLL_OPTIONS: Required<
-	Omit<PollOptions<unknown>, "validate" | "onPoll">
+	Omit<PollOptions<unknown>, "validate" | "onPoll" | "signal">
 > = {
 	interval: 1000,
 	timeout: 60000,
@@ -22,16 +23,6 @@ const DEFAULT_POLL_OPTIONS: Required<
 	backoffFactor: 1.5,
 	maxInterval: 10000,
 };
-
-/**
- * Sleep for specified duration
- *
- * @param ms - Milliseconds to sleep
- * @returns Promise that resolves after delay
- */
-function sleep(ms: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 /**
  * Poll an async operation until it succeeds or times out
@@ -81,62 +72,87 @@ function sleep(ms: number): Promise<void> {
  * );
  * ```
  */
+function createPollTimeoutError(timeout: number, lastError: unknown): Error {
+	return new Error(
+		`Polling timeout after ${timeout}ms`,
+		lastError !== undefined ? { cause: lastError } : undefined,
+	);
+}
+
+function isPollResultValid<T>(
+	result: T,
+	validate?: (value: T) => boolean,
+): boolean {
+	return validate
+		? validate(result)
+		: result !== null && result !== undefined && result !== false;
+}
+
+async function tryPollAttempt<T>(
+	fn: () => Promise<T>,
+	remainingMs: number,
+	attempt: number,
+	config: typeof DEFAULT_POLL_OPTIONS & PollOptions<T>,
+	lastError: unknown,
+): Promise<{ done: true; value: T } | { done: false; error: unknown }> {
+	try {
+		const result = await withTimeout(fn(), {
+			ms: remainingMs,
+			message: `Polling timeout after ${config.timeout}ms`,
+			signal: config.signal,
+		});
+		config.onPoll?.(result, attempt);
+		if (isPollResultValid(result, config.validate)) {
+			return { done: true, value: result };
+		}
+		return { done: false, error: lastError };
+	} catch (error) {
+		if (config.signal?.aborted) throw error;
+		if (error instanceof TimeoutError) {
+			throw createPollTimeoutError(config.timeout, lastError);
+		}
+		return { done: false, error };
+	}
+}
+
 export async function poll<T>(
 	fn: () => Promise<T>,
 	options: PollOptions<T> = {},
 ): Promise<T> {
-	const config = {
-		...DEFAULT_POLL_OPTIONS,
-		...options,
-	};
-
+	const config = { ...DEFAULT_POLL_OPTIONS, ...options };
 	const startTime = Date.now();
 	let attempt = 0;
 	let currentInterval = config.interval;
+	let lastError: unknown;
 
 	while (true) {
-		// Check timeout
-		const elapsed = Date.now() - startTime;
-		if (elapsed >= config.timeout) {
-			throw new Error(`Polling timeout after ${config.timeout}ms`);
+		if (config.signal?.aborted) throw new Error("Operation aborted");
+		const remainingBefore = config.timeout - (Date.now() - startTime);
+		if (remainingBefore <= 0) {
+			throw createPollTimeoutError(config.timeout, lastError);
 		}
 
-		try {
-			// Execute polling function
-			const result = await fn();
+		const outcome = await tryPollAttempt(
+			fn,
+			remainingBefore,
+			attempt,
+			config,
+			lastError,
+		);
+		if (outcome.done) return outcome.value;
+		lastError = outcome.error;
 
-			// Notify about poll
-			if (config.onPoll) {
-				config.onPoll(result, attempt);
-			}
-
-			// Check if result is valid
-			const isValid = config.validate ? config.validate(result) : !!result;
-
-			if (isValid) {
-				return result;
-			}
-		} catch (_error) {
-			// Continue polling on errors (operation may not be ready yet)
-			// Errors will be thrown if timeout is reached
-		}
-
-		// Wait before next poll
-		const remainingTime = config.timeout - (Date.now() - startTime);
-		const waitTime = Math.min(currentInterval, remainingTime);
-
-		if (waitTime > 0) {
-			await sleep(waitTime);
-		}
-
-		// Apply backoff for next iteration
+		const waitTime = Math.min(
+			currentInterval,
+			config.timeout - (Date.now() - startTime),
+		);
+		if (waitTime > 0) await sleep(waitTime, config.signal);
 		if (config.backoff) {
 			currentInterval = Math.min(
 				currentInterval * config.backoffFactor,
 				config.maxInterval,
 			);
 		}
-
 		attempt++;
 	}
 }

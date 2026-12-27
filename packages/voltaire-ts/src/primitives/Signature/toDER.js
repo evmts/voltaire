@@ -31,9 +31,9 @@ export function toDER(signature) {
 
 	// Encode integer as DER
 	const encodeInteger = (/** @type {Uint8Array} */ value) => {
-		// Remove leading zeros
+		// Remove leading zeros, keeping at least one byte so 0 encodes as [0x02, 0x01, 0x00]
 		let i = 0;
-		while (i < value.length && value[i] === 0) i++;
+		while (i < value.length - 1 && value[i] === 0) i++;
 
 		// If high bit is set, prepend 0x00 to indicate positive number
 		const needsPadding = (value[i] ?? 0) >= 0x80;
@@ -45,9 +45,9 @@ export function toDER(signature) {
 
 		if (needsPadding) {
 			result[2] = 0x00;
-			result.set(value.slice(i), 3);
+			result.set(value.subarray(i), 3);
 		} else {
-			result.set(value.slice(i), 2);
+			result.set(value.subarray(i), 2);
 		}
 
 		return result;

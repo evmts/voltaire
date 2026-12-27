@@ -31,43 +31,43 @@ function wordAlignedSize(bytes) {
 export function handler_0xf3_RETURN(frame) {
 	const offsetResult = popStack(frame);
 	if (offsetResult.error) return offsetResult.error;
-	const offset = offsetResult.value;
-
 	const lengthResult = popStack(frame);
 	if (lengthResult.error) return lengthResult.error;
+
+	const offset = offsetResult.value;
 	const length = lengthResult.value;
 
-	// Check if offset + length fits in u32
+	if (length === 0n) {
+		frame.output = new Uint8Array(0);
+		frame.stopped = true;
+		return null;
+	}
+
 	if (offset > 0xffffffffn || length > 0xffffffffn) {
 		return { type: "OutOfBounds" };
 	}
 
 	const off = Number(offset);
 	const len = Number(length);
+	const endOffset = off + len;
+	if (endOffset > 0xffffffff) {
+		return { type: "OutOfBounds" };
+	}
 
-	if (length > 0n) {
-		// Check for overflow
-		const endOffset = off + len;
-		if (endOffset < off) {
-			return { type: "OutOfBounds" };
-		}
+	// Charge memory expansion
+	const memCost = memoryExpansionCost(frame, endOffset);
+	const gasErr = consumeGas(frame, memCost);
+	if (gasErr) return gasErr;
 
-		// Charge memory expansion
-		const memCost = memoryExpansionCost(frame, endOffset);
-		const gasErr = consumeGas(frame, memCost);
-		if (gasErr) return gasErr;
+	const alignedSize = wordAlignedSize(endOffset);
+	if (alignedSize > frame.memorySize) {
+		frame.memorySize = alignedSize;
+	}
 
-		const alignedSize = wordAlignedSize(endOffset);
-		if (alignedSize > frame.memorySize) {
-			frame.memorySize = alignedSize;
-		}
-
-		// Copy memory to output
-		frame.output = new Uint8Array(len);
-		for (let idx = 0; idx < len; idx++) {
-			const addr = off + idx;
-			frame.output[idx] = readMemory(frame, addr);
-		}
+	// Copy memory to output
+	frame.output = new Uint8Array(len);
+	for (let idx = 0; idx < len; idx++) {
+		frame.output[idx] = readMemory(frame, off + idx);
 	}
 
 	frame.stopped = true;

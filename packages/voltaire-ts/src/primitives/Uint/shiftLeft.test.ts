@@ -53,6 +53,7 @@ describe("Uint256.shiftLeft", () => {
 		});
 
 		it("shifts larger than 256 result in 0", () => {
+			expect(shiftLeft(ONE, MAX)).toBe(0n);
 			const result = shiftLeft(from(42n), from(300n));
 			expect(result).toBe(0n);
 		});

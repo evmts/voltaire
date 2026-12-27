@@ -28,36 +28,32 @@ function makeHash(byteHex: string): Hex {
 	return `0x${byteHex.repeat(32)}` as Hex;
 }
 
+const DEFAULT_BLOCK_FIELDS = {
+	ommersHash: makeHash("1d"),
+	beneficiary: ZERO_ADDRESS,
+	stateRoot: makeHash("56"),
+	transactionsRoot: makeHash("56"),
+	receiptsRoot: makeHash("56"),
+	logsBloom: EMPTY_BLOOM,
+	difficulty: 0n,
+	gasLimit: 30_000_000n,
+	gasUsed: 21_000n,
+	extraData: "0x" as Hex,
+	mixHash: ZERO_HASH,
+	nonce: 0n,
+	transactions: "0xc0" as Hex,
+	ommers: "0xc0" as Hex,
+	withdrawals: "0xc0" as Hex,
+	size: 1024n,
+};
+
 function makeBlock(
 	overrides: Partial<Block> & { hash: Hex; parentHash: Hex; number: bigint },
 ): Block {
 	return {
-		hash: overrides.hash,
-		parentHash: overrides.parentHash,
-		ommersHash: overrides.ommersHash ?? makeHash("1d"),
-		beneficiary: overrides.beneficiary ?? ZERO_ADDRESS,
-		stateRoot: overrides.stateRoot ?? makeHash("56"),
-		transactionsRoot: overrides.transactionsRoot ?? makeHash("56"),
-		receiptsRoot: overrides.receiptsRoot ?? makeHash("56"),
-		logsBloom: overrides.logsBloom ?? EMPTY_BLOOM,
-		difficulty: overrides.difficulty ?? 0n,
-		number: overrides.number,
-		gasLimit: overrides.gasLimit ?? 30_000_000n,
-		gasUsed: overrides.gasUsed ?? 21_000n,
-		timestamp: overrides.timestamp ?? 1_700_000_000n + overrides.number * 12n,
-		extraData: overrides.extraData ?? ("0x" as Hex),
-		mixHash: overrides.mixHash ?? ZERO_HASH,
-		nonce: overrides.nonce ?? 0n,
-		baseFeePerGas: overrides.baseFeePerGas,
-		withdrawalsRoot: overrides.withdrawalsRoot,
-		blobGasUsed: overrides.blobGasUsed,
-		excessBlobGas: overrides.excessBlobGas,
-		parentBeaconBlockRoot: overrides.parentBeaconBlockRoot,
-		transactions: overrides.transactions ?? ("0xc0" as Hex),
-		ommers: overrides.ommers ?? ("0xc0" as Hex),
-		withdrawals: overrides.withdrawals ?? ("0xc0" as Hex),
-		size: overrides.size ?? 1024n,
-		totalDifficulty: overrides.totalDifficulty,
+		...DEFAULT_BLOCK_FIELDS,
+		timestamp: 1_700_000_000n + overrides.number * 12n,
+		...overrides,
 	};
 }
 
@@ -409,29 +405,20 @@ function createBlockchainFFISimulator() {
 			if (!chain.blocksByHash.has(hashHex)) {
 				return BLOCKCHAIN_ERROR_BLOCK_NOT_FOUND;
 			}
-			if (chain.orphans.has(hashHex)) {
-				return BLOCKCHAIN_ERROR_ORPHAN_HEAD;
-			}
+			if (chain.orphans.has(hashHex)) return BLOCKCHAIN_ERROR_ORPHAN_HEAD;
 
-			// Walk ancestors back to genesis (or fork root) and rebuild canonical chain
-			const lineage: Array<{ number: bigint; hash: string }> = [];
+			chain.canonicalByNumber.clear();
 			let cursor: string | undefined = hashHex;
 			while (cursor) {
 				const meta = chain.parsedBlocks.get(cursor);
 				if (!meta) break;
-				lineage.push({ number: meta.number, hash: meta.hash });
-				if (meta.number === 0n) break;
-				cursor = chain.parsedBlocks.has(meta.parentHash)
-					? meta.parentHash
-					: undefined;
+				chain.canonicalByNumber.set(meta.number, meta.hash);
+				cursor =
+					meta.number > 0n && chain.parsedBlocks.has(meta.parentHash)
+						? meta.parentHash
+						: undefined;
 			}
-
-			chain.canonicalByNumber.clear();
-			for (const entry of lineage) {
-				chain.canonicalByNumber.set(entry.number, entry.hash);
-			}
-			const headMeta = chain.parsedBlocks.get(hashHex);
-			chain.headNumber = headMeta ? headMeta.number : null;
+			chain.headNumber = chain.parsedBlocks.get(hashHex)?.number ?? null;
 			return BLOCKCHAIN_SUCCESS;
 		},
 
@@ -795,11 +782,12 @@ describe("Blockchain fork mode async RPC continuations & error paths", () => {
 
 		const provider: Provider = {
 			request: vi.fn(async ({ method, params }) => {
-				if (method === "eth_getBlockByNumber" && Array.isArray(params)) {
-					return params[0] === "0x5" ? remoteJson : null;
+				const p0 = Array.isArray(params) ? params[0] : undefined;
+				if (method === "eth_getBlockByNumber" && p0 === "0x5") {
+					return remoteJson;
 				}
-				if (method === "eth_getBlockByHash" && Array.isArray(params)) {
-					return params[0] === remote5.hash ? remoteJson : null;
+				if (method === "eth_getBlockByHash" && p0 === remote5.hash) {
+					return remoteJson;
 				}
 				return null;
 			}),

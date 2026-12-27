@@ -210,7 +210,7 @@ pub fn pointAddLineEvaluation(p: *const G1, q: *const G2, r: *const G2) Montgome
         .sub(&r.z.square())
         .sub(&t3);
 
-    var t10 = q.y.add(&result_z);
+    var t10 = q_affine.y.add(&result_z);
     const t8 = t7.sub(&result_x).mul(&t6);
     t0 = r.y.mul(&t5).mulBySmallInt(2);
     const result_y = t8.sub(&t0);

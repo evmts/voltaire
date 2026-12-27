@@ -11,7 +11,66 @@ const DEFAULT_INITIAL_DELAY = 1000;
 const DEFAULT_MAX_DELAY = 30000;
 
 /**
- * Fetch a block by hash
+ * Sleep with AbortSignal mapped to BlockStreamAbortedError.
+ * @param {number} ms
+ * @param {AbortSignal} [signal]
+ */
+async function sleepAbortable(ms, signal) {
+	try {
+		await sleep(ms, signal);
+	} catch {
+		throw new BlockStreamAbortedError();
+	}
+}
+
+/**
+ * Normalize retry parameters.
+ * @param {RetryOptions} [retryOptions]
+ */
+function resolveRetryConfig(retryOptions) {
+	return {
+		maxAttempts: Math.max(1, retryOptions?.maxRetries ?? DEFAULT_MAX_RETRIES),
+		initialDelay: retryOptions?.initialDelay ?? DEFAULT_INITIAL_DELAY,
+		maxDelay: retryOptions?.maxDelay ?? DEFAULT_MAX_DELAY,
+	};
+}
+
+/**
+ * Fetch a block record with exponential backoff and abort handling.
+ * @param {() => Promise<Record<string, unknown> | null>} requestBlock
+ * @param {string} notFoundMessage
+ * @param {RetryOptions} [retryOptions]
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<Record<string, unknown>>}
+ */
+async function requestBlockWithRetry(
+	requestBlock,
+	notFoundMessage,
+	retryOptions,
+	signal,
+) {
+	const { maxAttempts, initialDelay, maxDelay } =
+		resolveRetryConfig(retryOptions);
+	let delay = initialDelay;
+
+	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+		if (signal?.aborted) throw new BlockStreamAbortedError();
+		try {
+			const block = await requestBlock();
+			if (!block) throw new Error(notFoundMessage);
+			return block;
+		} catch (error) {
+			if (signal?.aborted) throw new BlockStreamAbortedError();
+			if (attempt >= maxAttempts) throw error;
+			await sleepAbortable(delay, signal);
+			delay = Math.min(delay * 2, maxDelay);
+		}
+	}
+	throw new Error(notFoundMessage);
+}
+
+/**
+ * Fetch a block by hash with optional transactions and receipts.
  * @param {*} provider - EIP-1193 provider
  * @param {string} blockHash
  * @param {BlockInclude} include
@@ -20,7 +79,6 @@ const DEFAULT_MAX_DELAY = 30000;
  * @param {AbortSignal} [signal]
  * @returns {Promise<any>}
  */
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: retry logic
 export async function fetchBlockByHash(
 	provider,
 	blockHash,
@@ -29,49 +87,21 @@ export async function fetchBlockByHash(
 	retryOptions,
 	signal,
 ) {
-	const maxRetries = retryOptions?.maxRetries ?? DEFAULT_MAX_RETRIES;
-	const initialDelay = retryOptions?.initialDelay ?? DEFAULT_INITIAL_DELAY;
-	const maxDelay = retryOptions?.maxDelay ?? DEFAULT_MAX_DELAY;
-
 	const includeTransactions = include !== "header";
-	let attempt = 0;
-	let delay = initialDelay;
-
-	while (true) {
-		if (signal?.aborted) {
-			throw new BlockStreamAbortedError();
-		}
-
-		try {
-			/** @type {Record<string, unknown> | null} */
-			const block = await /** @type {any} */ (provider).request({
+	const block = await requestBlockWithRetry(
+		() =>
+			/** @type {any} */ (provider).request({
 				method: "eth_getBlockByHash",
 				params: [blockHash, includeTransactions],
-			});
+			}),
+		`Block ${blockHash} not found`,
+		retryOptions,
+		signal,
+	);
 
-			if (!block) {
-				throw new Error(`Block ${blockHash} not found`);
-			}
-
-			// Fetch receipts if needed
-			if (include === "receipts") {
-				const receipts = await fetchBlockReceipts(block, retryOptions, signal);
-				return { ...block, receipts };
-			}
-
-			return block;
-		} catch (error) {
-			if (signal?.aborted) {
-				throw new BlockStreamAbortedError();
-			}
-
-			attempt++;
-			if (attempt >= maxRetries) {
-				throw error;
-			}
-
-			await sleep(delay);
-			delay = Math.min(delay * 2, maxDelay);
-		}
+	if (include === "receipts") {
+		const receipts = await fetchBlockReceipts(block, retryOptions, signal);
+		return { ...block, receipts };
 	}
+	return block;
 }

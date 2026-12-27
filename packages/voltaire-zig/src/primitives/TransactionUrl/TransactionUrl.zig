@@ -234,10 +234,7 @@ pub fn format(allocator: std.mem.Allocator, url: ParsedTransactionUrl) ![]u8 {
 
     // Chain ID
     if (url.chain_id) |chain_id| {
-        try result.append(allocator, '@');
-        var buf: [20]u8 = undefined;
-        const chain_str = std.fmt.bufPrint(&buf, "{d}", .{chain_id}) catch unreachable;
-        try result.appendSlice(allocator, chain_str);
+        try result.print(allocator, "@{d}", .{chain_id});
     }
 
     // Function name
@@ -250,30 +247,18 @@ pub fn format(allocator: std.mem.Allocator, url: ParsedTransactionUrl) ![]u8 {
     var has_params = false;
 
     if (url.value) |value| {
-        try result.append(allocator, if (has_params) '&' else '?');
+        try result.print(allocator, "{c}value={d}", .{ @as(u8, if (has_params) '&' else '?'), value });
         has_params = true;
-        try result.appendSlice(allocator, "value=");
-        var buf: [78]u8 = undefined; // u256 max is 78 digits
-        const val_str = std.fmt.bufPrint(&buf, "{d}", .{value}) catch unreachable;
-        try result.appendSlice(allocator, val_str);
     }
 
     if (url.gas) |gas| {
-        try result.append(allocator, if (has_params) '&' else '?');
+        try result.print(allocator, "{c}gas={d}", .{ @as(u8, if (has_params) '&' else '?'), gas });
         has_params = true;
-        try result.appendSlice(allocator, "gas=");
-        var buf: [20]u8 = undefined;
-        const gas_str = std.fmt.bufPrint(&buf, "{d}", .{gas}) catch unreachable;
-        try result.appendSlice(allocator, gas_str);
     }
 
     if (url.gas_price) |gas_price| {
-        try result.append(allocator, if (has_params) '&' else '?');
+        try result.print(allocator, "{c}gasPrice={d}", .{ @as(u8, if (has_params) '&' else '?'), gas_price });
         has_params = true;
-        try result.appendSlice(allocator, "gasPrice=");
-        var buf: [78]u8 = undefined;
-        const gp_str = std.fmt.bufPrint(&buf, "{d}", .{gas_price}) catch unreachable;
-        try result.appendSlice(allocator, gp_str);
     }
 
     if (url.data) |data| {
@@ -687,11 +672,7 @@ pub fn explorerBlockUrl(allocator: std.mem.Allocator, block_number: u64, chain_i
     var result = std.ArrayList(u8).empty;
     errdefer result.deinit(allocator);
 
-    try result.appendSlice(allocator, base_url);
-    try result.appendSlice(allocator, "/block/");
-    var buf: [20]u8 = undefined;
-    const block_str = std.fmt.bufPrint(&buf, "{d}", .{block_number}) catch unreachable;
-    try result.appendSlice(allocator, block_str);
+    try result.print(allocator, "{s}/block/{d}", .{ base_url, block_number });
 
     return result.toOwnedSlice(allocator);
 }

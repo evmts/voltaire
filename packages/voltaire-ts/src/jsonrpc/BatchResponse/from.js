@@ -36,6 +36,11 @@ export function from(responses) {
 				`Response at index ${i} must have either result or error`,
 			);
 		}
+		if (hasResult && hasError) {
+			throw new TypeError(
+				`Response at index ${i} cannot have both result and error`,
+			);
+		}
 	}
 
 	// Return as readonly array

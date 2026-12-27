@@ -44,8 +44,8 @@ for (const area of tsAreas) {
   const dir = join(root, "packages/voltaire-ts/src", area);
   if (!existsSync(dir)) continue;
   const files = walk(dir).filter((f) => /\.(ts|js|mjs)$/.test(f) && !f.endsWith(".d.ts") && !/\.bench\./.test(f));
-  const prod = files.filter((f) => !/\.(test|spec)\./.test(f));
-  const tests = files.filter((f) => /\.(test|spec)\./.test(f));
+  const prod = files.filter((f) => !/\.(test|test-d|spec)\./.test(f));
+  const tests = files.filter((f) => /\.(test|test-d|spec)\./.test(f));
   const prodLines = prod.reduce((s, f) => s + readFileSync(f, "utf8").split("\n").length, 0);
   const testLines = tests.reduce((s, f) => s + readFileSync(f, "utf8").split("\n").length, 0);
   const ratio = prodLines > 0 ? Math.round((testLines / prodLines) * 100) : 100;
@@ -90,10 +90,21 @@ for (const dir of zigCoreDirs) {
 }
 
 // 3. Top-level Markdown link hygiene
-for (const docFile of ["README.md", "CLAUDE.md", "CONTRIBUTING.md"]) {
+for (const docFile of ["README.md", "AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md"]) {
   const full = join(root, docFile);
   if (!existsSync(full)) continue;
-  const content = readFileSync(full, "utf8");
+  const rawContent = readFileSync(full, "utf8");
+  let fenced = false;
+  const content = rawContent
+    .split("\n")
+    .map((line) => {
+      if (/^\s*```/.test(line)) {
+        fenced = !fenced;
+        return "";
+      }
+      return fenced ? "" : line;
+    })
+    .join("\n");
   const linkRe = /\[[^\]]+\]\(([^)]+)\)/g;
   let broken: string | null = null;
   let m: RegExpExecArray | null;

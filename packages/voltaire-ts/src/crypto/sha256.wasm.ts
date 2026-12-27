@@ -3,7 +3,10 @@
  * Uses WebAssembly bindings to Zig implementation
  */
 
+import { parseHexByte } from "../primitives/Hex/parseHexByte.js";
 import * as loader from "../wasm-loader/loader.js";
+
+const textEncoder = new TextEncoder();
 
 /**
  * SHA256 hash function implemented using WASM Zig code
@@ -50,13 +53,11 @@ export namespace Sha256Wasm {
 	 */
 	export function hashString(str: string): Uint8Array {
 		loader.ensureWasmLoaded();
-		const encoder = new TextEncoder();
-		const data = encoder.encode(str);
-		return loader.sha256(data);
+		return loader.sha256(textEncoder.encode(str));
 	}
 
 	/**
-	 * Compute SHA256 hash of hex string (without 0x prefix)
+	 * Compute SHA256 hash of hex string (with or without 0x prefix)
 	 *
 	 * @param hex - Hex string (with or without 0x prefix)
 	 * @returns 32-byte hash
@@ -70,9 +71,14 @@ export namespace Sha256Wasm {
 	export function hashHex(hex: string): Uint8Array {
 		loader.ensureWasmLoaded();
 		const normalized = hex.startsWith("0x") ? hex.slice(2) : hex;
+		if (normalized.length % 2 !== 0) {
+			throw new Error(
+				`Invalid hex string length: expected even length, got ${normalized.length}`,
+			);
+		}
 		const bytes = new Uint8Array(normalized.length / 2);
-		for (let i = 0; i < bytes.length; i++) {
-			bytes[i] = Number.parseInt(normalized.slice(i * 2, i * 2 + 2), 16);
+		for (let i = 0; i < normalized.length; i += 2) {
+			bytes[i / 2] = parseHexByte(normalized, i);
 		}
 		return loader.sha256(bytes);
 	}

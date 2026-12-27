@@ -43,13 +43,39 @@ pub const EventInput = struct {
 fn indexedValue(allocator: Allocator, t: abi_encoding.AbiType, topic: *const Hash) !abi_encoding.AbiValue {
     return switch (t) {
         .address => blk: {
+            for (topic[0..12]) |b| {
+                if (b != 0) return error.InvalidAddressPadding;
+            }
             var addr: Address = undefined;
             @memcpy(&addr.bytes, topic[12..32]);
             break :blk abi_encoding.addressValue(addr);
         },
+        .uint8 => abi_encoding.AbiValue{ .uint8 = @intCast(hash.toU256(topic.*)) },
+        .uint16 => abi_encoding.AbiValue{ .uint16 = @intCast(hash.toU256(topic.*)) },
+        .uint32 => abi_encoding.AbiValue{ .uint32 = @intCast(hash.toU256(topic.*)) },
+        .uint64 => abi_encoding.AbiValue{ .uint64 = @intCast(hash.toU256(topic.*)) },
+        .uint128 => abi_encoding.AbiValue{ .uint128 = @intCast(hash.toU256(topic.*)) },
         .uint256 => abi_encoding.uint256_value(hash.toU256(topic.*)),
+        .int8 => abi_encoding.AbiValue{ .int8 = @truncate(@as(i256, @bitCast(hash.toU256(topic.*)))) },
+        .int16 => abi_encoding.AbiValue{ .int16 = @truncate(@as(i256, @bitCast(hash.toU256(topic.*)))) },
+        .int32 => abi_encoding.AbiValue{ .int32 = @truncate(@as(i256, @bitCast(hash.toU256(topic.*)))) },
+        .int64 => abi_encoding.AbiValue{ .int64 = @truncate(@as(i256, @bitCast(hash.toU256(topic.*)))) },
+        .int128 => abi_encoding.AbiValue{ .int128 = @truncate(@as(i256, @bitCast(hash.toU256(topic.*)))) },
+        .int256 => abi_encoding.AbiValue{ .int256 = @bitCast(hash.toU256(topic.*)) },
+        .bool => blk: {
+            const v = hash.toU256(topic.*);
+            if (v > 1) return error.InvalidBool;
+            break :blk abi_encoding.AbiValue{ .bool = v == 1 };
+        },
+        .bytes1 => abi_encoding.AbiValue{ .bytes1 = topic[0..1].* },
+        .bytes2 => abi_encoding.AbiValue{ .bytes2 = topic[0..2].* },
+        .bytes3 => abi_encoding.AbiValue{ .bytes3 = topic[0..3].* },
+        .bytes4 => abi_encoding.AbiValue{ .bytes4 = topic[0..4].* },
+        .bytes8 => abi_encoding.AbiValue{ .bytes8 = topic[0..8].* },
+        .bytes16 => abi_encoding.AbiValue{ .bytes16 = topic[0..16].* },
+        .bytes32 => abi_encoding.AbiValue{ .bytes32 = topic.* },
         .string, .bytes => abi_encoding.bytesValue(try allocator.dupe(u8, topic[0..])),
-        else => abi_encoding.uint256_value(0),
+        else => abi_encoding.bytesValue(try allocator.dupe(u8, topic[0..])),
     };
 }
 

@@ -1,5 +1,241 @@
 import { Eip712EncodingError } from "./errors.js";
 
+const textEncoder = new TextEncoder();
+const DOCS_PATH = "/crypto/eip712/encode-value#error-handling";
+
+/**
+ * @param {string} message
+ * @param {Record<string, unknown>} context
+ * @returns {never}
+ */
+function encodingError(message, context) {
+	throw new Eip712EncodingError(message, {
+		code: -32602,
+		context,
+		docsPath: DOCS_PATH,
+	});
+}
+
+/**
+ * Parse a bigint, safe integer number, or integer string.
+ * @param {string} type
+ * @param {unknown} value
+ * @returns {bigint}
+ */
+function parseBigIntInput(type, value) {
+	if (typeof value === "bigint") return value;
+	if (typeof value === "number") {
+		if (!Number.isInteger(value)) {
+			encodingError(`Expected integer value for ${type}`, { type, value });
+		}
+		return BigInt(value);
+	}
+	if (typeof value === "string") {
+		if (value.trim() === "") {
+			encodingError(`Cannot encode empty string as ${type}`, { type, value });
+		}
+		try {
+			return BigInt(value);
+		} catch {
+			encodingError(`Invalid integer string for ${type}`, { type, value });
+		}
+	}
+	encodingError(`Cannot encode value of type ${typeof value} as ${type}`, {
+		type,
+		valueType: typeof value,
+		value,
+	});
+}
+
+/**
+ * Encode 256-bit unsigned integer to big-endian 32-byte array.
+ * @param {bigint} value
+ * @returns {Uint8Array}
+ */
+function encodeWord256(value) {
+	const result = new Uint8Array(32);
+	let v = value;
+	for (let i = 31; i >= 0; i--) {
+		result[i] = Number(v & 0xffn);
+		v >>= 8n;
+	}
+	return result;
+}
+
+/**
+ * Parse and validate an integer value for uintN/intN and encode as 32-byte big-endian two's complement.
+ * @param {string} type
+ * @param {unknown} value
+ * @param {boolean} isUnsigned
+ * @param {number} bits
+ * @returns {Uint8Array}
+ */
+function encodeInteger(type, value, isUnsigned, bits) {
+	if (bits < 8 || bits > 256 || bits % 8 !== 0) {
+		encodingError(`Invalid ${isUnsigned ? "uint" : "int"} size: ${bits}`, {
+			type,
+			bits,
+		});
+	}
+	let num = parseBigIntInput(type, value);
+	const shift = BigInt(bits);
+	const min = isUnsigned ? 0n : -(1n << (shift - 1n));
+	const max = isUnsigned ? (1n << shift) - 1n : (1n << (shift - 1n)) - 1n;
+	if (num < min || num > max) {
+		encodingError(`Value ${num} out of range for ${type} (${min} to ${max})`, {
+			type,
+			value: num,
+			min,
+			max,
+		});
+	}
+	if (!isUnsigned && num < 0n) num = (1n << 256n) + num;
+	return encodeWord256(num);
+}
+
+/**
+ * Encode fixed-size bytesN (1 <= N <= 32), left-aligned in 32 bytes.
+ * @param {string} type
+ * @param {unknown} value
+ * @param {number} size
+ * @returns {Uint8Array}
+ */
+function encodeFixedBytes(type, value, size) {
+	if (size < 1 || size > 32) {
+		encodingError(`Invalid bytes size: ${type}`, { type, size });
+	}
+	if (!(value instanceof Uint8Array)) {
+		encodingError(`${type} must be a Uint8Array`, {
+			type,
+			valueType: typeof value,
+		});
+	}
+	if (value.length !== size) {
+		encodingError(`${type} must be ${size} bytes, got ${value.length}`, {
+			type,
+			length: value.length,
+			expected: size,
+		});
+	}
+	const result = new Uint8Array(32);
+	result.set(value, 0);
+	return result;
+}
+
+/**
+ * @param {unknown} value
+ * @returns {Uint8Array}
+ */
+function encodeAddress(value) {
+	if (!(value instanceof Uint8Array) || value.length !== 20) {
+		encodingError("address must be a 20-byte Uint8Array", {
+			type: "address",
+			length: value instanceof Uint8Array ? value.length : undefined,
+		});
+	}
+	const result = new Uint8Array(32);
+	result.set(value, 12);
+	return result;
+}
+
+/**
+ * @param {unknown} value
+ * @returns {Uint8Array}
+ */
+function encodeBool(value) {
+	if (typeof value !== "boolean") {
+		encodingError(`Expected boolean for bool, got ${typeof value}`, {
+			type: "bool",
+			valueType: typeof value,
+		});
+	}
+	const result = new Uint8Array(32);
+	result[31] = value ? 1 : 0;
+	return result;
+}
+
+/**
+ * Encode atomic (non-array, non-struct) EIP-712 value.
+ * @param {string} type
+ * @param {unknown} value
+ * @param {(data: Uint8Array) => Uint8Array} keccak256
+ * @returns {Uint8Array | null}
+ */
+function encodeAtomic(type, value, keccak256) {
+	const intMatch = type.match(/^(u?)int(\d*)$/);
+	if (intMatch) {
+		const bits = intMatch[2] ? Number.parseInt(intMatch[2], 10) : 256;
+		return encodeInteger(type, value, intMatch[1] === "u", bits);
+	}
+	if (type === "address") return encodeAddress(value);
+	if (type === "bool") return encodeBool(value);
+	if (type === "string") {
+		if (typeof value !== "string") {
+			encodingError(`Expected string for string, got ${typeof value}`, {
+				type,
+				valueType: typeof value,
+			});
+		}
+		return keccak256(textEncoder.encode(value));
+	}
+	if (type === "bytes") {
+		if (!(value instanceof Uint8Array)) {
+			encodingError("bytes must be a Uint8Array", {
+				type,
+				valueType: typeof value,
+			});
+		}
+		return keccak256(value);
+	}
+	const bytesMatch = type.match(/^bytes(\d+)$/);
+	if (bytesMatch?.[1]) {
+		return encodeFixedBytes(type, value, Number.parseInt(bytesMatch[1], 10));
+	}
+	return null;
+}
+
+/**
+ * Encode fixed or dynamic EIP-712 array value.
+ * @param {string} type
+ * @param {string} baseType
+ * @param {string | undefined} fixedLenStr
+ * @param {unknown} value
+ * @param {(t: string, v: any, types: any) => Uint8Array} encodeItem
+ * @param {(data: Uint8Array) => Uint8Array} keccak256
+ * @param {any} types
+ * @returns {Uint8Array}
+ */
+function encodeArray(
+	type,
+	baseType,
+	fixedLenStr,
+	value,
+	encodeItem,
+	keccak256,
+	types,
+) {
+	if (!Array.isArray(value)) {
+		encodingError(`Expected array for type ${type}`, {
+			type,
+			valueType: typeof value,
+		});
+	}
+	if (fixedLenStr) {
+		const expectedLen = Number.parseInt(fixedLenStr, 10);
+		if (value.length !== expectedLen) {
+			encodingError(
+				`Expected ${expectedLen} elements for ${type}, got ${value.length}`,
+				{ type, expected: expectedLen, actual: value.length },
+			);
+		}
+	}
+	const concatenated = new Uint8Array(value.length * 32);
+	for (let i = 0; i < value.length; i++) {
+		concatenated.set(encodeItem(baseType, value[i], types), i * 32);
+	}
+	return keccak256(concatenated);
+}
+
 /**
  * Factory: Encode single value to 32 bytes according to EIP-712.
  *
@@ -13,187 +249,33 @@ import { Eip712EncodingError } from "./errors.js";
  * @param {(type: string, data: import('./EIP712Type.js').Message, types: import('./EIP712Type.js').TypeDefinitions) => import('../../primitives/Hash/index.js').HashType} deps.hashStruct - Hash struct function
  * @returns {(type: string, value: import('./EIP712Type.js').MessageValue, types: import('./EIP712Type.js').TypeDefinitions) => Uint8Array} Function that encodes value
  * @throws {Eip712EncodingError} If type is unsupported or value format is invalid
- * @example
- * ```javascript
- * import { EncodeValue } from './crypto/EIP712/encodeValue.js';
- * import { hash as keccak256 } from '../Keccak256/hash.js';
- * import { HashStruct } from './hashStruct.js';
- * const hashStruct = HashStruct({ keccak256, encodeData });
- * const encodeValue = EncodeValue({ keccak256, hashStruct });
- * const encoded = encodeValue('uint256', 42n, types);
- * ```
  */
 export function EncodeValue({ keccak256, hashStruct }) {
-	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: type encoding logic
 	return function encodeValue(type, value, types) {
-		const result = new Uint8Array(32);
-
-		// array types (hash the array encoding) - CHECK BEFORE uint/int to avoid matching "uint256[]"
-		// Handle both dynamic arrays (uint256[]) and fixed-size arrays (uint256[3])
 		const arrayMatch = type.match(/^(.+)\[(\d*)\]$/);
 		if (arrayMatch) {
-			const baseType = /** @type {string} */ (arrayMatch[1]);
-			const arr = /** @type {import('./EIP712Type.js').MessageValue[]} */ (
-				value
+			return encodeArray(
+				type,
+				/** @type {string} */ (arrayMatch[1]),
+				arrayMatch[2],
+				value,
+				encodeValue,
+				keccak256,
+				types,
 			);
-			/** @type {Uint8Array[]} */
-			const encodedElements = [];
-			for (const elem of arr) {
-				encodedElements.push(encodeValue(baseType, elem, types));
-			}
-			// Concatenate all encoded elements and hash
-			const totalLength = encodedElements.reduce((sum, e) => sum + e.length, 0);
-			const concatenated = new Uint8Array(totalLength);
-			let offset = 0;
-			for (const elem of encodedElements) {
-				concatenated.set(elem, offset);
-				offset += elem.length;
-			}
-			const hash = keccak256(concatenated);
-			return hash;
 		}
 
-		// uint/int types
-		if (type.startsWith("uint") || type.startsWith("int")) {
-			let num;
-			if (typeof value === "bigint") {
-				num = value;
-			} else if (typeof value === "number") {
-				num = BigInt(value);
-			} else if (typeof value === "string") {
-				num = BigInt(value);
-			} else {
-				throw new Eip712EncodingError(
-					`Cannot encode value of type ${typeof value} as ${type}`,
-					{
-						code: -32602,
-						context: { type, valueType: typeof value, value },
-						docsPath: "/crypto/eip712/encode-value#error-handling",
-					},
-				);
-			}
-
-			// Validate bit width
-			const isUnsigned = type.startsWith("uint");
-			const bitsMatch = type.match(/^u?int(\d+)$/);
-			const bits = bitsMatch?.[1] ? Number.parseInt(bitsMatch[1], 10) : 256;
-
-			if (bits < 8 || bits > 256 || bits % 8 !== 0) {
-				throw new Eip712EncodingError(
-					`Invalid ${isUnsigned ? "uint" : "int"} size: ${bits}`,
-					{
-						code: -32602,
-						context: { type, bits },
-						docsPath: "/crypto/eip712/encode-value#error-handling",
-					},
-				);
-			}
-
-			if (isUnsigned) {
-				const max = (1n << BigInt(bits)) - 1n;
-				if (num < 0n || num > max) {
-					throw new Eip712EncodingError(
-						`Value ${num} out of range for ${type} (0 to ${max})`,
-						{
-							code: -32602,
-							context: { type, value: num, min: 0n, max },
-							docsPath: "/crypto/eip712/encode-value#error-handling",
-						},
-					);
-				}
-			} else {
-				const min = -(1n << (BigInt(bits) - 1n));
-				const max = (1n << (BigInt(bits) - 1n)) - 1n;
-				if (num < min || num > max) {
-					throw new Eip712EncodingError(
-						`Value ${num} out of range for ${type} (${min} to ${max})`,
-						{
-							code: -32602,
-							context: { type, value: num, min, max },
-							docsPath: "/crypto/eip712/encode-value#error-handling",
-						},
-					);
-				}
-				// EIP-712 encodes atomic values exactly as the ABI does: intN is
-				// sign-extended to 256 bits, i.e. 256-bit two's complement whatever
-				// the declared width (int8 -1 => 0xff..ff, not 0x00..00ff).
-				if (num < 0n) {
-					num = (1n << 256n) + num;
-				}
-			}
-
-			// Big-endian encoding
-			let v = num;
-			for (let i = 31; i >= 0; i--) {
-				result[i] = Number(v & 0xffn);
-				v >>= 8n;
-			}
-			return result;
-		}
-
-		// address type (must be BrandedAddress - already validated as 20 bytes)
-		if (type === "address") {
-			const addr =
-				/** @type {import('../../primitives/Address/AddressType.js').AddressType} */ (
-					value
-				);
-			result.set(addr, 12); // Right-aligned in 32 bytes
-			return result;
-		}
-
-		// bool type
-		if (type === "bool") {
-			result[31] = value ? 1 : 0;
-			return result;
-		}
-
-		// string type (hash)
-		if (type === "string") {
-			const str = /** @type {string} */ (value);
-			const encoded = new TextEncoder().encode(str);
-			const hash = keccak256(encoded);
-			return hash;
-		}
-
-		// bytes type (dynamic - hash)
-		if (type === "bytes") {
-			const bytes = /** @type {Uint8Array} */ (value);
-			const hash = keccak256(bytes);
-			return hash;
-		}
-
-		// bytesN type (fixed)
-		if (type.startsWith("bytes")) {
-			const match = type.match(/^bytes(\d+)$/);
-			if (match?.[1]) {
-				const size = Number.parseInt(match[1], 10);
-				const bytes = /** @type {Uint8Array} */ (value);
-				if (bytes.length !== size) {
-					throw new Eip712EncodingError(
-						`${type} must be ${size} bytes, got ${bytes.length}`,
-						{
-							code: -32602,
-							context: { type, length: bytes.length, expected: size },
-							docsPath: "/crypto/eip712/encode-value#error-handling",
-						},
-					);
-				}
-				result.set(bytes, 0); // Left-aligned
-				return result;
-			}
-		}
-
-		// Custom struct type (hash the struct)
 		if (types[type]) {
 			const obj = /** @type {import('./EIP712Type.js').Message} */ (value);
-			const hash = hashStruct(type, obj, types);
-			return hash;
+			return hashStruct(type, obj, types);
 		}
 
-		throw new Eip712EncodingError(`Unsupported type: ${type}`, {
-			code: -32602,
-			context: { type, availableTypes: Object.keys(types) },
-			docsPath: "/crypto/eip712/encode-value#error-handling",
+		const atomic = encodeAtomic(type, value, keccak256);
+		if (atomic !== null) return atomic;
+
+		encodingError(`Unsupported type: ${type}`, {
+			type,
+			availableTypes: Object.keys(types),
 		});
 	};
 }

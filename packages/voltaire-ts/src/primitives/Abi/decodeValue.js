@@ -8,6 +8,26 @@ import { AbiDecodingError } from "./Errors.js";
 import { isDynamicType } from "./isDynamicType.js";
 import { staticSize } from "./staticSize.js";
 
+const textDecoder = new TextDecoder();
+const FIXED_ARRAY_REGEX = /^(.+)\[(\d+)\]$/;
+const UINT_TYPE_REGEX = /^uint(\d+)?$/;
+const INT_TYPE_REGEX = /^int(\d+)?$/;
+const BYTES_N_REGEX = /^bytes(\d+)$/;
+
+/**
+ * Parse and validate Solidity integer bit width (8..256, multiple of 8).
+ * @param {string | undefined} raw
+ * @param {string} type
+ * @returns {number}
+ */
+function parseIntBits(raw, type) {
+	const bits = raw === undefined ? 256 : Number(raw);
+	if (bits < 8 || bits > 256 || bits % 8 !== 0) {
+		throw new AbiDecodingError(`Unsupported type: ${type}`);
+	}
+	return bits;
+}
+
 /**
  * @param {Uint8Array} data
  * @param {number} offset
@@ -193,6 +213,11 @@ export function decodeValue(
 				decodeUint256(data, offset),
 				"Tuple data offset",
 			);
+			if (dataOffset > data.length) {
+				throw new AbiDecodingError(
+					`Tuple data offset ${dataOffset} out of bounds (data length ${data.length})`,
+				);
+			}
 			const value = decodeParameters(
 				components,
 				data.subarray(dataOffset),
@@ -250,7 +275,7 @@ export function decodeValue(
 		return { value, newOffset: offset + 32 };
 	}
 
-	const fixedArrayMatch = type.match(/^(.+)\[(\d+)\]$/);
+	const fixedArrayMatch = FIXED_ARRAY_REGEX.exec(type);
 	if (fixedArrayMatch?.[1] && fixedArrayMatch[2]) {
 		const elementType = /** @type {Parameter["type"]} */ (fixedArrayMatch[1]);
 		const arraySize = Number.parseInt(fixedArrayMatch[2], 10);
@@ -260,6 +285,11 @@ export function decodeValue(
 				decodeUint256(data, offset),
 				"Fixed array data offset",
 			);
+			if (dataOffset > data.length) {
+				throw new AbiDecodingError(
+					`Fixed array data offset ${dataOffset} out of bounds (data length ${data.length})`,
+				);
+			}
 			const value = decodeArray(
 				elementType,
 				components,
@@ -281,8 +311,9 @@ export function decodeValue(
 		return { value, newOffset: offset + staticSize(type, components) };
 	}
 
-	if (type.startsWith("uint")) {
-		const bits = type === "uint" ? 256 : Number.parseInt(type.slice(4), 10);
+	const uintMatch = UINT_TYPE_REGEX.exec(type);
+	if (uintMatch) {
+		const bits = parseIntBits(uintMatch[1], type);
 		const value = decodeUint256(data, offset);
 		const max = (1n << BigInt(bits)) - 1n;
 		if (value > max) {
@@ -291,8 +322,9 @@ export function decodeValue(
 		return { value, newOffset: offset + 32 };
 	}
 
-	if (type.startsWith("int")) {
-		const bits = type === "int" ? 256 : Number.parseInt(type.slice(3), 10);
+	const intMatch = INT_TYPE_REGEX.exec(type);
+	if (intMatch) {
+		const bits = parseIntBits(intMatch[1], type);
 		const unsigned = decodeUint256(data, offset);
 		if (bits === 256) {
 			const value = unsigned >= 1n << 255n ? unsigned - (1n << 256n) : unsigned;
@@ -357,8 +389,9 @@ export function decodeValue(
 		return decodeFixedBytes(type, 24, data, offset, budget);
 	}
 
-	if (type.startsWith("bytes") && type.length > 5) {
-		const size = Number.parseInt(type.slice(5), 10);
+	const bytesMatch = BYTES_N_REGEX.exec(type);
+	if (bytesMatch?.[1]) {
+		const size = Number(bytesMatch[1]);
 		if (size >= 1 && size <= 32) {
 			return decodeFixedBytes(type, size, data, offset, budget);
 		}
@@ -395,7 +428,7 @@ export function decodeValue(
 		}
 		chargeBytes(length, budget);
 		const bytes = data.subarray(dataOffset + 32, dataOffset + 32 + length);
-		const value = new TextDecoder().decode(bytes);
+		const value = textDecoder.decode(bytes);
 		return { value, newOffset: offset + 32 };
 	}
 

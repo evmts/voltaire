@@ -8,13 +8,14 @@
  * @module utils/retryWithBackoff
  */
 
+import { sleep } from "./timeout.js";
 import type { RetryOptions } from "./types.js";
 
 /**
  * Default retry configuration
  */
 const DEFAULT_RETRY_OPTIONS: Required<
-	Omit<RetryOptions, "shouldRetry" | "onRetry">
+	Omit<RetryOptions, "shouldRetry" | "onRetry" | "signal">
 > = {
 	maxRetries: 3,
 	initialDelay: 1000,
@@ -32,7 +33,7 @@ const DEFAULT_RETRY_OPTIONS: Required<
  */
 function calculateDelay(
 	attempt: number,
-	options: Required<Omit<RetryOptions, "shouldRetry" | "onRetry">>,
+	options: Required<Omit<RetryOptions, "shouldRetry" | "onRetry" | "signal">>,
 ): number {
 	// Calculate exponential delay: initialDelay * factor^attempt
 	const exponentialDelay = options.initialDelay * options.factor ** attempt;
@@ -40,23 +41,13 @@ function calculateDelay(
 	// Cap at maxDelay
 	let delay = Math.min(exponentialDelay, options.maxDelay);
 
-	// Add jitter if enabled (randomize between 80% and 120% of calculated delay)
+	// Add jitter if enabled (randomize between 80% and 120%, strictly capped at maxDelay)
 	if (options.jitter) {
-		const jitterFactor = 0.8 + Math.random() * 0.4; // Random value between 0.8 and 1.2
-		delay = Math.floor(delay * jitterFactor);
+		const jitterFactor = 0.8 + Math.random() * 0.4;
+		delay = Math.min(Math.floor(delay * jitterFactor), options.maxDelay);
 	}
 
 	return delay;
-}
-
-/**
- * Sleep for specified duration
- *
- * @param ms - Milliseconds to sleep
- * @returns Promise that resolves after delay
- */
-function sleep(ms: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /**
@@ -105,48 +96,40 @@ function sleep(ms: number): Promise<void> {
  * );
  * ```
  */
+function canRetryAttempt(
+	error: unknown,
+	attempt: number,
+	config: typeof DEFAULT_RETRY_OPTIONS & RetryOptions,
+): boolean {
+	if (config.signal?.aborted) return false;
+	if (attempt >= config.maxRetries) return false;
+	return !config.shouldRetry || config.shouldRetry(error, attempt);
+}
+
 export async function retryWithBackoff<T>(
 	fn: () => Promise<T>,
 	options: RetryOptions = {},
 ): Promise<T> {
-	// Merge with defaults
-	const config = {
-		...DEFAULT_RETRY_OPTIONS,
-		...options,
-	};
+	const config = { ...DEFAULT_RETRY_OPTIONS, ...options };
+	if (!Number.isInteger(config.maxRetries) || config.maxRetries < 0) {
+		throw new RangeError(
+			`maxRetries must be an integer >= 0, got ${config.maxRetries}`,
+		);
+	}
 
 	let lastError: unknown;
-
 	for (let attempt = 0; attempt <= config.maxRetries; attempt++) {
+		if (config.signal?.aborted) throw new Error("Operation aborted");
 		try {
 			return await fn();
 		} catch (error) {
 			lastError = error;
-
-			// Check if we should retry this error
-			if (config.shouldRetry && !config.shouldRetry(error, attempt)) {
-				throw error;
-			}
-
-			// Don't retry if we've exhausted all attempts
-			if (attempt >= config.maxRetries) {
-				throw error;
-			}
-
-			// Calculate delay for next attempt
+			if (!canRetryAttempt(error, attempt, config)) throw error;
 			const delay = calculateDelay(attempt, config);
-
-			// Notify about retry
-			if (config.onRetry) {
-				config.onRetry(error, attempt + 1, delay);
-			}
-
-			// Wait before retrying
-			await sleep(delay);
+			config.onRetry?.(error, attempt + 1, delay);
+			await sleep(delay, config.signal);
 		}
 	}
-
-	// Should never reach here, but TypeScript needs it
 	throw lastError;
 }
 

@@ -5,7 +5,7 @@ import { InvalidReceiptError } from "./errors.js";
  *
  * @see https://voltaire.tevm.sh/primitives/receipt for Receipt documentation
  * @since 0.0.0
- * @param {import('./ReceiptType.js').ReceiptType} receipt - Receipt to validate
+ * @param {Pick<import('./ReceiptType.js').ReceiptType, 'status' | 'root'>} receipt - Receipt to validate
  * @throws {InvalidReceiptError} If receipt has both status and root, or neither
  *
  * @example
@@ -20,8 +20,8 @@ import { InvalidReceiptError } from "./errors.js";
  * ```
  */
 export function assertValid(receipt) {
-	const hasStatus = "status" in receipt && receipt.status !== undefined;
-	const hasRoot = "root" in receipt && receipt.root !== undefined;
+	const hasStatus = "status" in receipt && receipt.status != null;
+	const hasRoot = "root" in receipt && receipt.root != null;
 
 	if (hasStatus && hasRoot) {
 		throw new InvalidReceiptError(

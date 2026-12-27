@@ -7,10 +7,10 @@
  */
 
 import type {
+	DecodeLogResult,
 	EncodeTopicsArgs,
 	EventType,
 } from "../primitives/Abi/event/EventType.js";
-import type { ParametersToObject } from "../primitives/Abi/Parameter.js";
 import type { AddressType } from "../primitives/Address/AddressType.js";
 import type { BlockNumberType } from "../primitives/BlockNumber/BlockNumberType.js";
 import type { HashType } from "../primitives/Hash/HashType.js";
@@ -24,7 +24,7 @@ export type DecodedEventLog<TEvent extends EventType> = {
 	/** Event name */
 	eventName: TEvent["name"];
 	/** Decoded event arguments (typed from ABI) */
-	args: ParametersToObject<TEvent["inputs"]>;
+	args: DecodeLogResult<TEvent["inputs"]>;
 	/** Block number where event was emitted */
 	blockNumber: BlockNumberType;
 	/** Block hash */

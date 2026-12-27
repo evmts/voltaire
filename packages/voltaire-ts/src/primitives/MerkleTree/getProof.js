@@ -1,6 +1,24 @@
 import { EmptyTreeError, LeafIndexOutOfBoundsError } from "./errors.js";
 
 /**
+ * Compute parent level hashes from pairs in `level`, reusing a 64-byte scratch buffer.
+ * @param {Uint8Array[]} level
+ * @param {(data: Uint8Array) => Uint8Array} keccak256
+ * @param {Uint8Array} combined
+ * @returns {Uint8Array[]}
+ */
+function computeParentLevel(level, keccak256, combined) {
+	/** @type {Uint8Array[]} */
+	const nextLevel = [];
+	for (let i = 0; i < level.length; i += 2) {
+		combined.set(/** @type {Uint8Array} */ (level[i]), 0);
+		combined.set(/** @type {Uint8Array} */ (level[i + 1]), 32);
+		nextLevel.push(keccak256(combined));
+	}
+	return nextLevel;
+}
+
+/**
  * Factory: Generate Merkle proof for a leaf
  * @param {Object} deps
  * @param {(data: Uint8Array) => Uint8Array} deps.keccak256
@@ -13,12 +31,8 @@ export function GetProof({ keccak256 }) {
 	 * @param {number} leafIndex - Index of leaf to prove
 	 * @returns {import('./MerkleTreeType.js').MerkleProofType}
 	 */
-	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: inherently complex algorithm
 	return function getProof(leaves, leafIndex) {
-		if (leaves.length === 0) {
-			throw new EmptyTreeError();
-		}
-
+		if (leaves.length === 0) throw new EmptyTreeError();
 		if (leafIndex < 0 || leafIndex >= leaves.length) {
 			throw new LeafIndexOutOfBoundsError(leafIndex, leaves.length);
 		}
@@ -26,7 +40,6 @@ export function GetProof({ keccak256 }) {
 		const leaf = /** @type {import('../Hash/HashType.js').HashType} */ (
 			leaves[leafIndex]
 		);
-
 		if (leaves.length === 1) {
 			return Object.freeze({
 				leaf,
@@ -38,21 +51,18 @@ export function GetProof({ keccak256 }) {
 
 		const depth = Math.ceil(Math.log2(leaves.length));
 		const targetLen = 2 ** depth;
-
-		// Pad leaves
 		const paddedLeaves = [...leaves];
 		const lastLeaf = /** @type {import('../Hash/HashType.js').HashType} */ (
 			leaves[leaves.length - 1]
 		);
-		while (paddedLeaves.length < targetLen) {
-			paddedLeaves.push(lastLeaf);
-		}
+		while (paddedLeaves.length < targetLen) paddedLeaves.push(lastLeaf);
 
 		/** @type {import('../Hash/HashType.js').HashType[]} */
 		const siblings = [];
 		let index = leafIndex;
 		/** @type {Uint8Array[]} */
 		let currentLevel = paddedLeaves;
+		const combined = new Uint8Array(64);
 
 		while (currentLevel.length > 1) {
 			const siblingIndex = index % 2 === 0 ? index + 1 : index - 1;
@@ -61,20 +71,8 @@ export function GetProof({ keccak256 }) {
 					currentLevel[siblingIndex]
 				),
 			);
-
-			/** @type {Uint8Array[]} */
-			const nextLevel = [];
-			for (let i = 0; i < currentLevel.length; i += 2) {
-				const left = /** @type {Uint8Array} */ (currentLevel[i]);
-				const right = /** @type {Uint8Array} */ (currentLevel[i + 1]);
-				const combined = new Uint8Array(64);
-				combined.set(left, 0);
-				combined.set(right, 32);
-				nextLevel.push(keccak256(combined));
-			}
-
+			currentLevel = computeParentLevel(currentLevel, keccak256, combined);
 			index = Math.floor(index / 2);
-			currentLevel = nextLevel;
 		}
 
 		return Object.freeze({

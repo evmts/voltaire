@@ -11,12 +11,12 @@
 ;; Method  : assert hypotheses and NOT(claim). Expected `unsat`: no
 ;;           counterexample exists over the whole input space.
 ;; Modelled production source (pinned in verify/smt/model_pins.json):
-;; --- [zig] packages/voltaire-zig/src/primitives/GasConstants/gas_constants.zig:496 (memoryGasCost)
+;; --- [zig] packages/voltaire-zig/src/primitives/GasConstants/gas_constants.zig:495 (memoryGasCost)
 ;;   | pub fn memoryGasCost(current_size: u64, new_size: u64) u64 {
 ;;   |     if (new_size <= current_size) return 0;
 ;;   | 
-;;   |     const current_words = wordCount(current_size);
-;;   |     const new_words = wordCount(new_size);
+;;   |     const current_words = current_size / 32 + @intFromBool(current_size % 32 != 0);
+;;   |     const new_words = new_size / 32 + @intFromBool(new_size % 32 != 0);
 ;;   | 
 ;;   |     // `words * words` overflows u64 from 2^32 words (128 GiB). Compute in u128
 ;;   |     // and saturate: such an expansion costs more gas than any block holds.
@@ -25,12 +25,12 @@
 ;;   | 
 ;;   |     return std.math.cast(u64, new_cost - current_cost) orelse std.math.maxInt(u64);
 ;;   | }
-;; --- [zig] packages/voltaire-zig/src/primitives/GasConstants/gas_constants.zig:511 (memoryWordsCost)
+;; --- [zig] packages/voltaire-zig/src/primitives/GasConstants/gas_constants.zig:510 (memoryWordsCost)
 ;;   | fn memoryWordsCost(words: u64) u128 {
 ;;   |     const w: u128 = words;
 ;;   |     return MemoryGas * w + (w * w) / QuadCoeffDiv;
 ;;   | }
-;; --- [zig] packages/voltaire-zig/src/primitives/GasConstants/gas_constants.zig:529 (wordCount)
+;; --- [zig] packages/voltaire-zig/src/primitives/GasConstants/gas_constants.zig:528 (wordCount)
 ;;   | pub inline fn wordCount(bytes: usize) usize {
 ;;   |     // Exact ceil(bytes / 32) for every usize: no `bytes + 31` that could wrap.
 ;;   |     // (verify/smt word_count_exact_ceiling)

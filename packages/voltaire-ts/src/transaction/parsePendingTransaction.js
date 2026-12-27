@@ -16,13 +16,13 @@ export function parsePendingTransaction(tx) {
 		from: hexToBytes(tx.from),
 		to: tx.to ? hexToBytes(tx.to) : null,
 		value: BigInt(tx.value || "0x0"),
-		gas: BigInt(tx.gas),
+		gas: BigInt(tx.gas || "0x0"),
 		gasPrice: BigInt(tx.gasPrice || tx.maxFeePerGas || "0x0"),
 		maxPriorityFeePerGas: tx.maxPriorityFeePerGas
 			? BigInt(tx.maxPriorityFeePerGas)
 			: undefined,
 		maxFeePerGas: tx.maxFeePerGas ? BigInt(tx.maxFeePerGas) : undefined,
-		nonce: BigInt(tx.nonce),
+		nonce: BigInt(tx.nonce || "0x0"),
 		input: hexToBytes(tx.input || tx.data || "0x"),
 		type: getTransactionType(tx.type),
 	});

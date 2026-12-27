@@ -24,7 +24,7 @@ export interface TransactionEIP7702Constructor {
 		maxPriorityFeePerGas: bigint;
 		maxFeePerGas: bigint;
 		gasLimit: bigint;
-		to: BrandedAddress | null;
+		to: BrandedAddress;
 		value: bigint;
 		data: Uint8Array;
 		accessList: AccessList;

@@ -1,5 +1,5 @@
 import * as Uint from "../Uint/index.js";
-import { normalizeDecimal } from "./normalizeDecimal.js";
+import { DECIMAL_PATTERN, normalizeDecimal } from "./normalizeDecimal.js";
 
 /**
  * @typedef {import('./EtherType.js').EtherType} Ether
@@ -24,8 +24,6 @@ import { normalizeDecimal } from "./normalizeDecimal.js";
 const WEI_PER_ETHER = 1_000_000_000_000_000_000n;
 const GWEI_PER_ETHER = 1_000_000_000n;
 const DECIMALS = 18;
-const DECIMAL_PATTERN =
-	/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
 
 /**
  * Creates an Ether value from bigint, number, or string

@@ -51,9 +51,9 @@ pub const SyncStatus = union(enum) {
         switch (self) {
             .not_syncing => return 100.0,
             .syncing => |progress| {
+                if (progress.highest_block <= progress.starting_block) return 100.0;
+                if (progress.current_block <= progress.starting_block) return 0.0;
                 const total = progress.highest_block - progress.starting_block;
-                if (total == 0) return 100.0;
-
                 const current = progress.current_block - progress.starting_block;
                 const percent = @as(f64, @floatFromInt(current)) / @as(f64, @floatFromInt(total)) * 100.0;
 

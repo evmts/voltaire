@@ -9,9 +9,9 @@ import { UintOverflowError } from "./errors.js";
  *
  * @see https://voltaire.tevm.sh/primitives/uint for Uint documentation
  * @since 0.0.0
- * @param {import('./BrandedUint.js').BrandedUint} uint - First operand
- * @param {import('./BrandedUint.js').BrandedUint} b - Second operand
- * @returns {import('./BrandedUint.js').BrandedUint} Product (uint * b)
+ * @param {import('./Uint256Type.js').Uint256Type} uint - First operand
+ * @param {import('./Uint256Type.js').Uint256Type} b - Second operand
+ * @returns {import('./Uint256Type.js').Uint256Type} Product (uint * b)
  * @throws {UintOverflowError} If the result exceeds 2^256 - 1
  * @example
  * ```javascript
@@ -29,5 +29,5 @@ export function times(uint, b) {
 			{ value: product, context: { a: uint, b, operation: "multiplication" } },
 		);
 	}
-	return /** @type {import('./BrandedUint.js').BrandedUint} */ (product);
+	return /** @type {import('./Uint256Type.js').Uint256Type} */ (product);
 }

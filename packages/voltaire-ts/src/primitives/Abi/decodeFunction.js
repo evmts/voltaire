@@ -54,7 +54,7 @@ export function decodeFunction(abi, data) {
 		return true;
 	});
 
-	if (!item || item.type !== "function") {
+	if (item?.type !== "function") {
 		throw new AbiItemNotFoundError(
 			`Function with selector ${Hex.fromBytes(selector)} not found in ABI`,
 			{

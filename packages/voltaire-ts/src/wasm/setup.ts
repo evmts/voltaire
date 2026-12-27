@@ -4,10 +4,14 @@
  */
 
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
 import { loadWasm } from "../wasm-loader/loader.js";
 
 // Load WASM module before running any tests
-const wasmPath = resolve(import.meta.dir, "../../wasm-loader/primitives.wasm");
-const wasmBuffer = await readFile(wasmPath);
-await loadWasm(wasmBuffer.buffer as ArrayBuffer);
+const wasmUrl = new URL("../wasm-loader/primitives.wasm", import.meta.url);
+const wasmBuffer = await readFile(wasmUrl);
+await loadWasm(
+	wasmBuffer.buffer.slice(
+		wasmBuffer.byteOffset,
+		wasmBuffer.byteOffset + wasmBuffer.byteLength,
+	),
+);

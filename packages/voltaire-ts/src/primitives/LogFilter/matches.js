@@ -67,9 +67,12 @@ export function matches(filter, log) {
 		}
 	}
 
-	// Check block hash (if specified)
-	if (filter.blockhash !== undefined && log.blockHash !== undefined) {
-		if (filter.blockhash.length !== log.blockHash.length) {
+	// Check block hash (if specified, log MUST have a matching blockHash)
+	if (filter.blockhash !== undefined) {
+		if (
+			log.blockHash === undefined ||
+			filter.blockhash.length !== log.blockHash.length
+		) {
 			return false;
 		}
 		for (let i = 0; i < filter.blockhash.length; i++) {

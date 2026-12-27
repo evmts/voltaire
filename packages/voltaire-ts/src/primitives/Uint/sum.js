@@ -15,11 +15,10 @@ import { MAX, ZERO } from "./constants.js";
  * ```
  */
 export function sum(...values) {
+	/** @type {bigint} */
 	let result = ZERO;
 	for (const value of values) {
-		result = /** @type {import('./Uint256Type.js').Uint256Type} */ (
-			(result + value) & MAX
-		);
+		result = (result + value) & MAX;
 	}
-	return result;
+	return /** @type {import('./Uint256Type.js').Uint256Type} */ (result);
 }

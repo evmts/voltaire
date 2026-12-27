@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as Address from "../Address/internal-index.js";
 import * as BlockHash from "../BlockHash/index.js";
 import * as BlockNumber from "../BlockNumber/index.js";
+import { fromHex as hash } from "../Hash/fromHex.js";
 import * as TransactionHash from "../TransactionHash/index.js";
 import * as TransactionIndex from "../TransactionIndex/index.js";
 import * as TransactionStatus from "../TransactionStatus/index.js";
@@ -30,6 +31,26 @@ describe("Receipt", () => {
 		effectiveGasPrice: 1000000000n as Uint256Type,
 		type: "legacy" as const,
 	};
+
+	it("constructs exactly one of status or root, including zero-priced transactions", () => {
+		const root = hash(`0x${"11".repeat(32)}`);
+		for (const effectiveGasPrice of [
+			0n as Uint256Type,
+			mockReceipt.effectiveGasPrice,
+		]) {
+			const data = { ...mockReceipt, effectiveGasPrice };
+			const historical = Receipt.from({ ...data, status: undefined, root });
+			expect(Receipt.isPreByzantium(historical)).toBe(true);
+			Receipt.assertValid(historical);
+			Receipt.assertValid(Receipt.from(data));
+			expect(() => Receipt.from({ ...data, root })).toThrow(
+				InvalidReceiptError,
+			);
+			expect(() => Receipt.from({ ...data, status: undefined })).toThrow(
+				InvalidReceiptError,
+			);
+		}
+	});
 
 	describe("from", () => {
 		it("creates receipt from valid data", () => {

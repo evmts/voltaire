@@ -31,7 +31,7 @@ export const RDNS_REGEX = /^[a-z0-9]+(\.[a-z0-9-]+)+$/i;
  * @type {RegExp}
  */
 export const DATA_URI_REGEX =
-	/^data:image\/(png|jpeg|gif|webp|svg\+xml);base64,/;
+	/^data:image\/(png|jpeg|gif|webp|svg\+xml)(;base64)?,/i;
 
 /**
  * Validate UUID is UUIDv4 format

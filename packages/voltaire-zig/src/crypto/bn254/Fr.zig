@@ -320,7 +320,7 @@ test "Fr.mul associative property" {
     const b = Fr{ .value = 456 };
     const c = Fr{ .value = 789 };
     const left = a.mul(&b).mul(&c);
-    const right = a.mul(&b).mul(&c);
+    const right = a.mul(&b.mul(&c));
     try std.testing.expect(left.equal(&right));
 }
 

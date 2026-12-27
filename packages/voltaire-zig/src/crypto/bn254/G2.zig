@@ -57,21 +57,21 @@ pub fn toAffine(self: *const G2) G2 {
     };
 }
 
+const G2_Z_FACTOR: Fp2Mont = blk: {
+    @setEvalBranchQuota(200_000);
+    const xi_inv = curve_parameters.XI.inv() catch @compileError("XI must be invertible");
+    break :blk Fp2Mont.initFromInt(3, 0).mul(&xi_inv);
+};
+
 pub fn isOnCurve(self: *const G2) bool {
     if (self.isInfinity()) return true;
-    const xi = curve_parameters.XI;
-    // xi is a curve constant and should never be zero
-    const xi_inv = xi.inv() catch |err| {
-        std.debug.panic("G2.isOnCurve: xi inversion failed (xi is a constant and should not be zero): {}", .{err});
-    };
-    const z_factor = Fp2Mont.initFromInt(3, 0).mul(&xi_inv);
 
     // BN254 Jacobian equation: Y² = X³ + (3/xi)Z⁶
     const y_squared = self.y.mul(&self.y);
     const x_cubed = self.x.mul(&self.x).mul(&self.x);
     const z_squared = self.z.mul(&self.z);
     const z_sixth = z_squared.mul(&z_squared).mul(&z_squared);
-    const rhs = x_cubed.add(&z_sixth.mul(&z_factor));
+    const rhs = x_cubed.add(&z_sixth.mul(&G2_Z_FACTOR));
 
     return y_squared.equal(&rhs);
 }

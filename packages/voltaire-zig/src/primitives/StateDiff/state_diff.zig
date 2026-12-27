@@ -652,8 +652,16 @@ pub fn equals(a: *StateDiff, b: *StateDiff) bool {
             } else return false;
         } else if (b_account.code != null) return false;
 
-        // Compare storage
+        // Compare storage keys and values
         if (a_account.storage.count() != b_account.storage.count()) return false;
+        var storage_it = a_account.storage.iterator();
+        while (storage_it.next()) |s_entry| {
+            const b_slot = b_account.storage.get(s_entry.key_ptr.*) orelse return false;
+            const a_slot = s_entry.value_ptr.*;
+            if (!std.meta.eql(a_slot.from, b_slot.from) or !std.meta.eql(a_slot.to, b_slot.to)) {
+                return false;
+            }
+        }
     }
 
     return true;

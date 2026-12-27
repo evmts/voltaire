@@ -8,6 +8,7 @@ fn benchEncodeSmallBytes(allocator: std.mem.Allocator) void {
     const data = [_]u8{ 0xde, 0xad, 0xbe, 0xef };
     const encoded = rlp.encodeBytes(allocator, &data) catch unreachable;
     defer allocator.free(encoded);
+    std.mem.doNotOptimizeAway(encoded);
 }
 
 // Benchmark: RLP encode large byte string (>55 bytes)
@@ -15,6 +16,7 @@ fn benchEncodeLargeBytes(allocator: std.mem.Allocator) void {
     const data = @as([100]u8, @splat(0xab));
     const encoded = rlp.encodeBytes(allocator, &data) catch unreachable;
     defer allocator.free(encoded);
+    std.mem.doNotOptimizeAway(encoded);
 }
 
 // Benchmark: RLP encode single byte
@@ -22,6 +24,7 @@ fn benchEncodeSingleByte(allocator: std.mem.Allocator) void {
     const data = [_]u8{0x42};
     const encoded = rlp.encodeBytes(allocator, &data) catch unreachable;
     defer allocator.free(encoded);
+    std.mem.doNotOptimizeAway(encoded);
 }
 
 // Benchmark: RLP encode empty string
@@ -29,6 +32,7 @@ fn benchEncodeEmptyString(allocator: std.mem.Allocator) void {
     const data = [_]u8{};
     const encoded = rlp.encodeBytes(allocator, &data) catch unreachable;
     defer allocator.free(encoded);
+    std.mem.doNotOptimizeAway(encoded);
 }
 
 // Benchmark: RLP encode u64 (generic encode)
@@ -36,6 +40,7 @@ fn benchEncodeU64(allocator: std.mem.Allocator) void {
     const value: u64 = 1234567890;
     const encoded = rlp.encode(allocator, value) catch unreachable;
     defer allocator.free(encoded);
+    std.mem.doNotOptimizeAway(encoded);
 }
 
 // Benchmark: RLP encode u256 (generic encode)
@@ -43,6 +48,7 @@ fn benchEncodeU256(allocator: std.mem.Allocator) void {
     const value: u256 = 0x123456789abcdef0;
     const encoded = rlp.encode(allocator, value) catch unreachable;
     defer allocator.free(encoded);
+    std.mem.doNotOptimizeAway(encoded);
 }
 
 // Benchmark: RLP encode list (3 items) using generic encode
@@ -54,6 +60,7 @@ fn benchEncodeList(allocator: std.mem.Allocator) void {
     const items = [_][]const u8{ &item1, &item2, &item3 };
     const list_encoded = rlp.encode(allocator, &items) catch unreachable;
     defer allocator.free(list_encoded);
+    std.mem.doNotOptimizeAway(list_encoded);
 }
 
 // Benchmark: RLP decode small byte string (generic decode)
@@ -61,6 +68,7 @@ fn benchDecodeSmallBytes(allocator: std.mem.Allocator) void {
     const encoded = [_]u8{ 0x84, 0xde, 0xad, 0xbe, 0xef };
     const decoded = rlp.decode(allocator, &encoded, false) catch unreachable;
     defer decoded.data.deinit(allocator);
+    std.mem.doNotOptimizeAway(decoded);
 }
 
 // Benchmark: RLP decode list (generic decode)
@@ -70,11 +78,12 @@ fn benchDecodeList(allocator: std.mem.Allocator) void {
     const encoded = [_]u8{ 0xc9, 0x82, 0xde, 0xad, 0x82, 0xbe, 0xef, 0x82, 0xca, 0xfe };
     const decoded = rlp.decode(allocator, &encoded, false) catch unreachable;
     defer decoded.data.deinit(allocator);
+    std.mem.doNotOptimizeAway(decoded);
 }
 
 pub fn main(init: std.process.Init) !void {
     const stdout = std.Io.File.stdout();
-    var bench = zbench.Benchmark.init(std.heap.page_allocator, .{});
+    var bench = zbench.Benchmark.init(init.gpa, .{});
     defer bench.deinit();
 
     try bench.add("RLP.encodeBytes (4 bytes)", benchEncodeSmallBytes, .{});

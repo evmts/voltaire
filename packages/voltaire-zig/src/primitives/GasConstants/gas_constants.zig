@@ -4,7 +4,6 @@
 /// to the Ethereum Yellow Paper and various EIPs. Gas costs are critical for
 /// preventing denial-of-service attacks and fairly pricing computational resources.
 const std = @import("std");
-const @"u256" = @import("../Uint/Uint.zig").Uint(256);
 const Hardfork = @import("../Hardfork/hardfork.zig").Hardfork;
 ///
 /// ## Gas Cost Categories
@@ -496,8 +495,8 @@ pub const CALL_GAS_RETENTION_DIVISOR: u64 = 64;
 pub fn memoryGasCost(current_size: u64, new_size: u64) u64 {
     if (new_size <= current_size) return 0;
 
-    const current_words = wordCount(current_size);
-    const new_words = wordCount(new_size);
+    const current_words = current_size / 32 + @intFromBool(current_size % 32 != 0);
+    const new_words = new_size / 32 + @intFromBool(new_size % 32 != 0);
 
     // `words * words` overflows u64 from 2^32 words (128 GiB). Compute in u128
     // and saturate: such an expansion costs more gas than any block holds.

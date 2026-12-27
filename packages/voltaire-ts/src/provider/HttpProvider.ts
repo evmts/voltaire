@@ -8,6 +8,7 @@
  */
 
 import { JsonRpcErrorCode } from "../jsonrpc/types.js";
+import { ProviderRpcError } from "./events/ProviderRpcError.js";
 import type { Provider } from "./Provider.js";
 import {
 	type ProviderEvent,
@@ -17,6 +18,12 @@ import {
 	type RequestArguments,
 	type RpcError,
 } from "./types.js";
+
+const RETRIABLE_HTTP_STATUS = new Set([408, 429, 502, 503, 504]);
+
+class RetriableProviderError extends ProviderRpcError {
+	readonly retriable = true;
+}
 
 function isRpcError(error: unknown): error is RpcError {
 	return (
@@ -44,6 +51,30 @@ function httpErrorCode(status: number): number {
 			return JsonRpcErrorCode.RESOURCE_UNAVAILABLE;
 		default:
 			return JsonRpcErrorCode.INTERNAL_ERROR;
+	}
+}
+
+async function readResponseJson(response: Response): Promise<{
+	json: { id?: unknown; result?: unknown; error?: unknown } | null;
+	bodyText: string;
+}> {
+	if (typeof response.text === "function") {
+		const bodyText = await response.text();
+		try {
+			return { json: JSON.parse(bodyText), bodyText };
+		} catch {
+			return { json: null, bodyText };
+		}
+	}
+	try {
+		const json = (await response.json()) as {
+			id?: unknown;
+			result?: unknown;
+			error?: unknown;
+		} | null;
+		return { json, bodyText: "" };
+	} catch {
+		return { json: null, bodyText: "" };
 	}
 }
 
@@ -112,72 +143,118 @@ export class HttpProvider implements Provider {
 	}
 
 	/**
+	 * Validate HTTP response status and JSON-RPC envelope.
+	 */
+	private validateRpcResponse(
+		response: Response,
+		json: { id?: unknown; result?: unknown; error?: unknown } | null,
+		bodyText: string,
+		requestId: number,
+	): unknown {
+		if (json === null && response.ok) {
+			throw new ProviderRpcError(
+				JsonRpcErrorCode.PARSE_ERROR,
+				"Invalid JSON in RPC response",
+			);
+		}
+		if (json && isRpcError(json.error)) {
+			throw new ProviderRpcError(
+				json.error.code,
+				json.error.message,
+				json.error.data,
+			);
+		}
+		if (!response.ok) {
+			const code = httpErrorCode(response.status);
+			const message = response.statusText
+				? `HTTP ${response.status}: ${response.statusText}`
+				: `HTTP ${response.status}`;
+			const data = { status: response.status, body: bodyText };
+			if (RETRIABLE_HTTP_STATUS.has(response.status)) {
+				throw new RetriableProviderError(code, message, data);
+			}
+			throw new ProviderRpcError(code, message, data);
+		}
+		if (
+			typeof json !== "object" ||
+			json === null ||
+			Array.isArray(json) ||
+			!("result" in json) ||
+			(json.id !== undefined && json.id !== null && json.id !== requestId)
+		) {
+			throw new ProviderRpcError(
+				JsonRpcErrorCode.INTERNAL_ERROR,
+				"Invalid JSON-RPC response format",
+			);
+		}
+		return json.result;
+	}
+
+	/**
 	 * Execute single fetch attempt with timeout
 	 */
 	private async executeRequest(
 		body: string,
+		requestId: number,
 		timeout: number,
 	): Promise<unknown> {
 		const controller = new AbortController();
-		const timeoutId = setTimeout(() => controller.abort(), timeout);
+		let timeoutId: ReturnType<typeof setTimeout> | undefined;
+		const timeoutPromise = new Promise<never>((_, reject) => {
+			timeoutId = setTimeout(() => {
+				controller.abort();
+				reject(
+					new RetriableProviderError(
+						JsonRpcErrorCode.RESOURCE_UNAVAILABLE,
+						`Request timeout after ${timeout}ms`,
+					),
+				);
+			}, timeout);
+		});
 
-		try {
+		const fetchAndRead = (async () => {
 			const response = await fetch(this.url, {
 				method: "POST",
 				headers: this.headers,
 				body,
 				signal: controller.signal,
 			});
+			const { json, bodyText } = await readResponseJson(response);
+			return { response, json, bodyText };
+		})();
+		fetchAndRead.catch(() => {});
 
-			const responseBody = await response.text();
-			let json: { result?: unknown; error?: unknown } | null = null;
-			try {
-				json = JSON.parse(responseBody);
-			} catch {
-				if (response.ok) {
-					throw {
-						code: JsonRpcErrorCode.PARSE_ERROR,
-						message: "Invalid JSON in RPC response",
-					} satisfies RpcError;
-				}
-			}
-
-			if (isRpcError(json?.error)) {
-				throw json.error;
-			}
-			if (!response.ok) {
-				throw {
-					code: httpErrorCode(response.status),
-					message: response.statusText
-						? `HTTP ${response.status}: ${response.statusText}`
-						: `HTTP ${response.status}`,
-					data: { status: response.status, body: responseBody },
-				} satisfies RpcError;
-			}
-			return json?.result;
+		try {
+			const { response, json, bodyText } = await Promise.race([
+				fetchAndRead,
+				timeoutPromise,
+			]);
+			return this.validateRpcResponse(response, json, bodyText, requestId);
 		} catch (error) {
+			if (error instanceof RetriableProviderError) throw error;
 			if (controller.signal.aborted) {
-				throw {
-					code: JsonRpcErrorCode.RESOURCE_UNAVAILABLE,
-					message: `Request timeout after ${timeout}ms`,
-				} satisfies RpcError;
+				throw new RetriableProviderError(
+					JsonRpcErrorCode.RESOURCE_UNAVAILABLE,
+					`Request timeout after ${timeout}ms`,
+				);
 			}
 			throw error;
 		} finally {
-			clearTimeout(timeoutId);
+			if (timeoutId !== undefined) clearTimeout(timeoutId);
 		}
 	}
 
 	/**
 	 * EIP-1193 request method
-	 * Submits JSON-RPC request and returns result or throws RpcError
+	 * Submits JSON-RPC request and returns result or throws ProviderRpcError
 	 */
 	async request(args: RequestArguments): Promise<unknown> {
 		const { method, params } = args;
 		const paramsValue = params ?? [];
+		const requestId = ++this.requestIdCounter;
 		const body = JSON.stringify({
 			jsonrpc: "2.0",
-			id: ++this.requestIdCounter,
+			id: requestId,
 			method,
 			params: paramsValue,
 		});
@@ -186,9 +263,13 @@ export class HttpProvider implements Provider {
 
 		for (let attempt = 0; attempt <= this.defaultRetry; attempt++) {
 			try {
-				return await this.executeRequest(body, this.defaultTimeout);
+				return await this.executeRequest(body, requestId, this.defaultTimeout);
 			} catch (error) {
-				if (isRpcError(error)) {
+				// Immediately rethrow non-retriable RPC/HTTP errors (e.g., -32601, 400, 401)
+				if (
+					error instanceof ProviderRpcError &&
+					!(error instanceof RetriableProviderError)
+				) {
 					throw error;
 				}
 				lastError = error;
@@ -200,12 +281,18 @@ export class HttpProvider implements Provider {
 			}
 		}
 
-		const networkError: RpcError = {
-			code: ProviderRpcErrorCode.Disconnected,
-			message:
-				lastError instanceof Error ? lastError.message : "Request failed",
-		};
-		throw networkError;
+		if (lastError instanceof ProviderRpcError) {
+			throw new ProviderRpcError(
+				lastError.code,
+				lastError.message,
+				lastError.data,
+			);
+		}
+
+		throw new ProviderRpcError(
+			ProviderRpcErrorCode.Disconnected,
+			lastError instanceof Error ? lastError.message : "Request failed",
+		);
 	}
 
 	/**

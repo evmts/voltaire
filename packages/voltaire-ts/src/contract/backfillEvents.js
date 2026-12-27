@@ -12,6 +12,23 @@ const DEFAULT_MIN_CHUNK_SIZE = 10;
 const SUCCESS_STREAK_THRESHOLD = 5;
 const CHUNK_INCREASE_FACTOR = 1.25;
 const CHUNK_DECREASE_FACTOR = 0.5;
+const MAX_SEEN_LOGS = 50_000;
+
+/**
+ * Record key in bounded FIFO dedup set so long historical backfills stay O(1) memory.
+ * @param {Set<string>} seen
+ * @param {string} key
+ * @returns {boolean} true if already seen
+ */
+function markSeen(seen, key) {
+	if (seen.has(key)) return true;
+	seen.add(key);
+	if (seen.size > MAX_SEEN_LOGS) {
+		const oldest = seen.values().next().value;
+		if (oldest !== undefined) seen.delete(oldest);
+	}
+	return false;
+}
 
 /**
  * @typedef {import('./EventStreamType.js').BackfillOptions} BackfillOptions
@@ -28,51 +45,87 @@ const CHUNK_DECREASE_FACTOR = 0.5;
  */
 
 /**
- * Backfill historical events within a block range.
- *
- * Uses dynamic chunking to handle large ranges efficiently.
+ * Validate positive safe-integer chunk sizes.
+ * @param {number} chunkSize
+ * @param {number} minChunkSize
+ */
+function validateChunkSizes(chunkSize, minChunkSize) {
+	if (
+		![chunkSize, minChunkSize].every((n) => Number.isSafeInteger(n) && n > 0)
+	) {
+		throw new RangeError("Chunk sizes must be positive safe integers");
+	}
+}
+
+/**
+ * Increase adaptive chunk size after enough consecutive successes.
+ * @param {number} chunkSize
+ * @param {number} maxChunkSize
+ * @param {number} successStreak
+ */
+function nextChunkOnSuccess(chunkSize, maxChunkSize, successStreak) {
+	if (successStreak < SUCCESS_STREAK_THRESHOLD) {
+		return { chunkSize, successStreak };
+	}
+	return {
+		chunkSize: Math.min(
+			Math.floor(chunkSize * CHUNK_INCREASE_FACTOR),
+			maxChunkSize,
+		),
+		successStreak: 0,
+	};
+}
+
+/**
+ * Yield deduplicated decoded logs for one backfill chunk.
+ * @param {any[]} logs
+ * @param {Set<string>} seen
+ * @param {BackfillContext} context
+ * @param {{ chainHead: bigint; fromBlock: bigint; toBlock: bigint }} metadata
+ */
+function* yieldUniqueLogs(logs, seen, context, metadata) {
+	for (const log of logs) {
+		if (markSeen(seen, context.getLogKey(log))) continue;
+		yield { log: context.decodeLog(log), metadata };
+	}
+}
+
+/**
+ * Backfill historical events within a block range using dynamic chunking.
  *
  * @template {import('../primitives/Abi/event/EventType.js').EventType} TEvent
  * @param {BackfillContext} context
  * @param {BackfillOptions} backfillOptions
+ * @param {bigint} [knownHead] Head already observed by a watcher
  * @returns {AsyncGenerator<import('./EventStreamType.js').EventStreamResult<TEvent>>}
  */
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: streaming logic
-export async function* backfillEvents(context, backfillOptions) {
-	const { provider, addressHex, topicsHex, decodeLog, getLogKey } = context;
+export async function* backfillEvents(context, backfillOptions, knownHead) {
+	const { provider, addressHex, topicsHex } = context;
 	const { fromBlock, toBlock, signal, retry } = backfillOptions;
+	if (signal?.aborted) throw new EventStreamAbortedError();
+
 	let chunkSize = backfillOptions.chunkSize ?? DEFAULT_CHUNK_SIZE;
 	const minChunkSize = backfillOptions.minChunkSize ?? DEFAULT_MIN_CHUNK_SIZE;
-	const maxChunkSize = chunkSize * 2;
-
-	// Track seen logs for deduplication
+	validateChunkSizes(chunkSize, minChunkSize);
+	const maxChunkSize = Math.min(chunkSize * 2, Number.MAX_SAFE_INTEGER);
+	/** @type {Set<string>} */
 	const seen = new Set();
 	let successStreak = 0;
 	let currentFrom = fromBlock;
 
-	// Get current chain head for metadata
-	const chainHeadHex = /** @type {string} */ (
-		await provider.request(
-			/** @type {*} */ ({
-				method: "eth_blockNumber",
-				params: [],
-			}),
-		)
-	);
-	const chainHead = BigInt(chainHeadHex);
-
+	const chainHead =
+		knownHead ??
+		BigInt(
+			/** @type {string} */ (
+				await provider.request({ method: "eth_blockNumber" })
+			),
+		);
 	const fetchContext = { provider, addressHex, topicsHex };
 
 	while (currentFrom <= toBlock) {
-		// Check abort at start of each iteration
-		if (signal?.aborted) {
-			throw new EventStreamAbortedError();
-		}
-
-		const currentTo =
-			currentFrom + BigInt(chunkSize) - 1n > toBlock
-				? toBlock
-				: currentFrom + BigInt(chunkSize) - 1n;
+		if (signal?.aborted) throw new EventStreamAbortedError();
+		const chunkEnd = currentFrom + BigInt(chunkSize) - 1n;
+		const currentTo = chunkEnd > toBlock ? toBlock : chunkEnd;
 
 		const { logs, shouldReduceChunk } = await fetchLogsWithRetry(
 			fetchContext,
@@ -80,45 +133,28 @@ export async function* backfillEvents(context, backfillOptions) {
 			currentTo,
 			retry,
 			signal,
+			minChunkSize,
 		);
 
 		if (shouldReduceChunk) {
-			// Reduce chunk size and retry same range
+			const span = Number(currentTo - currentFrom + 1n);
 			chunkSize = Math.max(
-				Math.floor(chunkSize * CHUNK_DECREASE_FACTOR),
+				Math.floor(span * CHUNK_DECREASE_FACTOR),
 				minChunkSize,
 			);
 			successStreak = 0;
 			continue;
 		}
 
-		// Success - maybe increase chunk size
-		successStreak++;
-		if (successStreak >= SUCCESS_STREAK_THRESHOLD) {
-			chunkSize = Math.min(
-				Math.floor(chunkSize * CHUNK_INCREASE_FACTOR),
-				maxChunkSize,
-			);
-			successStreak = 0;
-		}
+		const next = nextChunkOnSuccess(chunkSize, maxChunkSize, successStreak + 1);
+		chunkSize = next.chunkSize;
+		successStreak = next.successStreak;
 
-		// Yield logs with deduplication
-		for (const log of logs) {
-			const key = getLogKey(log);
-			if (seen.has(key)) continue;
-			seen.add(key);
-
-			yield {
-				log: decodeLog(log),
-				metadata: {
-					chainHead,
-					fromBlock: currentFrom,
-					toBlock: currentTo,
-				},
-			};
-		}
-
-		// Move to next chunk
+		yield* yieldUniqueLogs(logs, seen, context, {
+			chainHead,
+			fromBlock: currentFrom,
+			toBlock: currentTo,
+		});
 		currentFrom = currentTo + 1n;
 	}
 }

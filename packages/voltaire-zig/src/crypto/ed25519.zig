@@ -298,9 +298,11 @@ test "ed25519 public key derivation" {
 // ============================================================================
 
 fn hexKey(comptime hex: *const [64]u8) [32]u8 {
-    var out: [32]u8 = undefined;
-    _ = std.fmt.hexToBytes(&out, hex) catch unreachable;
-    return out;
+    return comptime blk: {
+        var out: [32]u8 = undefined;
+        _ = std.fmt.hexToBytes(&out, hex) catch @compileError("invalid ed25519 hex literal");
+        break :blk out;
+    };
 }
 
 const TorsionPoint = struct { order: u8, bytes: [32]u8 };

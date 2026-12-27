@@ -785,11 +785,10 @@ describe("Signature Fuzz Tests", () => {
 				0x00, // INTEGER s, length 0
 			]);
 
-			// DER parsing accepts zero-length integers (they become zero-filled 32-byte values)
-			const sig = Signature.fromDER(zeroDER, "secp256k1");
-			expect(sig).toBeDefined();
-			expect(Signature.getR(sig)).toEqual(new Uint8Array(32).fill(0));
-			expect(Signature.getS(sig)).toEqual(new Uint8Array(32).fill(0));
+			// BIP-66 strict DER rejects zero-length integers
+			expect(() => Signature.fromDER(zeroDER, "secp256k1")).toThrow(
+				Signature.InvalidDERError,
+			);
 		});
 
 		it("should handle signatures at algorithm boundaries", () => {

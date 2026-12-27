@@ -1,5 +1,7 @@
 import { HEX_BYTE_TABLE } from "./hexLookup.js";
 
+const textEncoder = new TextEncoder();
+
 /**
  * Convert string to hex
  *
@@ -15,10 +17,10 @@ import { HEX_BYTE_TABLE } from "./hexLookup.js";
  * ```
  */
 export function fromString(value) {
-	const bytes = new TextEncoder().encode(value);
+	const bytes = textEncoder.encode(value);
 	let hex = "0x";
 	for (let i = 0; i < bytes.length; i++) {
-		hex += HEX_BYTE_TABLE[bytes[i]];
+		hex += HEX_BYTE_TABLE[/** @type {number} */ (bytes[i])];
 	}
 	return /** @type {import('./HexType.js').HexType} */ (hex);
 }

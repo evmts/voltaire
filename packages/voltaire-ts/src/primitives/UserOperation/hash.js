@@ -19,60 +19,46 @@ import * as Uint from "../Uint/index.js";
  * ```
  */
 export function hash(userOp, entryPoint, chainId) {
-	// Pack userOp fields (simplified - actual ERC-4337 uses ABI encoding)
-	// For now, we'll concatenate the key fields
 	const entryPointAddr = Address.from(entryPoint);
 	const chainIdBytes = Uint.toBytes(Uint.from(chainId));
 
-	// Helper to ensure 32-byte padding
-	/** @param {Uint8Array} bytes */
-	const pad32 = (bytes) => {
-		const result = new Uint8Array(32);
-		result.set(bytes, 32 - bytes.length);
-		return result;
-	};
-
-	// Pack all fields with 32-byte alignment (ABI encoding style)
-	const parts = [
-		// sender (address = 20 bytes, left-padded to 32)
-		pad32(userOp.sender),
-		// nonce (uint256)
-		Uint.toBytes(userOp.nonce),
-		// initCode hash
-		keccak256(userOp.initCode),
-		// callData hash
-		keccak256(userOp.callData),
-		// callGasLimit
-		Uint.toBytes(userOp.callGasLimit),
-		// verificationGasLimit
-		Uint.toBytes(userOp.verificationGasLimit),
-		// preVerificationGas
-		Uint.toBytes(userOp.preVerificationGas),
-		// maxFeePerGas
-		Uint.toBytes(userOp.maxFeePerGas),
-		// maxPriorityFeePerGas
-		Uint.toBytes(userOp.maxPriorityFeePerGas),
-		// paymasterAndData hash
-		keccak256(userOp.paymasterAndData),
-	];
-
-	// Calculate total length
-	const totalLength = parts.reduce((acc, part) => acc + part.length, 0);
-	const packed = new Uint8Array(totalLength);
-	let offset = 0;
-	for (const part of parts) {
-		packed.set(part, offset);
-		offset += part.length;
-	}
+	// Pack all 10 UserOperation v0.6 fields as 32-byte ABI words (320 bytes total)
+	const packed = new Uint8Array(320);
+	// sender (address = 20 bytes, left-padded to 32)
+	packed.set(userOp.sender, 12);
+	// nonce (uint256)
+	const nonceBytes = Uint.toBytes(userOp.nonce);
+	packed.set(nonceBytes, 64 - nonceBytes.length);
+	// initCode hash
+	packed.set(keccak256(userOp.initCode), 64);
+	// callData hash
+	packed.set(keccak256(userOp.callData), 96);
+	// callGasLimit
+	const callGasBytes = Uint.toBytes(userOp.callGasLimit);
+	packed.set(callGasBytes, 160 - callGasBytes.length);
+	// verificationGasLimit
+	const verGasBytes = Uint.toBytes(userOp.verificationGasLimit);
+	packed.set(verGasBytes, 192 - verGasBytes.length);
+	// preVerificationGas
+	const preVerGasBytes = Uint.toBytes(userOp.preVerificationGas);
+	packed.set(preVerGasBytes, 224 - preVerGasBytes.length);
+	// maxFeePerGas
+	const maxFeeBytes = Uint.toBytes(userOp.maxFeePerGas);
+	packed.set(maxFeeBytes, 256 - maxFeeBytes.length);
+	// maxPriorityFeePerGas
+	const maxPrioBytes = Uint.toBytes(userOp.maxPriorityFeePerGas);
+	packed.set(maxPrioBytes, 288 - maxPrioBytes.length);
+	// paymasterAndData hash
+	packed.set(keccak256(userOp.paymasterAndData), 288);
 
 	// Hash the packed user operation
 	const userOpHash = keccak256(packed);
 
-	// Now pack with entryPoint and chainId
-	const finalPacked = new Uint8Array(32 + 20 + 32);
+	// ERC-4337: keccak256(abi.encode(keccak256(pack(userOp)), entryPoint, chainId)) -> 96 bytes
+	const finalPacked = new Uint8Array(96);
 	finalPacked.set(userOpHash, 0);
-	finalPacked.set(entryPointAddr, 32);
-	finalPacked.set(pad32(chainIdBytes), 52);
+	finalPacked.set(entryPointAddr, 32 + 12);
+	finalPacked.set(chainIdBytes, 96 - chainIdBytes.length);
 
 	return keccak256(finalPacked);
 }

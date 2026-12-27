@@ -28,7 +28,7 @@
 ;;   | 
 ;;   | 	// Single byte [0x00, 0x7f]
 ;;   | 	if (prefix <= 0x7f) {
-;;   | 		return true;
+;;   | 		return depth === 0 ? bytes.length === 1 : true;
 ;;   | 	}
 ;;   | 
 ;;   | 	// Short string [0x80, 0xb7]
@@ -44,6 +44,9 @@
 ;;   | 		}
 ;;   | 
 ;;   | 		if (bytes.length < 1 + length) {
+;;   | 			return false;
+;;   | 		}
+;;   | 		if (depth === 0 && bytes.length !== 1 + length) {
 ;;   | 			return false;
 ;;   | 		}
 ;;   | 
@@ -79,6 +82,9 @@
 ;;   | 		if (bytes.length < 1 + lengthOfLength + length) {
 ;;   | 			return false;
 ;;   | 		}
+;;   | 		if (depth === 0 && bytes.length !== 1 + lengthOfLength + length) {
+;;   | 			return false;
+;;   | 		}
 ;;   | 
 ;;   | 		return true;
 ;;   | 	}
@@ -89,15 +95,19 @@
 ;;   | 		if (bytes.length < 1 + length) {
 ;;   | 			return false;
 ;;   | 		}
+;;   | 		if (depth === 0 && bytes.length !== 1 + length) {
+;;   | 			return false;
+;;   | 		}
 ;;   | 
-;;   | 		// Recursively validate list items
+;;   | 		// Recursively validate list items using zero-copy subarray
 ;;   | 		let offset = 1;
 ;;   | 		while (offset < 1 + length) {
-;;   | 			if (!isCanonical(bytes.slice(offset), depth + 1)) {
+;;   | 			const tail = bytes.subarray(offset, 1 + length);
+;;   | 			if (!isCanonical(tail, depth + 1)) {
 ;;   | 				return false;
 ;;   | 			}
 ;;   | 			// Calculate item length to advance offset
-;;   | 			const itemLength = getItemLength(bytes.slice(offset));
+;;   | 			const itemLength = getItemLength(tail);
 ;;   | 			if (itemLength === 0) {
 ;;   | 				return false;
 ;;   | 			}
@@ -136,16 +146,20 @@
 ;;   | 		if (bytes.length < 1 + lengthOfLength + length) {
 ;;   | 			return false;
 ;;   | 		}
+;;   | 		if (depth === 0 && bytes.length !== 1 + lengthOfLength + length) {
+;;   | 			return false;
+;;   | 		}
 ;;   | 
-;;   | 		// Recursively validate list items
+;;   | 		// Recursively validate list items using zero-copy subarray
 ;;   | 		let offset = 1 + lengthOfLength;
 ;;   | 		const endOffset = 1 + lengthOfLength + length;
 ;;   | 		while (offset < endOffset) {
-;;   | 			if (!isCanonical(bytes.slice(offset), depth + 1)) {
+;;   | 			const tail = bytes.subarray(offset, endOffset);
+;;   | 			if (!isCanonical(tail, depth + 1)) {
 ;;   | 				return false;
 ;;   | 			}
 ;;   | 			// Calculate item length to advance offset
-;;   | 			const itemLength = getItemLength(bytes.slice(offset));
+;;   | 			const itemLength = getItemLength(tail);
 ;;   | 			if (itemLength === 0) {
 ;;   | 				return false;
 ;;   | 			}

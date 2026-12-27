@@ -25,7 +25,7 @@ Voltaire provides a **reference implementation** for Contract abstraction, not a
 // Contract.js copied from examples/contract/ or docs
 import { Contract } from './Contract.js';
 import * as S from 'effect/Schema';
-import * as AbiSchema from 'voltaire-effect/primitives/Abi';
+import { Abi as AbiSchema } from 'voltaire-effect/primitives';
 
 // Validate ABI with Effect Schema
 const erc20Abi = S.decodeUnknownSync(AbiSchema.fromArray)([
@@ -293,7 +293,7 @@ try {
 import { Contract } from './Contract.js';
 import type { TypedProvider } from '@tevm/voltaire/provider';
 import * as S from 'effect/Schema';
-import * as AbiSchema from 'voltaire-effect/primitives/Abi';
+import { Abi as AbiSchema } from 'voltaire-effect/primitives';
 
 const erc20Abi = S.decodeUnknownSync(AbiSchema.fromArray)([
   {

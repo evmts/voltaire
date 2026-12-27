@@ -7,7 +7,7 @@ import { encode } from "../Rlp/encode.js";
  *
  * @see https://voltaire.tevm.sh/primitives/accesslist
  * @since 0.0.0
- * @param {import('../BrandedAccessList.js').BrandedAccessList} list - Access list to encode
+ * @param {import('./AccessListType.js').BrandedAccessList} list - Access list to encode
  * @returns {Uint8Array} RLP-encoded bytes
  * @throws {never}
  * @example

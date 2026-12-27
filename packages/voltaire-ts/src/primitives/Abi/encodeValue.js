@@ -10,6 +10,26 @@ import { AbiEncodingError } from "./Errors.js";
 import { encodeParameters } from "./encodeParameters.js";
 import { isDynamicType } from "./isDynamicType.js";
 
+const textEncoder = new TextEncoder();
+const FIXED_ARRAY_REGEX = /^(.+)\[(\d+)\]$/;
+const UINT_TYPE_REGEX = /^uint(\d+)?$/;
+const INT_TYPE_REGEX = /^int(\d+)?$/;
+const BYTES_N_REGEX = /^bytes(\d+)$/;
+
+/**
+ * Parse and validate Solidity integer bit width (8..256, multiple of 8).
+ * @param {string | undefined} raw
+ * @param {string} type
+ * @returns {number}
+ */
+function parseIntBits(raw, type) {
+	const bits = raw === undefined ? 256 : Number(raw);
+	if (bits < 8 || bits > 256 || bits % 8 !== 0) {
+		throw new AbiEncodingError(`Unsupported type: ${type}`);
+	}
+	return bits;
+}
+
 /**
  * @param {bigint} value
  * @returns {Uint8Array}
@@ -107,7 +127,7 @@ export function encodeValue(type, value, components) {
 
 	// Fixed arrays: uint256[3], address[2], etc.
 	// MUST check before uint/int to avoid matching "uint256[3]" as "uint"
-	const fixedArrayMatch = type.match(/^(.+)\[(\d+)\]$/);
+	const fixedArrayMatch = FIXED_ARRAY_REGEX.exec(type);
 	if (fixedArrayMatch?.[1] && fixedArrayMatch[2]) {
 		const elementType = /** @type {Parameter["type"]} */ (fixedArrayMatch[1]);
 		const arraySize = Number.parseInt(fixedArrayMatch[2], 10);
@@ -131,14 +151,16 @@ export function encodeValue(type, value, components) {
 		return { encoded, isDynamic };
 	}
 
-	if (type.startsWith("uint")) {
-		const bits = type === "uint" ? 256 : Number.parseInt(type.slice(4), 10);
+	const uintMatch = UINT_TYPE_REGEX.exec(type);
+	if (uintMatch) {
+		const bits = parseIntBits(uintMatch[1], type);
 		const encoded = encodeUint(/** @type {bigint | number} */ (value), bits);
 		return { encoded, isDynamic: false };
 	}
 
-	if (type.startsWith("int")) {
-		const bits = type === "int" ? 256 : Number.parseInt(type.slice(3), 10);
+	const intMatch = INT_TYPE_REGEX.exec(type);
+	if (intMatch) {
+		const bits = parseIntBits(intMatch[1], type);
 		const encoded = encodeInt(/** @type {bigint | number} */ (value), bits);
 		return { encoded, isDynamic: false };
 	}
@@ -161,8 +183,9 @@ export function encodeValue(type, value, components) {
 		return { encoded: result, isDynamic: false };
 	}
 
-	if (type.startsWith("bytes") && type.length > 5) {
-		const size = Number.parseInt(type.slice(5), 10);
+	const bytesMatch = BYTES_N_REGEX.exec(type);
+	if (bytesMatch?.[1]) {
+		const size = Number(bytesMatch[1]);
 		if (size >= 1 && size <= 32) {
 			let bytes;
 			if (typeof value === "string") {
@@ -196,7 +219,7 @@ export function encodeValue(type, value, components) {
 
 	if (type === "string") {
 		const str = /** @type {string} */ (value);
-		const bytes = new TextEncoder().encode(str);
+		const bytes = textEncoder.encode(str);
 		const length = encodeUint256(BigInt(bytes.length));
 		const data = padRight(bytes);
 		const result = new Uint8Array(length.length + data.length);

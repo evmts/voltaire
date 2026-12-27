@@ -10,6 +10,7 @@ import * as loader from "../wasm-loader/loader.js";
  * @returns {Uint8Array} Random private key
  */
 export function generatePrivateKey() {
+	loader.ensureWasmLoaded();
 	return loader.generatePrivateKey();
 }
 
@@ -19,5 +20,6 @@ export function generatePrivateKey() {
  * @returns {Uint8Array} Compressed public key (33 bytes)
  */
 export function compressPublicKey(uncompressed) {
+	loader.ensureWasmLoaded();
 	return loader.compressPublicKey(uncompressed);
 }

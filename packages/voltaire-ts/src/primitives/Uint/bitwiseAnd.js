@@ -3,9 +3,9 @@
  *
  * @see https://voltaire.tevm.sh/primitives/uint for Uint documentation
  * @since 0.0.0
- * @param {import('./BrandedUint.js').BrandedUint} uint - First operand
- * @param {import('./BrandedUint.js').BrandedUint} b - Second operand
- * @returns {import('./BrandedUint.js').BrandedUint} uint & b
+ * @param {import('./Uint256Type.js').Uint256Type} uint - First operand
+ * @param {import('./Uint256Type.js').Uint256Type} b - Second operand
+ * @returns {import('./Uint256Type.js').Uint256Type} uint & b
  * @throws {never}
  * @example
  * ```javascript
@@ -16,5 +16,5 @@
  * ```
  */
 export function bitwiseAnd(uint, b) {
-	return uint & b;
+	return /** @type {import('./Uint256Type.js').Uint256Type} */ (uint & b);
 }

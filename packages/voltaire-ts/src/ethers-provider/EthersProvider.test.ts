@@ -10,9 +10,8 @@ import {
 	NetworkImpl,
 } from "../../examples/ethers-provider/EthersProvider.js";
 
-// Mock fetch globally
+// Mock fetch (installed per-test in beforeEach and restored in afterEach)
 const mockFetch = vi.fn();
-globalThis.fetch = mockFetch;
 
 /**
  * Setup mock to return specific result
@@ -113,6 +112,7 @@ describe("EthersProvider", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks();
+		vi.stubGlobal("fetch", mockFetch);
 		// Disable batching and caching for tests to avoid mock interference
 		provider = new EthersProvider("http://localhost:8545", undefined, {
 			batchStallTime: 0,
@@ -123,6 +123,7 @@ describe("EthersProvider", () => {
 
 	afterEach(() => {
 		provider.destroy();
+		vi.unstubAllGlobals();
 	});
 
 	describe("construction", () => {

@@ -251,6 +251,27 @@ fn encodeU64(allocator: std.mem.Allocator, value: u64) ![]u8 {
     return result;
 }
 
+/// Wrap already-RLP-encoded field items into a single RLP list.
+fn rlpWrapFields(allocator: std.mem.Allocator, items: []const []const u8) ![]u8 {
+    var total_len: usize = 0;
+    for (items) |field| total_len += field.len;
+
+    var result = std.ArrayList(u8).empty;
+    defer result.deinit(allocator);
+
+    if (total_len < 56) {
+        try result.append(allocator, 0xc0 + @as(u8, @intCast(total_len)));
+    } else {
+        const len_bytes = try Rlp.encodeLength(allocator, total_len);
+        defer allocator.free(len_bytes);
+        try result.append(allocator, 0xf7 + @as(u8, @intCast(len_bytes.len)));
+        try result.appendSlice(allocator, len_bytes);
+    }
+
+    for (items) |field| try result.appendSlice(allocator, field);
+    return try result.toOwnedSlice(allocator);
+}
+
 /// RLP encode an uncle header
 fn rlpEncodeUncle(uncle: *const UncleHeader, allocator: std.mem.Allocator) ![]u8 {
     var fields = std.ArrayList([]u8).empty;
@@ -299,28 +320,7 @@ fn rlpEncodeUncle(uncle: *const UncleHeader, allocator: std.mem.Allocator) ![]u8
         fields.appendAssumeCapacity(try Rlp.encodeBytes(allocator, base_fee_bytes));
     }
 
-    var total_len: usize = 0;
-    for (fields.items) |field| {
-        total_len += field.len;
-    }
-
-    var result = std.ArrayList(u8).empty;
-    defer result.deinit(allocator);
-
-    if (total_len < 56) {
-        try result.append(allocator, 0xc0 + @as(u8, @intCast(total_len)));
-    } else {
-        const len_bytes = try Rlp.encodeLength(allocator, total_len);
-        defer allocator.free(len_bytes);
-        try result.append(allocator, 0xf7 + @as(u8, @intCast(len_bytes.len)));
-        try result.appendSlice(allocator, len_bytes);
-    }
-
-    for (fields.items) |field| {
-        try result.appendSlice(allocator, field);
-    }
-
-    return try result.toOwnedSlice(allocator);
+    return rlpWrapFields(allocator, fields.items);
 }
 
 /// RLP encode a withdrawal

@@ -226,13 +226,13 @@ describe.skipIf(!hasNativeKzg)("docs/crypto/kzg/eip-4844.mdx - EIP-4844 Blob Tra
 		});
 
 		it("should validate field element constraints", () => {
-			// Valid blob - all field elements have high byte = 0
+			// Valid blob - all field elements < BLS_MODULUS (0x73eda753...)
 			const validBlob = KZG.createEmptyBlob();
 			expect(() => KZG.validateBlob(validBlob)).not.toThrow();
 
-			// Invalid blob - field element with high byte != 0
+			// Invalid blob - field element >= BLS_MODULUS
 			const invalidBlob = new Uint8Array(BYTES_PER_BLOB);
-			invalidBlob[0] = 1; // First field element has invalid high byte
+			invalidBlob[0] = 0x74;
 			expect(() => KZG.validateBlob(invalidBlob)).toThrow();
 		});
 	});

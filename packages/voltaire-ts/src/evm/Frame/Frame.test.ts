@@ -340,10 +340,12 @@ describe("Frame.memoryExpansionCost", () => {
 		expect(cost1).toBe(cost2);
 	});
 
-	it("returns MAX_SAFE_INTEGER for memory over 16MB", () => {
+	it("computes exact quadratic cost for memory over 16MB without cap", () => {
 		const frame = createTestFrame();
 		const cost = memoryExpansionCost(frame, 0x1000001);
-		expect(cost).toBe(BigInt(Number.MAX_SAFE_INTEGER));
+		// words = ceil(0x1000001 / 32) = 524289; cost = 3*words + floor(words^2 / 512)
+		const words = 524289n;
+		expect(cost).toBe(3n * words + (words * words) / 512n);
 	});
 
 	it("quadratic cost scaling verification", () => {

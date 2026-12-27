@@ -182,10 +182,10 @@ describe.skipIf(!hasCkzg)("Factory API", () => {
 			expect(commitment.length).toBe(BYTES_PER_COMMITMENT);
 		});
 
-		it("should reject blob with invalid field element (top byte != 0)", () => {
+		it("should reject blob with invalid field element (>= BLS_MODULUS)", () => {
 			const blob = new Uint8Array(BYTES_PER_BLOB);
-			// Set top byte of first field element to non-zero
-			blob[0] = 1;
+			// Set top byte of first field element >= BLS_MODULUS (0x73eda753...)
+			blob[0] = 0x74;
 
 			expect(() => KZG.validateBlob(blob)).toThrow(KzgInvalidBlobError);
 		});

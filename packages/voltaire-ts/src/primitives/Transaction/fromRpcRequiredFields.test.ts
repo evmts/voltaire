@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { InvalidFormatError, InvalidLengthError } from "../errors/index.js";
 import { fromRpc } from "./fromRpc.js";
+import { deserialize, serialize } from "./Transaction.js";
 import { Type } from "./types.js";
 
 type Rpc = Parameters<typeof fromRpc>[0];
@@ -46,7 +47,7 @@ const VALID: Record<string, Record<string, unknown>> = {
 		...FEES,
 		type: "0x3",
 		maxFeePerBlobGas: "0x3",
-		blobVersionedHashes: [HASH],
+		blobVersionedHashes: [`0x01${"ab".repeat(31)}`],
 	},
 	eip7702: { ...COMMON, ...FEES, type: "0x4", authorizationList: [AUTH] },
 };
@@ -85,7 +86,14 @@ const REQUIRED: Record<string, string[]> = {
 		"blobVersionedHashes",
 		"yParity",
 	],
-	eip7702: ["nonce", "chainId", "maxFeePerGas", "authorizationList", "yParity"],
+	eip7702: [
+		"nonce",
+		"to",
+		"chainId",
+		"maxFeePerGas",
+		"authorizationList",
+		"yParity",
+	],
 };
 
 const without = (rpc: Record<string, unknown>, field: string) => {
@@ -125,6 +133,7 @@ describe("Transaction.fromRpc input validation", () => {
 				const tx = fromRpc(rpc as Rpc);
 				expect(tx.nonce).toBe(1n);
 				expect(tx.gasLimit).toBe(21000n);
+				expect(deserialize(serialize(tx))).toEqual(tx);
 			});
 
 			it.each(REQUIRED[name] ?? [])("requires %s", (field) => {
@@ -156,6 +165,7 @@ describe("Transaction.fromRpc input validation", () => {
 		};
 		const tx = fromRpc(rpc as Rpc);
 		expect(tx.gasLimit).toBe(21000n);
+		expect(deserialize(serialize(tx))).toEqual(tx);
 		expect(tx.data).toEqual(new Uint8Array([0xab, 0xcd]));
 	});
 
@@ -196,4 +206,16 @@ describe("Transaction.fromRpc input validation", () => {
 			).toThrow(InvalidFormatError);
 		}
 	});
+});
+
+it("rejects invalid type-specific RPC fields before serialization", () => {
+	expect(() => fromRpc({ ...VALID.eip7702, to: null })).toThrow(/field: to/);
+	expect(() => fromRpc({ ...VALID.eip7702, authorizationList: [] })).toThrow(
+		/authorizationList/,
+	);
+	for (const hashes of [[], [HASH], [`0x01${"00".repeat(31)}`, HASH]]) {
+		expect(() =>
+			fromRpc({ ...VALID.eip4844, blobVersionedHashes: hashes }),
+		).toThrow(/blobVersionedHashes/);
+	}
 });

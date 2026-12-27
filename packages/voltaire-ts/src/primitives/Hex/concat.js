@@ -25,10 +25,20 @@ export function concat(hexesOrFirst, ...rest) {
 		? hexesOrFirst
 		: [hexesOrFirst, ...rest];
 
-	const allBytes = hexes.flatMap((h) =>
-		Array.from(toBytes(/** @type {import('./HexType.js').HexType} */ (h))),
-	);
-	return /** @type {import('./HexType.js').HexType} */ (
-		fromBytes(new Uint8Array(allBytes))
-	);
+	const chunks = new Array(hexes.length);
+	let totalLen = 0;
+	for (let i = 0; i < hexes.length; i++) {
+		const bytes = toBytes(
+			/** @type {import('./HexType.js').HexType} */ (hexes[i]),
+		);
+		chunks[i] = bytes;
+		totalLen += bytes.length;
+	}
+	const combined = new Uint8Array(totalLen);
+	let offset = 0;
+	for (let i = 0; i < chunks.length; i++) {
+		combined.set(chunks[i], offset);
+		offset += chunks[i].length;
+	}
+	return /** @type {import('./HexType.js').HexType} */ (fromBytes(combined));
 }

@@ -30,6 +30,7 @@ export function toBigInt(hex, options) {
 	if (options?.signed) {
 		// Calculate bit width from hex length (excluding 0x prefix)
 		const hexDigits = hex.length - 2;
+		if (hexDigits <= 0) return 0n;
 		const bitWidth = BigInt(hexDigits * 4);
 		const maxSignedValue = 1n << (bitWidth - 1n);
 		// If high bit is set, convert from two's complement

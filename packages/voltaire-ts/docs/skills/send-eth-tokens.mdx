@@ -133,7 +133,7 @@ The Contract module provides type-safe token transfers:
 ```typescript
 import { Contract } from '@tevm/voltaire/contract';
 import * as S from 'effect/Schema';
-import * as AbiSchema from 'voltaire-effect/primitives/Abi';
+import { Abi as AbiSchema } from 'voltaire-effect/primitives';
 
 const erc20Abi = S.decodeUnknownSync(AbiSchema.fromArray)([
   {

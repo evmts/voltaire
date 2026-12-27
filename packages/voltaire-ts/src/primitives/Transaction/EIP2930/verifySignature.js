@@ -54,12 +54,13 @@ export function VerifySignature({
 
 	return function verifySignature(tx) {
 		try {
+			if (tx.yParity !== 0 && tx.yParity !== 1) return false;
 			const signingHash = getSigningHash(tx);
 			const v = 27 + tx.yParity;
 			const sBytes = tx.s;
-			// EIP-2: Reject high-s signatures to prevent malleability
+			// EIP-2: Reject zero and high-s signatures to prevent malleability
 			const sValue = BigInt(`0x${encodeHexDigits(sBytes)}`);
-			if (sValue > SECP256K1_HALF_N) {
+			if (sValue === 0n || sValue > SECP256K1_HALF_N) {
 				return false;
 			}
 

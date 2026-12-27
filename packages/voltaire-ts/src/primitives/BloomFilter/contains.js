@@ -26,8 +26,9 @@ export function contains(filter, item) {
 
 	for (let i = 0; i < filter.k; i++) {
 		const h = hashFromKeccak(keccakHash, i, filter.m);
-		const idx = Math.floor(h / 8);
-		const bit = h % 8;
+		// Yellow Paper §4.3.1: big-endian byte order (bit 0 = LSB of last byte)
+		const idx = filter.length - 1 - (h >> 3);
+		const bit = h & 7;
 		const byte = filter[idx];
 		if (byte === undefined || (byte & (1 << bit)) === 0) {
 			return false;

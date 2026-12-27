@@ -54,6 +54,11 @@ export namespace Secp256k1Wasm {
 		messageHash: HashType,
 		privateKey: PrivateKey,
 	): Signature {
+		if (messageHash.length !== 32) {
+			throw new Secp256k1Error(
+				`Message hash must be 32 bytes, got ${messageHash.length}`,
+			);
+		}
 		if (privateKey.length !== PRIVATE_KEY_SIZE) {
 			throw new InvalidPrivateKeyError(
 				`Private key must be ${PRIVATE_KEY_SIZE} bytes, got ${privateKey.length}`,
@@ -99,19 +104,20 @@ export namespace Secp256k1Wasm {
 				`Signature s must be ${SIGNATURE_COMPONENT_SIZE} bytes, got ${signature.s.length}`,
 			);
 		}
+		if (messageHash.length !== 32) {
+			throw new InvalidSignatureError(
+				`Message hash must be 32 bytes, got ${messageHash.length}`,
+			);
+		}
 		if (signature.v !== 27 && signature.v !== 28) {
+			return false;
+		}
+		if (!loader.signatureIsCanonical(signature.r, signature.s)) {
 			return false;
 		}
 
 		loader.ensureWasmLoaded();
 		try {
-			const ok = loader.secp256k1Verify(
-				messageHash,
-				signature.r,
-				signature.s,
-				publicKey,
-			);
-			if (!ok) return false;
 			const recovered = loader.secp256k1RecoverPubkey(
 				messageHash,
 				signature.r,
@@ -133,6 +139,11 @@ export namespace Secp256k1Wasm {
 		signature: Signature,
 		messageHash: HashType,
 	): PublicKey {
+		if (messageHash.length !== 32) {
+			throw new InvalidSignatureError(
+				`Message hash must be 32 bytes, got ${messageHash.length}`,
+			);
+		}
 		if (signature.r.length !== SIGNATURE_COMPONENT_SIZE) {
 			throw new InvalidSignatureError(
 				`Signature r must be ${SIGNATURE_COMPONENT_SIZE} bytes, got ${signature.r.length}`,

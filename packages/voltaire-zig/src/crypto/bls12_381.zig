@@ -129,7 +129,7 @@ pub const SecretKey = struct {
         blst.blst_keygen(&sk, &ikm, ikm.len, null, 0);
 
         // Clear IKM from memory
-        @memset(&ikm, 0);
+        std.crypto.secureZero(u8, &ikm);
 
         if (!blst.blst_sk_check(&sk)) {
             return Error.InvalidSecretKey;
@@ -171,7 +171,7 @@ pub const SecretKey = struct {
 
     /// Clear secret key from memory
     pub fn clear(self: *SecretKey) void {
-        @memset(std.mem.asBytes(&self.data), 0);
+        std.crypto.secureZero(u8, std.mem.asBytes(&self.data));
     }
 };
 
@@ -446,6 +446,13 @@ pub fn verifyAggregate(
     if (builtin.target.cpu.arch == .wasm32) return Error.NotSupported;
     if (public_keys.len == 0) return Error.EmptyInput;
 
+    // Reject infinity or non-subgroup public keys before aggregation.
+    for (public_keys) |pk| {
+        if (blst.blst_p1_is_inf(&pk.point) or !blst.blst_p1_in_g1(&pk.point)) {
+            return false;
+        }
+    }
+
     // Aggregate public keys
     const agg_pk = try aggregatePublicKeys(public_keys);
 
@@ -453,8 +460,40 @@ pub fn verifyAggregate(
     return verify(agg_sig, &agg_pk, message, dst);
 }
 
-/// Batch verify multiple signatures on different messages
-/// Returns true only if ALL signatures are valid.
+fn computeBatchSeed(
+    signatures: []const *const Signature,
+    public_keys: []const *const PublicKey,
+    messages: []const []const u8,
+    dst: []const u8,
+) [32]u8 {
+    var hasher = std.crypto.hash.sha2.Sha256.init(.{});
+    hasher.update("voltaire-bls12-381-batch-v1");
+    var len_buf: [8]u8 = undefined;
+    std.mem.writeInt(u64, &len_buf, dst.len, .little);
+    hasher.update(&len_buf);
+    hasher.update(dst);
+    std.mem.writeInt(u64, &len_buf, signatures.len, .little);
+    hasher.update(&len_buf);
+    for (signatures, public_keys, messages) |sig, pk, msg| {
+        var pk_bytes: [48]u8 = undefined;
+        blst.blst_p1_compress(&pk_bytes, &pk.point);
+        hasher.update(&pk_bytes);
+        var sig_bytes: [96]u8 = undefined;
+        blst.blst_p2_compress(&sig_bytes, &sig.point);
+        hasher.update(&sig_bytes);
+        std.mem.writeInt(u64, &len_buf, msg.len, .little);
+        hasher.update(&len_buf);
+        hasher.update(msg);
+    }
+    var seed: [32]u8 = undefined;
+    hasher.final(&seed);
+    return seed;
+}
+
+/// Batch verify multiple signatures on potentially different or identical messages.
+/// Uses independent 128-bit Fiat-Shamir random linear combination weights bound to
+/// the entire batch transcript and enforces both G1 public-key and G2 signature
+/// subgroup checks to prevent rogue-key and signature-cancellation forgeries.
 pub fn batchVerify(
     signatures: []const *const Signature,
     public_keys: []const *const PublicKey,
@@ -467,16 +506,9 @@ pub fn batchVerify(
         return Error.InvalidInputLength;
     }
 
-    // For batch verification, we use the pairing check:
-    // prod(e(sig_i, G2_gen)) == prod(e(H(msg_i), pk_i))
-    // Which is equivalent to checking:
-    // e(agg_sig, G2_gen) * prod(e(-H(msg_i), pk_i)) == 1
-
-    // Get pairing context size
     const ctx_size = blst.blst_pairing_sizeof();
-    var ctx_bytes: [8192]u8 = undefined; // Enough for typical pairing context
+    var ctx_bytes: [8192]u8 align(@alignOf(u64)) = undefined;
     if (ctx_size > ctx_bytes.len) {
-        // Fallback to individual verification if context too large
         for (signatures, public_keys, messages) |sig, pk, msg| {
             const valid = try verify(sig, pk, msg, dst);
             if (!valid) return false;
@@ -485,34 +517,43 @@ pub fn batchVerify(
     }
 
     const ctx: *blst.blst_pairing = @ptrCast(@alignCast(&ctx_bytes));
-
-    // Initialize pairing context
     blst.blst_pairing_init(ctx, true, dst.ptr, dst.len);
 
-    // Add each (signature, public key, message) triple
-    for (signatures, public_keys, messages) |sig, pk, msg| {
+    const batch_seed = computeBatchSeed(signatures, public_keys, messages, dst);
+    for (signatures, public_keys, messages, 0..) |sig, pk, msg, i| {
         var pk_affine: blst.blst_p1_affine = undefined;
         blst.blst_p1_to_affine(&pk_affine, &pk.point);
 
         var sig_affine: blst.blst_p2_affine = undefined;
         blst.blst_p2_to_affine(&sig_affine, &sig.point);
 
-        const ret = blst.blst_pairing_aggregate_pk_in_g1(
+        // Derive independent non-zero 128-bit scalar weight r_i from transcript seed + index.
+        var weight_hasher = std.crypto.hash.sha2.Sha256.init(.{});
+        weight_hasher.update(&batch_seed);
+        var idx_buf: [8]u8 = undefined;
+        std.mem.writeInt(u64, &idx_buf, i, .little);
+        weight_hasher.update(&idx_buf);
+        var digest: [32]u8 = undefined;
+        weight_hasher.final(&digest);
+        var scalar: [16]u8 = digest[0..16].*;
+        scalar[0] |= 1; // Guarantee non-zero weight
+
+        const ret = blst.blst_pairing_chk_n_mul_n_aggr_pk_in_g1(
             ctx,
             &pk_affine,
+            true,
             &sig_affine,
+            true,
+            &scalar,
+            128,
             msg.ptr,
             msg.len,
             null,
             0,
         );
-
-        if (ret != blst.BLST_SUCCESS) {
-            return false;
-        }
+        if (ret != blst.BLST_SUCCESS) return false;
     }
 
-    // Commit and verify
     blst.blst_pairing_commit(ctx);
     return blst.blst_pairing_finalverify(ctx, null);
 }
@@ -736,6 +777,10 @@ pub const PairingResult = struct {
 
 /// Compute pairing e(P, Q) where P is G1, Q is G2
 pub fn pairing(p: *const G1Point, q: *const G2Point) PairingResult {
+    if (blst.blst_p1_is_inf(&p.point) or blst.blst_p2_is_inf(&q.point)) {
+        return PairingResult{ .data = blst.blst_fp12_one().* };
+    }
+
     var p_affine: blst.blst_p1_affine = undefined;
     blst.blst_p1_to_affine(&p_affine, &p.point);
 
@@ -762,8 +807,11 @@ pub fn pairingCheck(
     if (g1_points.len == 0) return true; // Empty pairing is 1
 
     var acc: blst.blst_fp12 = undefined;
+    var has_pair = false;
 
-    for (g1_points, g2_points, 0..) |p1, p2, i| {
+    for (g1_points, g2_points) |p1, p2| {
+        if (blst.blst_p1_is_inf(&p1.point) or blst.blst_p2_is_inf(&p2.point)) continue;
+
         var p1_affine: blst.blst_p1_affine = undefined;
         blst.blst_p1_to_affine(&p1_affine, &p1.point);
 
@@ -773,14 +821,17 @@ pub fn pairingCheck(
         var loop_result: blst.blst_fp12 = undefined;
         blst.blst_miller_loop(&loop_result, &p2_affine, &p1_affine);
 
-        if (i == 0) {
+        if (!has_pair) {
             acc = loop_result;
+            has_pair = true;
         } else {
             var temp: blst.blst_fp12 = undefined;
             blst.blst_fp12_mul(&temp, &acc, &loop_result);
             acc = temp;
         }
     }
+
+    if (!has_pair) return true;
 
     var final_result: blst.blst_fp12 = undefined;
     blst.blst_final_exp(&final_result, &acc);
@@ -1273,4 +1324,58 @@ test "public key aggregation is commutative" {
     try testing.expect(agg_123.isEqual(&agg_312));
     try testing.expect(agg_123.isEqual(&agg_231));
     try testing.expect(agg_312.isEqual(&agg_231));
+}
+
+test "batchVerify rejects signature-cancellation forgery (sig1 + X, sig2 - X)" {
+    if (builtin.target.cpu.arch == .wasm32) return error.SkipZigTest;
+
+    const sk1 = try SecretKey.generate(std.testing.io);
+    const sk2 = try SecretKey.generate(std.testing.io);
+    const pk1 = try sk1.toPublicKey();
+    const pk2 = try sk2.toPublicKey();
+
+    const msg1 = "batch message one";
+    const msg2 = "batch message two";
+    const dst = DST.ETH2_SIGNATURE;
+
+    const sig1 = try sign(&sk1, msg1, dst);
+    const sig2 = try sign(&sk2, msg2, dst);
+
+    // Legitimate batch must pass.
+    const valid_sigs = [_]*const Signature{ &sig1, &sig2 };
+    const pks = [_]*const PublicKey{ &pk1, &pk2 };
+    const msgs = [_][]const u8{ msg1, msg2 };
+    try testing.expect(try batchVerify(&valid_sigs, &pks, &msgs, dst));
+
+    // Forge sig1' = sig1 + G2_gen, sig2' = sig2 - G2_gen (sum unchanged!).
+    // Without random linear combination weights, this forgery falsely passes.
+    var g2_gen = blst.blst_p2_generator().*;
+    var neg_g2_gen = g2_gen;
+    blst.blst_p2_cneg(&neg_g2_gen, true);
+
+    var forged1_pt: blst.blst_p2 = undefined;
+    blst.blst_p2_add_or_double(&forged1_pt, &sig1.point, &g2_gen);
+    var forged2_pt: blst.blst_p2 = undefined;
+    blst.blst_p2_add_or_double(&forged2_pt, &sig2.point, &neg_g2_gen);
+
+    const forged1 = Signature{ .point = forged1_pt };
+    const forged2 = Signature{ .point = forged2_pt };
+    const forged_sigs = [_]*const Signature{ &forged1, &forged2 };
+    try testing.expect(!try batchVerify(&forged_sigs, &pks, &msgs, dst));
+}
+
+test "pairing and pairingCheck handle infinity points" {
+    if (builtin.target.cpu.arch == .wasm32) return error.SkipZigTest;
+
+    const g1_inf = G1Point.infinity();
+    const g2_gen = G2Point.generator();
+    const g1_gen = G1Point.generator();
+    const g2_inf = G2Point.infinity();
+
+    try testing.expect(pairing(&g1_inf, &g2_gen).isOne());
+    try testing.expect(pairing(&g1_gen, &g2_inf).isOne());
+
+    const g1s = [_]*const G1Point{ &g1_inf, &g1_gen };
+    const g2s = [_]*const G2Point{ &g2_gen, &g2_inf };
+    try testing.expect(try pairingCheck(&g1s, &g2s));
 }

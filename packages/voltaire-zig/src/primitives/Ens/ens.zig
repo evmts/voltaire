@@ -70,12 +70,14 @@ pub fn validate(allocator: std.mem.Allocator, name: []const u8) EnsError!void {
 }
 
 /// Compute ENS namehash for a given name
-/// Implements EIP-137: namehash(name) = keccak256(namehash(parent) ‖ labelhash(label))
+/// Implements EIP-137 / ENSIP-15: normalizes name, rejects empty labels,
+/// and computes namehash(name) = keccak256(namehash(parent) ‖ labelhash(label)).
 /// Empty string has hash of 32 zero bytes.
-/// Caller owns returned memory
+/// Caller owns returned memory.
 pub fn namehash(allocator: std.mem.Allocator, name: []const u8) ![]u8 {
     // Start with root hash (32 zero bytes)
     const hash = try allocator.alloc(u8, 32);
+    errdefer allocator.free(hash);
     @memset(hash, 0);
 
     // Empty string returns root hash
@@ -83,15 +85,16 @@ pub fn namehash(allocator: std.mem.Allocator, name: []const u8) ![]u8 {
         return hash;
     }
 
-    // Split into labels and process in reverse order
-    var it = std.mem.splitBackwardsScalar(u8, name, '.');
-    while (it.next()) |label| {
-        if (label.len == 0) continue;
+    const normalized = try normalize(allocator, name);
+    defer allocator.free(normalized);
 
-        // Hash the label
+    // Split into labels and process in reverse order; reject empty labels (e.g. "a..eth").
+    var it = std.mem.splitBackwardsScalar(u8, normalized, '.');
+    while (it.next()) |label| {
+        if (label.len == 0) return EnsError.EmptyLabel;
+
         const label_hash = crypto.Hash.keccak256(label);
 
-        // Concatenate parent hash and label hash, then hash again
         var combined: [64]u8 = undefined;
         @memcpy(combined[0..32], hash);
         @memcpy(combined[32..64], &label_hash);

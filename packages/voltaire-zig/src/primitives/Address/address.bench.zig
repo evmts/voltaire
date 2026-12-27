@@ -7,7 +7,7 @@ const Address = primitives.Address;
 fn benchFromHex(allocator: std.mem.Allocator) void {
     const addr_hex = "0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb0";
     const addr = Address.fromHex(addr_hex) catch unreachable;
-    _ = addr;
+    std.mem.doNotOptimizeAway(addr);
     _ = allocator;
 }
 
@@ -15,7 +15,7 @@ fn benchFromHex(allocator: std.mem.Allocator) void {
 fn benchToHex(allocator: std.mem.Allocator) void {
     const addr = Address{ .bytes = @as([20]u8, @splat(0x74)) };
     const hex = Address.toHex(addr);
-    _ = hex;
+    std.mem.doNotOptimizeAway(hex);
     _ = allocator;
 }
 
@@ -23,7 +23,7 @@ fn benchToHex(allocator: std.mem.Allocator) void {
 fn benchToChecksummed(allocator: std.mem.Allocator) void {
     const addr = Address{ .bytes = @as([20]u8, @splat(0x74)) };
     const checksum = Address.toChecksummed(addr);
-    _ = checksum;
+    std.mem.doNotOptimizeAway(checksum);
     _ = allocator;
 }
 
@@ -32,7 +32,7 @@ fn benchFromPublicKey(allocator: std.mem.Allocator) void {
     const pubkey_x: u256 = 0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798;
     const pubkey_y: u256 = 0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8;
     const addr = Address.fromPublicKey(pubkey_x, pubkey_y);
-    _ = addr;
+    std.mem.doNotOptimizeAway(addr);
     _ = allocator;
 }
 
@@ -41,7 +41,7 @@ fn benchCalculateCreate(allocator: std.mem.Allocator) void {
     const deployer = Address{ .bytes = @as([20]u8, @splat(0x12)) };
     const nonce: u64 = 42;
     const addr = Address.calculateCreateAddress(allocator, deployer, nonce) catch unreachable;
-    _ = addr;
+    std.mem.doNotOptimizeAway(addr);
 }
 
 // Benchmark: Address.getCreate2Address (CREATE2 opcode, pre-hashed init code)
@@ -50,7 +50,7 @@ fn benchCalculateCreate2(allocator: std.mem.Allocator) void {
     const salt = @as([32]u8, @splat(0xab));
     const init_code_hash = @as([32]u8, @splat(0xcd));
     const addr = Address.getCreate2Address(deployer, salt, init_code_hash);
-    _ = addr;
+    std.mem.doNotOptimizeAway(addr);
     _ = allocator;
 }
 
@@ -58,7 +58,7 @@ fn benchCalculateCreate2(allocator: std.mem.Allocator) void {
 fn benchToU256(allocator: std.mem.Allocator) void {
     const addr = Address{ .bytes = @as([20]u8, @splat(0x74)) };
     const value = Address.toU256(addr);
-    _ = value;
+    std.mem.doNotOptimizeAway(value);
     _ = allocator;
 }
 
@@ -66,7 +66,7 @@ fn benchToU256(allocator: std.mem.Allocator) void {
 fn benchFromU256(allocator: std.mem.Allocator) void {
     const value: u256 = 0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb0;
     const addr = Address.fromU256(value);
-    _ = addr;
+    std.mem.doNotOptimizeAway(addr);
     _ = allocator;
 }
 
@@ -75,7 +75,7 @@ fn benchEquals(allocator: std.mem.Allocator) void {
     const addr1 = Address{ .bytes = @as([20]u8, @splat(0x74)) };
     const addr2 = Address{ .bytes = @as([20]u8, @splat(0x74)) };
     const result = Address.equals(addr1, addr2);
-    _ = result;
+    std.mem.doNotOptimizeAway(result);
     _ = allocator;
 }
 
@@ -83,13 +83,13 @@ fn benchEquals(allocator: std.mem.Allocator) void {
 fn benchIsZero(allocator: std.mem.Allocator) void {
     const addr = Address.ZERO;
     const result = Address.isZero(addr);
-    _ = result;
+    std.mem.doNotOptimizeAway(result);
     _ = allocator;
 }
 
 pub fn main(init: std.process.Init) !void {
     const stdout = std.Io.File.stdout();
-    var bench = zbench.Benchmark.init(std.heap.page_allocator, .{});
+    var bench = zbench.Benchmark.init(init.gpa, .{});
     defer bench.deinit();
 
     try bench.add("Address.fromHex", benchFromHex, .{});

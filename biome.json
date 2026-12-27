@@ -58,7 +58,8 @@
 			"complexity": {
 				"noExcessiveCognitiveComplexity": "warn",
 				"noForEach": "off",
-				"noBannedTypes": "warn"
+				"noBannedTypes": "warn",
+				"useMathMinMax": "off"
 			},
 			"correctness": {
 				"noVoidTypeReturn": "warn",

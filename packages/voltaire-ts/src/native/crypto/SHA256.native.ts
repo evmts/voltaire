@@ -40,6 +40,11 @@ export function hashString(str: string): SHA256HashType {
  */
 export function hashHex(hex: string): SHA256HashType {
 	const normalized = hex.startsWith("0x") ? hex.slice(2) : hex;
+	if (normalized.length % 2 !== 0) {
+		throw new Error(
+			`Invalid hex string length: expected even length, got ${normalized.length}`,
+		);
+	}
 	const bytes = new Uint8Array(normalized.length / 2);
 	for (let i = 0; i < bytes.length; i++) {
 		bytes[i] = parseHexByte(normalized, i * 2);

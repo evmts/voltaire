@@ -11,7 +11,7 @@ import {
  * @see https://voltaire.tevm.sh/primitives/uint for Uint documentation
  * @since 0.0.0
  * @param {string} hex - Hex string to convert
- * @returns {import('./BrandedUint.js').BrandedUint} Uint256 value
+ * @returns {import('./Uint256Type.js').Uint256Type} Uint256 value
  * @throws {UintInvalidHexError} If hex string is invalid
  * @throws {UintNegativeError} If value is negative
  * @throws {UintOverflowError} If value exceeds maximum
@@ -45,5 +45,5 @@ export function fromHex(hex) {
 		});
 	}
 
-	return value;
+	return /** @type {import('./Uint256Type.js').Uint256Type} */ (value);
 }

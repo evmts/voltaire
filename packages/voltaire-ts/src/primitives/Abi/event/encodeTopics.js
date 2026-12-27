@@ -1,5 +1,5 @@
-import { encodeValue, isDynamicType } from "../Encoding.js";
 import { GetSelector } from "./getSelector.js";
+import { encodeIndexed, isHashedTopic } from "./indexed.js";
 
 /**
  * Factory: Encode event arguments into topics array
@@ -46,13 +46,8 @@ export function EncodeTopics({ keccak256, keccak256String }) {
 				continue;
 			}
 
-			if (isDynamicType(param.type)) {
-				const { encoded } = encodeValue(param.type, value);
-				topics.push(keccak256(encoded));
-			} else {
-				const { encoded } = encodeValue(param.type, value);
-				topics.push(encoded);
-			}
+			const encoded = encodeIndexed(param, value);
+			topics.push(isHashedTopic(param.type) ? keccak256(encoded) : encoded);
 		}
 
 		return /** @type {(import('../../Hash/HashType.js').HashType | null)[]} */ (

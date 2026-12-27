@@ -3,8 +3,8 @@
  *
  * @see https://voltaire.tevm.sh/primitives/uint for Uint documentation
  * @since 0.0.0
- * @param {import('./BrandedUint.js').BrandedUint} uint - First value
- * @param {import('./BrandedUint.js').BrandedUint} b - Second value
+ * @param {import('./Uint256Type.js').Uint256Type} uint - First value
+ * @param {import('./Uint256Type.js').Uint256Type} b - Second value
  * @returns {boolean} true if uint !== b
  * @throws {never}
  * @example

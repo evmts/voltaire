@@ -30,6 +30,15 @@ function deriveKeystoreKey(kdf, kdfparams, password, salt) {
 			`dklen must be an integer between 32 and ${MAX_DKLEN}, got ${kdfparams.dklen}`,
 		);
 	}
+	if (kdf === "pbkdf2") {
+		const pbkdf2Params =
+			/** @type {import('./KeystoreType.js').Pbkdf2Params} */ (kdfparams);
+		if (pbkdf2Params.prf !== "hmac-sha256") {
+			throw new DecryptionError(
+				`Unsupported PBKDF2 PRF: ${pbkdf2Params.prf} (expected hmac-sha256)`,
+			);
+		}
+	}
 	const derivedKey =
 		kdf === "scrypt"
 			? deriveScrypt(
@@ -100,14 +109,23 @@ export function decrypt(keystore, password) {
 		const derivedKey = deriveKeystoreKey(kdf, kdfparams, password, salt);
 		const encryptionKey = derivedKey.slice(0, 16);
 		const macKey = derivedKey.slice(16, 32);
-		const computedMac = keccak_256(concat(macKey, ciphertextBytes));
-		if (!constantTimeEqual(computedMac, macBytes)) {
-			throw new InvalidMacError();
+		let macInput;
+		try {
+			macInput = concat(macKey, ciphertextBytes);
+			const computedMac = keccak_256(macInput);
+			if (!constantTimeEqual(computedMac, macBytes)) {
+				throw new InvalidMacError();
+			}
+			const privateKey = decryptAesCtr(ciphertextBytes, encryptionKey, iv);
+			return /** @type {import('../../primitives/PrivateKey/PrivateKeyType.js').PrivateKeyType} */ (
+				privateKey
+			);
+		} finally {
+			derivedKey.fill(0);
+			encryptionKey.fill(0);
+			macKey.fill(0);
+			macInput?.fill(0);
 		}
-		const privateKey = decryptAesCtr(ciphertextBytes, encryptionKey, iv);
-		return /** @type {import('../../primitives/PrivateKey/PrivateKeyType.js').PrivateKeyType} */ (
-			privateKey
-		);
 	} catch (error) {
 		if (
 			error instanceof DecryptionError ||

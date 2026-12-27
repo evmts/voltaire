@@ -1,5 +1,7 @@
 import { ripemd160 as nobleRipemd160 } from "@noble/hashes/legacy.js";
 
+const textEncoder = new TextEncoder();
+
 /**
  * Compute RIPEMD160 hash of UTF-8 string
  *
@@ -16,9 +18,7 @@ import { ripemd160 as nobleRipemd160 } from "@noble/hashes/legacy.js";
  * ```
  */
 export function hashString(str) {
-	const encoder = new TextEncoder();
-	const bytes = encoder.encode(str);
 	return /** @type {import('./Ripemd160HashType.js').Ripemd160Hash} */ (
-		nobleRipemd160(bytes)
+		nobleRipemd160(textEncoder.encode(str))
 	);
 }

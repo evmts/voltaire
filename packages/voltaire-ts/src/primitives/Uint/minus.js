@@ -8,9 +8,9 @@ import { UintNegativeError } from "./errors.js";
  *
  * @see https://voltaire.tevm.sh/primitives/uint for Uint documentation
  * @since 0.0.0
- * @param {import('./BrandedUint.js').BrandedUint} uint - First operand
- * @param {import('./BrandedUint.js').BrandedUint} b - Second operand
- * @returns {import('./BrandedUint.js').BrandedUint} Difference (uint - b)
+ * @param {import('./Uint256Type.js').Uint256Type} uint - First operand
+ * @param {import('./Uint256Type.js').Uint256Type} b - Second operand
+ * @returns {import('./Uint256Type.js').Uint256Type} Difference (uint - b)
  * @throws {UintNegativeError} If the result is negative
  * @example
  * ```javascript
@@ -27,5 +27,5 @@ export function minus(uint, b) {
 			{ value: uint - b, context: { a: uint, b, operation: "subtraction" } },
 		);
 	}
-	return /** @type {import('./BrandedUint.js').BrandedUint} */ (uint - b);
+	return /** @type {import('./Uint256Type.js').Uint256Type} */ (uint - b);
 }

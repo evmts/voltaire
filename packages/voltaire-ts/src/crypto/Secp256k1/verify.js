@@ -39,7 +39,6 @@ function concat(...arrays) {
  * ```
  */
 export function verify(signature, messageHash, publicKey) {
-	// Validate public key length
 	if (publicKey.length !== PUBLIC_KEY_SIZE) {
 		throw new InvalidSignatureError(
 			`Public key must be ${PUBLIC_KEY_SIZE} bytes, got ${publicKey.length}`,
@@ -49,7 +48,6 @@ export function verify(signature, messageHash, publicKey) {
 			},
 		);
 	}
-	// Validate signature component lengths
 	if (signature.r.length !== SIGNATURE_COMPONENT_SIZE) {
 		throw new InvalidSignatureError(
 			`Signature r must be ${SIGNATURE_COMPONENT_SIZE} bytes, got ${signature.r.length}`,
@@ -68,42 +66,25 @@ export function verify(signature, messageHash, publicKey) {
 			},
 		);
 	}
-	// Validate v parameter (must be 27 or 28)
-	if (signature.v !== 27 && signature.v !== 28) {
+	if ((signature.v !== 27 && signature.v !== 28) || messageHash.length !== 32) {
 		return false;
 	}
 
 	try {
-		// Create 64-byte compact signature (r || s)
 		const compactSig = concat(signature.r, signature.s);
-
-		// First verify the basic signature is valid
+		const sig = secp256k1.Signature.fromBytes(compactSig);
+		// Enforce low-s malleability protection (matching secp256k1.verify default lowS: true)
+		if (sig.hasHighS()) {
+			return false;
+		}
+		// Single-ECC verification: recovery checks signature validity AND v parity simultaneously
+		const recoveredBytes = sig
+			.addRecoveryBit(signature.v - 27)
+			.recoverPublicKey(messageHash)
+			.toBytes(false);
 		const prefixedPublicKey = new Uint8Array(PUBLIC_KEY_SIZE + 1);
 		prefixedPublicKey[0] = 0x04;
 		prefixedPublicKey.set(publicKey, 1);
-
-		const isValid = secp256k1.verify(
-			compactSig,
-			messageHash,
-			prefixedPublicKey,
-			{
-				prehash: false,
-			},
-		);
-
-		if (!isValid) {
-			return false;
-		}
-
-		// Verify that the v parameter correctly recovers to this public key
-		// v=27 corresponds to recovery bit 0, v=28 corresponds to recovery bit 1
-		const recoveryBit = signature.v - 27;
-		const sig = secp256k1.Signature.fromBytes(compactSig);
-		const sigWithRecovery = sig.addRecoveryBit(recoveryBit);
-		const recovered = sigWithRecovery.recoverPublicKey(messageHash);
-		const recoveredBytes = recovered.toBytes(false);
-
-		// Compare with the provided public key (prefixed with 0x04) using constant-time comparison
 		return equalsConstantTime(recoveredBytes, prefixedPublicKey);
 	} catch {
 		return false;

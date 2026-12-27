@@ -13,4 +13,4 @@
  * This provides zero-runtime overhead type safety, as the brand only exists
  * in TypeScript's type system and is erased during compilation.
  */
-export declare const brand: unique symbol;
+export const brand: unique symbol = Symbol("voltaire.brand");

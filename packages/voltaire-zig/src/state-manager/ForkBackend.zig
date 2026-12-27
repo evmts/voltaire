@@ -543,7 +543,8 @@ pub const ForkBackend = struct {
                 'A'...'F' => c - 'A' + 10,
                 else => return error.InvalidHex,
             };
-            result = result * 16 + digit;
+            const shifted = std.math.mul(u256, result, 16) catch return error.Overflow;
+            result = std.math.add(u256, shifted, digit) catch return error.Overflow;
         }
         return result;
     }

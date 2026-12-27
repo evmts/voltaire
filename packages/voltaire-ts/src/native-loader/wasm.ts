@@ -156,9 +156,9 @@ type WasmBlockchainExports = {
 	blockchain_put_block: (handle: number, blockPtr: number) => number;
 	blockchain_set_canonical_head: (handle: number, hashPtr: number) => number;
 	blockchain_has_block: (handle: number, hashPtr: number) => number;
-	blockchain_local_block_count: (handle: number) => number;
-	blockchain_orphan_count: (handle: number) => number;
-	blockchain_canonical_chain_length: (handle: number) => number;
+	blockchain_local_block_count: (handle: number) => number | bigint;
+	blockchain_orphan_count: (handle: number) => number | bigint;
+	blockchain_canonical_chain_length: (handle: number) => number | bigint;
 	blockchain_is_fork_block: (handle: number, blockNumber: bigint) => number;
 };
 
@@ -173,6 +173,8 @@ const DEFAULT_BLOCKCHAIN_WASM = new URL(
 
 let cachedStateManager: WasmModule | null = null;
 let cachedBlockchain: WasmModule | null = null;
+
+const textEncoder = new TextEncoder();
 
 async function loadWasmBytes(
 	wasmPath: string | URL | ArrayBuffer,
@@ -198,6 +200,11 @@ async function loadWasmBytes(
 	}
 
 	const response = await fetch(path);
+	if (!response.ok) {
+		throw new Error(
+			`Failed to fetch WASM module from ${path.toString()}: ${response.status} ${response.statusText}`,
+		);
+	}
 	return await response.arrayBuffer();
 }
 
@@ -225,12 +232,18 @@ function createWasmModule(instance: WebAssembly.Instance): WasmModule {
 	};
 
 	const writeCString = (value: string) => {
-		const encoded = new TextEncoder().encode(`${value}\0`);
+		const encoded = textEncoder.encode(`${value}\0`);
 		return writeBytes(encoded);
 	};
 
-	const readBytes = (ptr: number, len: number) =>
-		new Uint8Array(memory.buffer.slice(ptr, ptr + len));
+	const readBytes = (ptr: number, len: number) => {
+		if (ptr < 0 || len < 0 || ptr + len > memory.buffer.byteLength) {
+			throw new Error(
+				`WASM readBytes out of bounds: ptr=${ptr}, len=${len}, size=${memory.buffer.byteLength}`,
+			);
+		}
+		return new Uint8Array(memory.buffer.slice(ptr, ptr + len));
+	};
 
 	const readU32 = (ptr: number) => {
 		const view = new DataView(memory.buffer);
@@ -257,160 +270,221 @@ function createWasmModule(instance: WebAssembly.Instance): WasmModule {
 	};
 }
 
+function writeWasiZeroPair(
+	mem: WebAssembly.Memory | null,
+	ptrA: number,
+	ptrB: number,
+): number {
+	if (!mem) return -1;
+	const view = new DataView(mem.buffer);
+	view.setUint32(ptrA, 0, true);
+	view.setUint32(ptrB, 0, true);
+	return 0;
+}
+
+function sumWasiIovs(
+	mem: WebAssembly.Memory | null,
+	iovs: number,
+	iovsLen: number,
+	nwritten: number,
+): number {
+	if (!mem) return -1;
+	const view = new DataView(mem.buffer);
+	let bytes = 0;
+	for (let i = 0; i < iovsLen; i++) {
+		bytes += view.getUint32(iovs + i * 8 + 4, true);
+	}
+	view.setUint32(nwritten, bytes, true);
+	return 0;
+}
+
+function fillWasiRandom(
+	mem: WebAssembly.Memory | null,
+	buf: number,
+	len: number,
+): number {
+	if (!mem) return -1;
+	const view = new Uint8Array(mem.buffer, buf, len);
+	if (typeof globalThis.crypto?.getRandomValues === "function") {
+		globalThis.crypto.getRandomValues(view);
+		return 0;
+	}
+	throw new Error(
+		"No secure random source available for WASI random_get (globalThis.crypto.getRandomValues required)",
+	);
+}
+
+function createWasiShim(getMemory: () => WebAssembly.Memory | null) {
+	const writeZero = (ptr: number) => {
+		const mem = getMemory();
+		if (!mem) return -1;
+		new DataView(mem.buffer).setUint32(ptr, 0, true);
+		return 0;
+	};
+	const noop = () => 0;
+	const nosys = () => 52;
+	return {
+		args_get: noop,
+		args_sizes_get: (a: number, b: number) =>
+			writeWasiZeroPair(getMemory(), a, b),
+		environ_get: noop,
+		environ_sizes_get: (a: number, b: number) =>
+			writeWasiZeroPair(getMemory(), a, b),
+		fd_write: (_fd: number, iovs: number, len: number, nw: number) =>
+			sumWasiIovs(getMemory(), iovs, len, nw),
+		fd_pwrite: (
+			_fd: number,
+			iovs: number,
+			len: number,
+			_off: bigint | number,
+			nw: number,
+		) => sumWasiIovs(getMemory(), iovs, len, nw),
+		fd_read: (_fd: number, _i: number, _l: number, nr: number) => writeZero(nr),
+		fd_pread: (
+			_fd: number,
+			_i: number,
+			_l: number,
+			_o: bigint | number,
+			nr: number,
+		) => writeZero(nr),
+		fd_close: noop,
+		fd_seek: noop,
+		fd_fdstat_get: noop,
+		fd_filestat_get: noop,
+		fd_prestat_get: noop,
+		fd_prestat_dir_name: noop,
+		fd_datasync: noop,
+		fd_sync: noop,
+		fd_advise: noop,
+		fd_allocate: noop,
+		fd_fdstat_set_flags: noop,
+		fd_fdstat_set_rights: noop,
+		fd_filestat_set_size: noop,
+		fd_filestat_set_times: noop,
+		fd_readdir: noop,
+		fd_renumber: noop,
+		fd_tell: noop,
+		clock_res_get: (_id: number, resPtr: number) => {
+			const mem = getMemory();
+			if (!mem) return -1;
+			new DataView(mem.buffer).setBigUint64(resPtr, 1_000_000n, true);
+			return 0;
+		},
+		clock_time_get: (_id: number, _p: bigint, timePtr: number) => {
+			const mem = getMemory();
+			if (!mem) return -1;
+			if (typeof timePtr === "number") {
+				new DataView(mem.buffer).setBigUint64(
+					timePtr,
+					BigInt(Date.now()) * 1_000_000n,
+					true,
+				);
+			}
+			return 0;
+		},
+		random_get: (buf: number, len: number) =>
+			fillWasiRandom(getMemory(), buf, len),
+		proc_exit: (code: number): never => {
+			throw new Error(`WASI proc_exit(${code})`);
+		},
+		sched_yield: noop,
+		poll_oneoff: noop,
+		path_open: noop,
+		path_filestat_get: noop,
+		path_readlink: noop,
+		path_create_directory: noop,
+		path_filestat_set_times: noop,
+		path_link: noop,
+		path_remove_directory: noop,
+		path_rename: noop,
+		path_symlink: noop,
+		path_unlink_file: noop,
+		sock_accept: nosys,
+		sock_recv: nosys,
+		sock_send: nosys,
+		sock_shutdown: nosys,
+	};
+}
+
 async function instantiateWasm(
 	wasmPath: string | URL | ArrayBuffer,
 ): Promise<WasmModule> {
 	const wasmBytes = await loadWasmBytes(wasmPath);
 	let wasmMemory: WebAssembly.Memory | null = null;
-
-	const wasi = {
-		args_get: (_argv: number, _argv_buf: number) => 0,
-		args_sizes_get: (argcPtr: number, argvBufSizePtr: number) => {
-			if (!wasmMemory) return -1;
-			const mem = new DataView(wasmMemory.buffer);
-			mem.setUint32(argcPtr, 0, true);
-			mem.setUint32(argvBufSizePtr, 0, true);
-			return 0;
-		},
-		environ_get: (_environ: number, _environ_buf: number) => 0,
-		environ_sizes_get: (countPtr: number, bufSizePtr: number) => {
-			if (!wasmMemory) return -1;
-			const mem = new DataView(wasmMemory.buffer);
-			mem.setUint32(countPtr, 0, true);
-			mem.setUint32(bufSizePtr, 0, true);
-			return 0;
-		},
-		fd_write: (
-			_fd: number,
-			iovs: number,
-			iovsLen: number,
-			nwritten: number,
-		) => {
-			if (!wasmMemory) return -1;
-			const memU32 = new Uint32Array(wasmMemory.buffer);
-			let bytes = 0;
-			for (let i = 0; i < iovsLen; i++) {
-				const len = memU32[(iovs >> 2) + i * 2 + 1] ?? 0;
-				bytes += len;
-			}
-			const mem = new DataView(wasmMemory.buffer);
-			mem.setUint32(nwritten, bytes, true);
-			return 0;
-		},
-		fd_pwrite: (
-			_fd: number,
-			iovs: number,
-			iovsLen: number,
-			_offset: bigint | number,
-			nwritten: number,
-		) => {
-			if (!wasmMemory) return -1;
-			const memU32 = new Uint32Array(wasmMemory.buffer);
-			let bytes = 0;
-			for (let i = 0; i < iovsLen; i++) {
-				const len = memU32[(iovs >> 2) + i * 2 + 1] ?? 0;
-				bytes += len;
-			}
-			const mem = new DataView(wasmMemory.buffer);
-			mem.setUint32(nwritten, bytes, true);
-			return 0;
-		},
-		fd_read: (_fd: number, _iovs: number, _iovsLen: number, nread: number) => {
-			if (!wasmMemory) return -1;
-			const mem = new DataView(wasmMemory.buffer);
-			mem.setUint32(nread, 0, true);
-			return 0;
-		},
-		fd_pread: (
-			_fd: number,
-			_iovs: number,
-			_iovsLen: number,
-			_offset: bigint | number,
-			nread: number,
-		) => {
-			if (!wasmMemory) return -1;
-			const mem = new DataView(wasmMemory.buffer);
-			mem.setUint32(nread, 0, true);
-			return 0;
-		},
-		fd_close: () => 0,
-		fd_seek: () => 0,
-		fd_fdstat_get: () => 0,
-		fd_filestat_get: () => 0,
-		fd_prestat_get: () => 0,
-		fd_prestat_dir_name: () => 0,
-		fd_datasync: () => 0,
-		fd_sync: () => 0,
-		fd_advise: () => 0,
-		fd_allocate: () => 0,
-		fd_fdstat_set_flags: () => 0,
-		fd_fdstat_set_rights: () => 0,
-		fd_filestat_set_size: () => 0,
-		fd_filestat_set_times: () => 0,
-		fd_readdir: () => 0,
-		fd_renumber: () => 0,
-		fd_tell: () => 0,
-		clock_res_get: (_id: number, resPtr: number) => {
-			if (!wasmMemory) return -1;
-			const mem = new DataView(wasmMemory.buffer);
-			mem.setBigUint64(resPtr, 1_000_000n, true);
-			return 0;
-		},
-		clock_time_get: (_id: number, _precision: bigint, timePtr: number) => {
-			if (!wasmMemory) return -1;
-			if (typeof timePtr === "number") {
-				const mem = new DataView(wasmMemory.buffer);
-				mem.setBigUint64(timePtr, BigInt(Date.now()) * 1_000_000n, true);
-			}
-			return 0;
-		},
-		random_get: (buf: number, len: number) => {
-			if (!wasmMemory) return -1;
-			const view = new Uint8Array(wasmMemory.buffer, buf, len);
-			if (globalThis.crypto?.getRandomValues) {
-				globalThis.crypto.getRandomValues(view);
-			}
-			return 0;
-		},
-		proc_exit: (code: number): never => {
-			throw new Error(`WASI proc_exit(${code})`);
-		},
-		sched_yield: () => 0,
-		poll_oneoff: () => 0,
-		path_open: () => 0,
-		path_filestat_get: () => 0,
-		path_readlink: () => 0,
-		path_create_directory: () => 0,
-		path_filestat_set_times: () => 0,
-		path_link: () => 0,
-		path_remove_directory: () => 0,
-		path_rename: () => 0,
-		path_symlink: () => 0,
-		path_unlink_file: () => 0,
-		sock_accept: () => 52,
-		sock_recv: () => 52,
-		sock_send: () => 52,
-		sock_shutdown: () => 52,
-	};
-
 	const importObject = {
-		wasi_snapshot_preview1: wasi,
+		wasi_snapshot_preview1: createWasiShim(() => wasmMemory),
 		env: {},
 	};
-
 	const wasmModule = await WebAssembly.instantiate(wasmBytes, importObject);
 	const module = createWasmModule(wasmModule.instance);
 	wasmMemory = module.memory;
 	return module;
 }
 
-function createStateManagerExports(module: WasmModule): StateManagerFFIExports {
-	const exp = module.exports as unknown as WasmStateManagerExports;
-	const writeCStringArg = (value: string | Uint8Array) =>
-		value instanceof Uint8Array
-			? module.writeBytes(value)
-			: module.writeCString(value);
+function readForkNextRequest(
+	module: WasmModule,
+	nextRequestFn: (
+		handle: number,
+		requestIdPtr: number,
+		methodPtr: number,
+		methodBufLen: number,
+		methodLenPtr: number,
+		paramsPtr: number,
+		paramsBufLen: number,
+		paramsLenPtr: number,
+	) => number,
+	handle: bigint,
+	outRequestId: BigUint64Array,
+	outMethod: Uint8Array,
+	methodBufLen: number,
+	outMethodLen: BigUint64Array,
+	outParams: Uint8Array,
+	paramsBufLen: number,
+	outParamsLen: BigUint64Array,
+): number {
+	module.reset();
+	const methodPtr = module.alloc(methodBufLen);
+	const paramsPtr = module.alloc(paramsBufLen);
+	const methodLenPtr = module.alloc(4);
+	const paramsLenPtr = module.alloc(4);
+	const requestIdPtr = module.alloc(8);
 
+	const result = nextRequestFn(
+		Number(handle),
+		requestIdPtr,
+		methodPtr,
+		methodBufLen,
+		methodLenPtr,
+		paramsPtr,
+		paramsBufLen,
+		paramsLenPtr,
+	);
+	if (result !== 0) {
+		return result;
+	}
+
+	const methodLen = module.readU32(methodLenPtr);
+	const paramsLen = module.readU32(paramsLenPtr);
+	outMethodLen[0] = BigInt(methodLen);
+	outParamsLen[0] = BigInt(paramsLen);
+	outRequestId[0] = module.readU64(requestIdPtr);
+
+	if (methodLen > 0) {
+		const copyLen = Math.min(methodLen, methodBufLen, outMethod.length);
+		outMethod.set(module.readBytes(methodPtr, copyLen));
+	}
+	if (paramsLen > 0) {
+		const copyLen = Math.min(paramsLen, paramsBufLen, outParams.length);
+		outParams.set(module.readBytes(paramsPtr, copyLen));
+	}
+	return result;
+}
+
+function createStateManagerCoreExports(
+	module: WasmModule,
+	exp: WasmStateManagerExports,
+	writeCStringArg: (value: string | Uint8Array) => number,
+) {
 	return {
 		state_manager_create: () => {
 			module.reset();
@@ -459,46 +533,19 @@ function createStateManagerExports(module: WasmModule): StateManagerFFIExports {
 			outParams: Uint8Array,
 			paramsBufLen: number,
 			outParamsLen: BigUint64Array,
-		) => {
-			module.reset();
-			const methodPtr = module.alloc(methodBufLen);
-			const paramsPtr = module.alloc(paramsBufLen);
-			const methodLenPtr = module.alloc(4);
-			const paramsLenPtr = module.alloc(4);
-			const requestIdPtr = module.alloc(8);
-
-			const result = exp.fork_backend_next_request(
-				Number(handle),
-				requestIdPtr,
-				methodPtr,
+		) =>
+			readForkNextRequest(
+				module,
+				exp.fork_backend_next_request,
+				handle,
+				outRequestId,
+				outMethod,
 				methodBufLen,
-				methodLenPtr,
-				paramsPtr,
+				outMethodLen,
+				outParams,
 				paramsBufLen,
-				paramsLenPtr,
-			);
-
-			const methodLen = module.readU32(methodLenPtr);
-			const paramsLen = module.readU32(paramsLenPtr);
-			const requestId = module.readU64(requestIdPtr);
-
-			outMethodLen[0] = BigInt(methodLen);
-			outParamsLen[0] = BigInt(paramsLen);
-			outRequestId[0] = requestId;
-
-			if (methodLen > 0) {
-				outMethod.set(
-					module.readBytes(methodPtr, methodLen).subarray(0, methodBufLen),
-				);
-			}
-			if (paramsLen > 0) {
-				outParams.set(
-					module.readBytes(paramsPtr, paramsLen).subarray(0, paramsBufLen),
-				);
-			}
-
-			return result;
-		},
+				outParamsLen,
+			),
 		fork_backend_continue: (
 			handle: bigint,
 			requestId: bigint,
@@ -514,6 +561,15 @@ function createStateManagerExports(module: WasmModule): StateManagerFFIExports {
 				responseLen,
 			);
 		},
+	};
+}
+
+function createStateManagerAccountExports(
+	module: WasmModule,
+	exp: WasmStateManagerExports,
+	writeCStringArg: (value: string | Uint8Array) => number,
+) {
+	return {
 		state_manager_get_balance_sync: (
 			handle: bigint,
 			addressHex: string | Uint8Array,
@@ -529,7 +585,7 @@ function createStateManagerExports(module: WasmModule): StateManagerFFIExports {
 				outPtr,
 				bufferLen,
 			);
-			outBuffer.set(module.readBytes(outPtr, bufferLen));
+			if (result === 0) outBuffer.set(module.readBytes(outPtr, bufferLen));
 			return result;
 		},
 		state_manager_set_balance: (
@@ -538,9 +594,11 @@ function createStateManagerExports(module: WasmModule): StateManagerFFIExports {
 			balanceHex: string | Uint8Array,
 		) => {
 			module.reset();
-			const addrPtr = writeCStringArg(addressHex);
-			const balPtr = writeCStringArg(balanceHex);
-			return exp.state_manager_set_balance(Number(handle), addrPtr, balPtr);
+			return exp.state_manager_set_balance(
+				Number(handle),
+				writeCStringArg(addressHex),
+				writeCStringArg(balanceHex),
+			);
 		},
 		state_manager_get_nonce_sync: (
 			handle: bigint,
@@ -555,7 +613,7 @@ function createStateManagerExports(module: WasmModule): StateManagerFFIExports {
 				addrPtr,
 				outPtr,
 			);
-			outNonce[0] = module.readU64(outPtr);
+			if (result === 0) outNonce[0] = module.readU64(outPtr);
 			return result;
 		},
 		state_manager_set_nonce: (
@@ -564,10 +622,9 @@ function createStateManagerExports(module: WasmModule): StateManagerFFIExports {
 			nonce: bigint,
 		) => {
 			module.reset();
-			const addrPtr = writeCStringArg(addressHex);
 			return exp.state_manager_set_nonce(
 				Number(handle),
-				addrPtr,
+				writeCStringArg(addressHex),
 				BigInt(nonce),
 			);
 		},
@@ -589,7 +646,7 @@ function createStateManagerExports(module: WasmModule): StateManagerFFIExports {
 				outPtr,
 				bufferLen,
 			);
-			outBuffer.set(module.readBytes(outPtr, bufferLen));
+			if (result === 0) outBuffer.set(module.readBytes(outPtr, bufferLen));
 			return result;
 		},
 		state_manager_set_storage: (
@@ -599,16 +656,22 @@ function createStateManagerExports(module: WasmModule): StateManagerFFIExports {
 			valueHex: string | Uint8Array,
 		) => {
 			module.reset();
-			const addrPtr = writeCStringArg(addressHex);
-			const slotPtr = writeCStringArg(slotHex);
-			const valuePtr = writeCStringArg(valueHex);
 			return exp.state_manager_set_storage(
 				Number(handle),
-				addrPtr,
-				slotPtr,
-				valuePtr,
+				writeCStringArg(addressHex),
+				writeCStringArg(slotHex),
+				writeCStringArg(valueHex),
 			);
 		},
+	};
+}
+
+function createStateManagerCodeAndLifecycleExports(
+	module: WasmModule,
+	exp: WasmStateManagerExports,
+	writeCStringArg: (value: string | Uint8Array) => number,
+) {
+	return {
 		state_manager_get_code_len_sync: (
 			handle: bigint,
 			addressHex: string | Uint8Array,
@@ -622,7 +685,7 @@ function createStateManagerExports(module: WasmModule): StateManagerFFIExports {
 				addrPtr,
 				outPtr,
 			);
-			outLen[0] = BigInt(module.readU32(outPtr));
+			if (result === 0) outLen[0] = BigInt(module.readU32(outPtr));
 			return result;
 		},
 		state_manager_get_code_sync: (
@@ -640,7 +703,7 @@ function createStateManagerExports(module: WasmModule): StateManagerFFIExports {
 				outPtr,
 				bufferLen,
 			);
-			outBuffer.set(module.readBytes(outPtr, bufferLen));
+			if (result === 0) outBuffer.set(module.readBytes(outPtr, bufferLen));
 			return result;
 		},
 		state_manager_set_code: (
@@ -675,7 +738,7 @@ function createStateManagerExports(module: WasmModule): StateManagerFFIExports {
 			module.reset();
 			const outPtr = module.alloc(8);
 			const result = exp.state_manager_snapshot(Number(handle), outPtr);
-			outSnapshotId[0] = module.readU64(outPtr);
+			if (result === 0) outSnapshotId[0] = module.readU64(outPtr);
 			return result;
 		},
 		state_manager_revert_to_snapshot: (handle: bigint, snapshotId: bigint) => {
@@ -696,9 +759,24 @@ function createStateManagerExports(module: WasmModule): StateManagerFFIExports {
 	};
 }
 
-function createBlockchainExports(module: WasmModule): BlockchainFFIExports {
-	const exp = module.exports as unknown as WasmBlockchainExports;
+function createStateManagerExports(module: WasmModule): StateManagerFFIExports {
+	const exp = module.exports as unknown as WasmStateManagerExports;
+	const writeCStringArg = (value: string | Uint8Array) =>
+		value instanceof Uint8Array
+			? module.writeBytes(value)
+			: module.writeCString(value);
 
+	return {
+		...createStateManagerCoreExports(module, exp, writeCStringArg),
+		...createStateManagerAccountExports(module, exp, writeCStringArg),
+		...createStateManagerCodeAndLifecycleExports(module, exp, writeCStringArg),
+	};
+}
+
+function createBlockchainCoreExports(
+	module: WasmModule,
+	exp: WasmBlockchainExports,
+) {
 	return {
 		blockchain_create: () => {
 			module.reset();
@@ -742,46 +820,19 @@ function createBlockchainExports(module: WasmModule): BlockchainFFIExports {
 			outParams: Uint8Array,
 			paramsBufLen: number,
 			outParamsLen: BigUint64Array,
-		) => {
-			module.reset();
-			const methodPtr = module.alloc(methodBufLen);
-			const paramsPtr = module.alloc(paramsBufLen);
-			const methodLenPtr = module.alloc(4);
-			const paramsLenPtr = module.alloc(4);
-			const requestIdPtr = module.alloc(8);
-
-			const result = exp.fork_block_cache_next_request(
-				Number(handle),
-				requestIdPtr,
-				methodPtr,
+		) =>
+			readForkNextRequest(
+				module,
+				exp.fork_block_cache_next_request,
+				handle,
+				outRequestId,
+				outMethod,
 				methodBufLen,
-				methodLenPtr,
-				paramsPtr,
+				outMethodLen,
+				outParams,
 				paramsBufLen,
-				paramsLenPtr,
-			);
-
-			const methodLen = module.readU32(methodLenPtr);
-			const paramsLen = module.readU32(paramsLenPtr);
-			const requestId = module.readU64(requestIdPtr);
-
-			outMethodLen[0] = BigInt(methodLen);
-			outParamsLen[0] = BigInt(paramsLen);
-			outRequestId[0] = requestId;
-
-			if (methodLen > 0) {
-				outMethod.set(
-					module.readBytes(methodPtr, methodLen).subarray(0, methodBufLen),
-				);
-			}
-			if (paramsLen > 0) {
-				outParams.set(
-					module.readBytes(paramsPtr, paramsLen).subarray(0, paramsBufLen),
-				);
-			}
-
-			return result;
-		},
+				outParamsLen,
+			),
 		fork_block_cache_continue: (
 			handle: bigint,
 			requestId: bigint,
@@ -797,6 +848,14 @@ function createBlockchainExports(module: WasmModule): BlockchainFFIExports {
 				responseLen,
 			);
 		},
+	};
+}
+
+function createBlockchainQueryExports(
+	module: WasmModule,
+	exp: WasmBlockchainExports,
+) {
+	return {
 		blockchain_get_block_by_hash: (
 			handle: bigint,
 			blockHashPtr: Uint8Array,
@@ -810,7 +869,8 @@ function createBlockchainExports(module: WasmModule): BlockchainFFIExports {
 				hashPtr,
 				outPtr,
 			);
-			outBlockData.set(module.readBytes(outPtr, outBlockData.length));
+			if (result === 0)
+				outBlockData.set(module.readBytes(outPtr, outBlockData.length));
 			return result;
 		},
 		blockchain_get_block_by_number: (
@@ -825,7 +885,8 @@ function createBlockchainExports(module: WasmModule): BlockchainFFIExports {
 				BigInt(number),
 				outPtr,
 			);
-			outBlockData.set(module.readBytes(outPtr, outBlockData.length));
+			if (result === 0)
+				outBlockData.set(module.readBytes(outPtr, outBlockData.length));
 			return result;
 		},
 		blockchain_get_canonical_hash: (
@@ -840,7 +901,7 @@ function createBlockchainExports(module: WasmModule): BlockchainFFIExports {
 				BigInt(number),
 				outPtr,
 			);
-			outHash.set(module.readBytes(outPtr, outHash.length));
+			if (result === 0) outHash.set(module.readBytes(outPtr, outHash.length));
 			return result;
 		},
 		blockchain_get_head_block_number: (
@@ -853,43 +914,59 @@ function createBlockchainExports(module: WasmModule): BlockchainFFIExports {
 				Number(handle),
 				outPtr,
 			);
-			outNumber[0] = module.readU64(outPtr);
+			if (result === 0) outNumber[0] = module.readU64(outPtr);
 			return result;
 		},
 		blockchain_put_block: (handle: bigint, blockData: Uint8Array) => {
 			module.reset();
-			const dataPtr = module.writeBytes(blockData);
-			return exp.blockchain_put_block(Number(handle), dataPtr);
+			return exp.blockchain_put_block(
+				Number(handle),
+				module.writeBytes(blockData),
+			);
 		},
 		blockchain_set_canonical_head: (
 			handle: bigint,
 			blockHashPtr: Uint8Array,
 		) => {
 			module.reset();
-			const hashPtr = module.writeBytes(blockHashPtr);
-			return exp.blockchain_set_canonical_head(Number(handle), hashPtr);
+			return exp.blockchain_set_canonical_head(
+				Number(handle),
+				module.writeBytes(blockHashPtr),
+			);
 		},
 		blockchain_has_block: (handle: bigint, blockHashPtr: Uint8Array) => {
 			module.reset();
-			const hashPtr = module.writeBytes(blockHashPtr);
-			return exp.blockchain_has_block(Number(handle), hashPtr) !== 0;
+			return (
+				exp.blockchain_has_block(
+					Number(handle),
+					module.writeBytes(blockHashPtr),
+				) !== 0
+			);
 		},
 		blockchain_local_block_count: (handle: bigint) => {
 			module.reset();
-			return exp.blockchain_local_block_count(Number(handle));
+			return Number(exp.blockchain_local_block_count(Number(handle)));
 		},
 		blockchain_orphan_count: (handle: bigint) => {
 			module.reset();
-			return exp.blockchain_orphan_count(Number(handle));
+			return Number(exp.blockchain_orphan_count(Number(handle)));
 		},
 		blockchain_canonical_chain_length: (handle: bigint) => {
 			module.reset();
-			return exp.blockchain_canonical_chain_length(Number(handle));
+			return Number(exp.blockchain_canonical_chain_length(Number(handle)));
 		},
 		blockchain_is_fork_block: (handle: bigint, number: bigint) => {
 			module.reset();
 			return exp.blockchain_is_fork_block(Number(handle), BigInt(number)) !== 0;
 		},
+	};
+}
+
+function createBlockchainExports(module: WasmModule): BlockchainFFIExports {
+	const exp = module.exports as unknown as WasmBlockchainExports;
+	return {
+		...createBlockchainCoreExports(module, exp),
+		...createBlockchainQueryExports(module, exp),
 	};
 }
 

@@ -80,6 +80,16 @@ export function sign(
 	privateKey: PrivateKeyType,
 	options: SignOptions = {},
 ): Secp256k1SignatureType {
+	if (messageHash.length !== 32) {
+		throw new CryptoError(
+			`Message hash must be exactly 32 bytes, got ${messageHash.length}`,
+			{
+				code: "INVALID_HASH_LENGTH",
+				context: { hashLength: messageHash.length, expected: 32 },
+				docsPath: "/crypto/secp256k1/sign#error-handling",
+			},
+		);
+	}
 	if (privateKey.length !== PRIVATE_KEY_SIZE) {
 		throw new InvalidPrivateKeyError("Private key must be 32 bytes", {
 			code: "PRIVATE_KEY_INVALID_LENGTH",
@@ -149,17 +159,25 @@ export function verify(
 			},
 		);
 	}
+	if (messageHash.length !== 32) {
+		throw new CryptoError(
+			`Message hash must be exactly 32 bytes, got ${messageHash.length}`,
+			{
+				code: "INVALID_HASH_LENGTH",
+				context: { hashLength: messageHash.length, expected: 32 },
+				docsPath: "/crypto/secp256k1/verify#error-handling",
+			},
+		);
+	}
 	validateSignatureLengths(signature);
 	if (signature.v !== 27 && signature.v !== 28) {
 		return false;
 	}
-
-	const lib = loadNativeSync();
-	const compactSig = packCompactSig(signature.r, signature.s);
-	if (lib.secp256k1Verify(messageHash, compactSig, publicKey) !== 1) {
+	if (!Secp256k1JS.isValidSignature(signature)) {
 		return false;
 	}
 
+	const lib = loadNativeSync();
 	const recovered = allocateOutput(PUBLIC_KEY_SIZE);
 	const recCode = lib.primitives_secp256k1_recover_pubkey(
 		messageHash,
@@ -202,6 +220,16 @@ export function recoverPublicKey(
 	signature: { r: Uint8Array; s: Uint8Array; v: number },
 	messageHash: HashType,
 ): Secp256k1PublicKeyType {
+	if (messageHash.length !== 32) {
+		throw new CryptoError(
+			`Message hash must be exactly 32 bytes, got ${messageHash.length}`,
+			{
+				code: "INVALID_HASH_LENGTH",
+				context: { hashLength: messageHash.length, expected: 32 },
+				docsPath: "/crypto/secp256k1/recover-public-key#error-handling",
+			},
+		);
+	}
 	validateSignatureLengths(signature);
 	if (
 		signature.v !== 0 &&

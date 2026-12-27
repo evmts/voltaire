@@ -6,8 +6,8 @@ import { fromBytes } from "./fromBytes.js";
  *
  * @see https://voltaire.tevm.sh/primitives/accesslist
  * @since 0.0.0
- * @param {readonly import('../BrandedAccessList.js').Item[] | Uint8Array} value - AccessList items or RLP bytes
- * @returns {import('../BrandedAccessList.js').BrandedAccessList} AccessList
+ * @param {readonly import('./AccessListType.js').Item[] | Uint8Array} value - AccessList items or RLP bytes
+ * @returns {import('./AccessListType.js').BrandedAccessList} AccessList
  * @throws {import('../errors/index.js').InvalidFormatError} If invalid structure
  * @throws {import('../errors/index.js').InvalidLengthError} If invalid address or storage key length
  * @example
