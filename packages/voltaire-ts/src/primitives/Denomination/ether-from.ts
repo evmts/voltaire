@@ -1,5 +1,5 @@
 import type { EtherType as BrandedEther } from "./EtherType.js";
-import { normalizeDecimal } from "./normalizeDecimal.js";
+import { normalizeUnsignedDecimal } from "./normalizeDecimal.js";
 
 /**
  * Create Ether from bigint, number, or string
@@ -21,29 +21,5 @@ import { normalizeDecimal } from "./normalizeDecimal.js";
  * ```
  */
 export function from(value: bigint | number | string): BrandedEther {
-	if (typeof value === "bigint") {
-		if (value < 0n) {
-			throw new Error(`Ether value cannot be negative: ${value}`);
-		}
-		return value.toString() as BrandedEther;
-	}
-	if (typeof value === "number") {
-		if (!Number.isFinite(value)) {
-			throw new Error(`Invalid Ether value: ${value}`);
-		}
-		if (value < 0) {
-			throw new Error(`Ether value cannot be negative: ${value}`);
-		}
-		return normalizeDecimal(value) as BrandedEther;
-	}
-	// string - validate it's a valid number
-	const trimmed = value.trim();
-	if (trimmed === "" || Number.isNaN(Number(trimmed))) {
-		throw new Error(`Invalid Ether value: ${value}`);
-	}
-	const numValue = Number(trimmed);
-	if (numValue < 0) {
-		throw new Error(`Ether value cannot be negative: ${trimmed}`);
-	}
-	return normalizeDecimal(trimmed) as BrandedEther;
+	return normalizeUnsignedDecimal(value, "Ether") as BrandedEther;
 }

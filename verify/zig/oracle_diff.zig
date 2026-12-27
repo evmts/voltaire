@@ -150,7 +150,11 @@ fn handleSigCheck(args: []const []const u8, w: *std.Io.Writer) !void {
     const r = try parseNum(args[0]);
     const s = try parseNum(args[1]);
     const valid = secp.unauditedValidateSignature(r, s);
-    const low_s = Signature.fromSecp256k1(be(r), be(s), null).isCanonical();
+    // SIG_CHECK reports the upper bound independently of validity. Zig's
+    // canonicality check additionally rejects zero. Check both contracts.
+    const low_s = s <= (secp.SECP256K1_N >> 1);
+    const canonical = Signature.fromSecp256k1(be(r), be(s), null).isCanonical();
+    if (canonical != (s != 0 and low_s)) return error.CanonicalMismatch;
     try w.writeAll(if (valid) "1 " else "0 ");
     try w.writeAll(if (low_s) "1" else "0");
 }

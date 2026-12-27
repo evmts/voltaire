@@ -1,4 +1,5 @@
 import type { GweiType as BrandedGwei } from "./GweiType.js";
+import { normalizeUnsignedDecimal } from "./normalizeDecimal.js";
 
 /**
  * Create Gwei from bigint, number, or string
@@ -19,29 +20,5 @@ import type { GweiType as BrandedGwei } from "./GweiType.js";
  * ```
  */
 export function from(value: bigint | number | string): BrandedGwei {
-	if (typeof value === "bigint") {
-		if (value < 0n) {
-			throw new Error(`Gwei value cannot be negative: ${value}`);
-		}
-		return value.toString() as BrandedGwei;
-	}
-	if (typeof value === "number") {
-		if (!Number.isFinite(value)) {
-			throw new Error(`Invalid Gwei value: ${value}`);
-		}
-		if (value < 0) {
-			throw new Error(`Gwei value cannot be negative: ${value}`);
-		}
-		return value.toString() as BrandedGwei;
-	}
-	// string - validate it's a valid number
-	const trimmed = value.trim();
-	if (trimmed === "" || Number.isNaN(Number(trimmed))) {
-		throw new Error(`Invalid Gwei value: ${value}`);
-	}
-	const numValue = Number(trimmed);
-	if (numValue < 0) {
-		throw new Error(`Gwei value cannot be negative: ${trimmed}`);
-	}
-	return trimmed as BrandedGwei;
+	return normalizeUnsignedDecimal(value, "Gwei") as BrandedGwei;
 }
