@@ -53,4 +53,4 @@ const bytes = AccessList.toBytes(list);
 ## See Also
 
 - [fromBytes](./fromBytes.js.md) - Decode from RLP bytes
-- [RLP](../../Rlp/index.mdx) - RLP encoding
+- [RLP](../Rlp/index.mdx) - RLP encoding

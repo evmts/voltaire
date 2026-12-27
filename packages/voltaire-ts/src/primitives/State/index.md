@@ -40,7 +40,7 @@ Creates StorageKey instance from address and slot.
 
 ## Static Constructors
 
-### [StorageKey.from(value)](./BrandedState/from.js.md)
+### [StorageKey.from(value)](./from.mdx)
 
 Loose constructor accepting StorageKeyLike objects.
 
@@ -48,7 +48,7 @@ Loose constructor accepting StorageKeyLike objects.
 from(value: StorageKeyLike): BrandedStorageKey
 ```
 
-### [StorageKey.create(address, slot)](./BrandedState/create.js.md)
+### [StorageKey.create(address, slot)](./create.js)
 
 ```typescript
 create(address: AddressType, slot: bigint): BrandedStorageKey
@@ -57,35 +57,35 @@ Creates StorageKey from address and slot.
 
 ## Static Utilities
 
-### [StorageKey.toString(key)](./BrandedState/toString.js.md)
+### [StorageKey.toString(key)](./to-string.mdx)
 
 ```typescript
 toString(key: BrandedStorageKey): string
 ```
 Returns string representation: `{address_hex}_{slot_hex}` for use as Map key.
 
-### [StorageKey.fromString(str)](./BrandedState/fromString.js.md)
+### [StorageKey.fromString(str)](./from-string.mdx)
 
 ```typescript
 fromString(str: string): BrandedStorageKey | undefined
 ```
 Parses StorageKey from string representation.
 
-### [StorageKey.equals(a, b)](./BrandedState/equals.js.md)
+### [StorageKey.equals(a, b)](./equals.mdx)
 
 ```typescript
 equals(a: BrandedStorageKey, b: BrandedStorageKey): boolean
 ```
 Checks equality between two storage keys.
 
-### [StorageKey.hashCode(key)](./BrandedState/hashCode.js.md)
+### [StorageKey.hashCode(key)](./hashCode.js)
 
 ```typescript
 hashCode(key: BrandedStorageKey): number
 ```
 Computes hash code for use in hash-based collections.
 
-### [StorageKey.is(value)](./BrandedState/is.js.md)
+### [StorageKey.is(value)](./is.mdx)
 
 ```typescript
 is(value: unknown): value is BrandedStorageKey
@@ -94,7 +94,7 @@ Type guard checking if value is BrandedStorageKey.
 
 ## Constants
 
-### [EMPTY_CODE_HASH](./BrandedState/constants.js.md#empty_code_hash)
+### [EMPTY_CODE_HASH](./constants.js)
 
 ```typescript
 const EMPTY_CODE_HASH: HashType
@@ -103,7 +103,7 @@ Value: `0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470`
 
 Hash of empty EVM bytecode. Identifies accounts with no contract code.
 
-### [EMPTY_TRIE_ROOT](./BrandedState/constants.js.md#empty_trie_root)
+### [EMPTY_TRIE_ROOT](./constants.js)
 
 ```typescript
 const EMPTY_TRIE_ROOT: HashType
