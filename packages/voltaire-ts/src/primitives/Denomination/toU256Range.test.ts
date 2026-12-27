@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { Ether } from "./Ether.js";
 import { Ether as BrandedEther } from "./ether-index.js";
 import { Gwei } from "./Gwei.js";
+import { Gwei as BrandedGwei } from "./gwei-index.js";
 import { Wei } from "./Wei.js";
+import { Wei as BrandedWei } from "./wei-index.js";
 
 const MAX_UINT256 = 2n ** 256n - 1n;
 type EtherValue = ReturnType<typeof Ether.from>;
@@ -87,5 +89,48 @@ describe("Gwei.js whole-gwei consistency", () => {
 		expect(Gwei.fromWei(Gwei.toWei(gwei))).toBe(gwei);
 		expect(Gwei.toEther(gwei)).toBe("1.5");
 		expect(Gwei.fromEther(Ether.from("1.5"))).toBe(gwei);
+	});
+});
+
+describe("converted amounts at the Uint256 boundary", () => {
+	it.each([-1n, MAX_UINT256 + 1n])(
+		"rejects %s even after scaling Ether",
+		(amount) => {
+			const wei = Ether.toWei(Ether(`${amount}e-18`));
+			const gwei = Ether.toGwei(Ether(`${amount}e-9`));
+			expect(() => Wei.toU256(wei)).toThrow();
+			expect(() => Gwei.toU256(gwei)).toThrow();
+			expect(() => BrandedWei.toU256(wei)).toThrow();
+			expect(() => Wei.toU256(Wei.fromEther(Ether(`${amount}e-18`)))).toThrow();
+		},
+	);
+
+	it.each([0n, MAX_UINT256])("preserves %s in range", (amount) => {
+		const wei = Ether.toWei(Ether(`${amount}e-18`));
+		expect(Wei.toU256(wei)).toBe(amount);
+		expect(Gwei.toU256(Ether.toGwei(Ether(`${amount}e-9`)))).toBe(amount);
+		expect(BrandedWei.toU256(wei)).toBe(amount);
+		expect(BrandedGwei.toU256(BrandedGwei.fromWei(wei))).toBe(amount);
+	});
+
+	it("checks the Wei value of fractional Gwei after scaling", () => {
+		const overflow = BrandedGwei.fromWei(
+			Ether.toWei(Ether(`${MAX_UINT256 + 1n}e-18`)),
+		);
+		expect(() => BrandedGwei.toU256(overflow)).toThrow();
+	});
+});
+
+describe("decimal denomination constructors", () => {
+	it.each([1e-9, "1e-9", "+1.0E-9"])("converts %s Gwei to one Wei", (value) => {
+		const amount = BrandedGwei.from(value);
+		expect(BrandedGwei.toWei(amount)).toBe(1n);
+		expect(BrandedEther.toGwei(BrandedGwei.toEther(amount))).toBe(
+			"0.000000001",
+		);
+	});
+	it.each(["0x1", "Infinity", "-1e-500", "0b10"])("rejects %s", (value) => {
+		expect(() => BrandedGwei.from(value)).toThrow();
+		expect(() => BrandedEther.from(value)).toThrow();
 	});
 });

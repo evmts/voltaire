@@ -1,3 +1,4 @@
+import { from as uintFrom } from "../Uint/from.js";
 import type { Uint256Type } from "../Uint/Uint256Type.js";
 import type { GweiType as BrandedGwei } from "./GweiType.js";
 import { toWei } from "./gwei-toWei.js";
@@ -11,7 +12,7 @@ import { toWei } from "./gwei-toWei.js";
  * @since 0.0.0
  * @param gwei - Amount in Gwei (string)
  * @returns Uint256 value in Wei
- * @throws {Error} If gwei value has more than 9 decimal places
+ * @throws {Error} If the value has more than 9 decimal places or is outside the Uint256 range
  * @example
  * ```typescript
  * const u256_1 = Gwei.toU256(Gwei.from("5"));   // 5000000000n
@@ -19,5 +20,5 @@ import { toWei } from "./gwei-toWei.js";
  * ```
  */
 export function toU256(gwei: BrandedGwei): Uint256Type {
-	return toWei(gwei) as unknown as Uint256Type;
+	return uintFrom(toWei(gwei));
 }

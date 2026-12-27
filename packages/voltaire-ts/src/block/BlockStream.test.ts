@@ -89,6 +89,37 @@ describe("BlockStream constructor", () => {
 // ============================================================================
 
 describe("BlockStream.backfill", () => {
+	for (const option of ["chunkSize", "minChunkSize"]) {
+		it.each([0, -1, 1.5, Infinity, NaN])(
+			`rejects invalid ${option} %s before requesting a block`,
+			async (size) => {
+				const provider = createMockProvider({});
+				const results = BlockStream({ provider }).backfill({
+					fromBlock: 1n,
+					toBlock: 1n,
+					[option]: size,
+				});
+				await expect(results.next()).rejects.toThrow(RangeError);
+				expect(provider.request).not.toHaveBeenCalled();
+			},
+		);
+	}
+
+	it("accepts a one-block chunk and completes the range", async () => {
+		const provider = createMockProvider({
+			eth_blockNumber: () => "0x1",
+			eth_getBlockByNumber: () => createMockBlock(1),
+		});
+		const results = BlockStream({ provider }).backfill({
+			fromBlock: 1n,
+			toBlock: 1n,
+			chunkSize: 1,
+			minChunkSize: 1,
+		});
+		expect((await results.next()).value?.blocks).toHaveLength(1);
+		expect((await results.next()).done).toBe(true);
+	});
+
 	it("yields blocks in order", async () => {
 		const provider = createMockProvider({
 			eth_blockNumber: () => "0x70", // 112
@@ -284,6 +315,7 @@ describe("BlockStream.watch", () => {
 				signal: controller.signal,
 				pollingInterval: 10,
 			})) {
+				expect(_result.metadata.chainHead).toBe(256n);
 				controller.abort();
 			}
 		} catch (e) {

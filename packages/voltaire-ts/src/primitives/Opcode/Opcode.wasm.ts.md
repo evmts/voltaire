@@ -105,4 +105,4 @@ console.log(status.reason); // "Pure TS optimal - WASM overhead exceeds benefit"
 ## See Also
 
 - [Opcode.js](./Opcode.js.md) - Pure TypeScript implementation
-- [Address.wasm](../Address/Address.wasm.js.md) - WASM implementation pattern (where it makes sense)
+- [Address.wasm](../Address/wasm.mdx) - WASM implementation pattern (where it makes sense)
