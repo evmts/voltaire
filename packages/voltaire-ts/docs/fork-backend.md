@@ -378,6 +378,6 @@ test "ForkBackend with mock RPC" {
 
 ## Related Documentation
 
-- [StateManager](./state-manager.md) - Main state management API
-- [JournaledState](./journaled-state.md) - Dual-cache orchestrator
-- [Milestone 1 Plan](../TEVM_PARITY_PLAN.md) - Overall architecture
+- [StateManager](../../voltaire-zig/src/state-manager/StateManager.zig) - Main state management API
+- [JournaledState](../../voltaire-zig/src/state-manager/JournaledState.zig) - Dual-cache orchestrator
+- [State manager overview](../../voltaire-zig/src/state-manager/README.md)

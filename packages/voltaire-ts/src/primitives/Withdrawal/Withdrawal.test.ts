@@ -38,9 +38,23 @@ describe("Withdrawal", () => {
 				amount: "0x77359400",
 			});
 
+			expect(withdrawal.amount).toBe("2000000000");
+
 			expect(withdrawal.index).toBe(1000000n);
 			expect(withdrawal.validatorIndex).toBe(123456);
 			expect(withdrawal.address.length).toBe(20);
+		});
+
+		it("normalizes hexadecimal Gwei without losing precision", () => {
+			const values = {
+				index: 1n,
+				validatorIndex: 2,
+				address: new Uint8Array(20),
+			};
+			expect(
+				Withdrawal.from({ ...values, amount: "0x20000000000001" }).amount,
+			).toBe("9007199254740993");
+			expect(() => Withdrawal.from({ ...values, amount: "0x" })).toThrow();
 		});
 
 		it("accepts uint64 max index (EIP-4895 compliance)", () => {

@@ -141,7 +141,7 @@ Validate your ABI with Effect Schema to catch shape errors early before wiring i
 
 ```typescript
 import * as S from 'effect/Schema';
-import * as AbiSchema from 'voltaire-effect/primitives/Abi';
+import { Abi as AbiSchema } from 'voltaire-effect/primitives';
 
 const erc20Abi = S.decodeUnknownSync(AbiSchema.fromArray)([
   {
