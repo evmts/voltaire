@@ -139,6 +139,12 @@ async function* runBackfill(provider, fetchBlockReceipts, backfillOptions) {
 	const include = backfillOptions.include ?? "header";
 	let chunkSize = backfillOptions.chunkSize ?? DEFAULT_CHUNK_SIZE;
 	const minChunkSize = backfillOptions.minChunkSize ?? DEFAULT_MIN_CHUNK_SIZE;
+	if (!Number.isSafeInteger(chunkSize) || chunkSize <= 0) {
+		throw new RangeError("chunkSize must be a positive safe integer");
+	}
+	if (!Number.isSafeInteger(minChunkSize) || minChunkSize <= 0) {
+		throw new RangeError("minChunkSize must be a positive safe integer");
+	}
 	const maxChunkSize = chunkSize * 2;
 	let successStreak = 0;
 	let currentFrom = fromBlock;
@@ -251,15 +257,15 @@ async function* runWatch(provider, fetchBlockReceipts, watchOptions) {
 			),
 	};
 
-	const startBlock =
-		watchOptions?.fromBlock ?? (await getCurrentBlockNumber(provider, signal));
+	const chainHead = await getCurrentBlockNumber(provider, signal);
+	const startBlock = watchOptions?.fromBlock ?? chainHead;
 	const initialBlock = await fetchOne(startBlock);
 	state.unfinalizedBlocks.push(toLightBlock(initialBlock));
 
 	yield/** @type {import('./BlockStreamType.js').BlocksEvent<TInclude>} */ ({
 		type: "blocks",
 		blocks: [initialBlock],
-		metadata: { chainHead: startBlock },
+		metadata: { chainHead },
 	});
 
 	while (true) {

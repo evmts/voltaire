@@ -56,7 +56,7 @@ async function fetchBlockNumber(provider) {
 /**
  * @template T
  * @param {() => Promise<T>} read
- * @param {WatchConfirmedOptions} opts
+ * @param {WatchPendingOptions} opts
  * @returns {Promise<T | undefined>}
  */
 async function retryRead(read, { signal, retry = {} }) {
@@ -234,17 +234,20 @@ function pruneSeenHashes(seenHashes) {
  * @param {any} provider
  * @param {Set<string>} seenHashes
  * @param {import('./matchesFilter.js').NormalizedTransactionFilter | undefined} normFilter
+ * @param {WatchPendingOptions} opts
  * @returns {AsyncGenerator<PendingTransactionEvent>}
  */
-async function* pollPendingTick(provider, seenHashes, normFilter) {
-	const pendingTxs = /** @type {any[]} */ (
-		await provider
-			.request({ method: "eth_pendingTransactions" })
-			.catch(() => [])
+async function* pollPendingTick(provider, seenHashes, normFilter, opts) {
+	const pendingTxs = await retryRead(
+		() => provider.request({ method: "eth_pendingTransactions" }),
+		opts,
 	);
-	const chainHead = await fetchBlockNumber(provider);
+	if (opts.signal?.aborted) return;
+	const chainHead = await retryRead(() => fetchBlockNumber(provider), opts);
+	if (chainHead === undefined) return;
 
 	for (const tx of pendingTxs || []) {
+		if (opts.signal?.aborted) return;
 		if (!tx?.hash || seenHashes.has(tx.hash)) continue;
 		seenHashes.add(tx.hash);
 		const parsed = parsePendingTransaction(tx);
@@ -270,11 +273,8 @@ async function* runWatchPending(provider, opts) {
 	const seenHashes = new Set();
 
 	while (!signal?.aborted) {
-		try {
-			yield* pollPendingTick(provider, seenHashes, normFilter);
-		} catch {
-			// Continue polling on transient RPC errors
-		}
+		yield* pollPendingTick(provider, seenHashes, normFilter, opts);
+		if (signal?.aborted) return;
 		await sleepQuiet(pollingInterval, signal);
 	}
 }
@@ -365,6 +365,9 @@ async function pollTrackedTx(provider, hashHex, confirmations, lastState) {
 		};
 	}
 
+	if (tx.hash?.toLowerCase() !== hashHex.toLowerCase()) {
+		return { done: false, nextState: lastState, chainHead };
+	}
 	if (tx.blockNumber) {
 		const confirms = chainHead - BigInt(tx.blockNumber) + 1n;
 		if (confirms >= BigInt(confirmations)) {
@@ -373,8 +376,9 @@ async function pollTrackedTx(provider, hashHex, confirmations, lastState) {
 				params: [hashHex],
 			});
 			if (
-				rawReceipt &&
-				(!tx.blockHash || rawReceipt.blockHash === tx.blockHash)
+				rawReceipt?.transactionHash?.toLowerCase() === hashHex.toLowerCase() &&
+				(!tx.blockHash ||
+					rawReceipt.blockHash?.toLowerCase() === tx.blockHash.toLowerCase())
 			) {
 				return {
 					done: true,
@@ -403,6 +407,25 @@ async function pollTrackedTx(provider, hashHex, confirmations, lastState) {
 }
 
 /**
+ * @param {any} provider
+ * @param {string} hashHex
+ * @param {bigint} lastKnownHead
+ * @param {AbortSignal | undefined} signal
+ * @returns {AsyncGenerator<TransactionStreamEvent>}
+ */
+async function* emitTimeout(provider, hashHex, lastKnownHead, signal) {
+	// The provider may be offline, so retain the last observed head.
+	const chainHead = await fetchBlockNumber(provider).catch(() => lastKnownHead);
+	if (signal?.aborted) return;
+	yield/** @type {import('./TransactionStreamType.js').DroppedTransactionEvent} */ ({
+		type: "dropped",
+		hash: hexToBytes(hashHex),
+		reason: "timeout",
+		metadata: { chainHead, timestamp: Date.now() },
+	});
+}
+
+/**
  * Track a specific transaction across pending -> confirmed / dropped / timeout.
  * @param {any} provider
  * @param {Uint8Array | string} txHash
@@ -424,35 +447,23 @@ async function* runTrack(provider, txHash, opts) {
 
 	while (!signal?.aborted) {
 		if (Date.now() - startTime > timeout) {
-			let chainHead = lastKnownHead;
-			try {
-				chainHead = await fetchBlockNumber(provider);
-			} catch {
-				// Offline RPC on timeout: use last observed chain head instead of crashing
-			}
-			yield/** @type {import('./TransactionStreamType.js').DroppedTransactionEvent} */ ({
-				type: "dropped",
-				hash: hexToBytes(hashHex),
-				reason: "timeout",
-				metadata: { chainHead, timestamp: Date.now() },
-			});
+			yield* emitTimeout(provider, hashHex, lastKnownHead, signal);
 			return;
 		}
 
-		try {
-			const step = await pollTrackedTx(
-				provider,
-				hashHex,
-				confirmations,
-				lastState,
-			);
-			lastKnownHead = step.chainHead;
-			lastState = step.nextState;
-			if (step.event) yield step.event;
-			if (step.done) return;
-		} catch {
-			// Continue polling on transient RPC errors
-		}
+		// A transient RPC error leaves the previous state in place until the next poll.
+		/** @type {Awaited<ReturnType<typeof pollTrackedTx>> | undefined} */
+		const step = await pollTrackedTx(
+			provider,
+			hashHex,
+			confirmations,
+			lastState,
+		).catch(() => undefined);
+		if (signal?.aborted) return;
+		lastKnownHead = step?.chainHead ?? lastKnownHead;
+		lastState = step?.nextState ?? lastState;
+		if (step?.event) yield step.event;
+		if (step?.done) return;
 
 		await sleepQuiet(pollingInterval, signal);
 	}
