@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { InvalidLengthError } from "../errors/index.js";
+import { fromHex } from "./fromHex.js";
 import { isValidHex } from "./isValidHex.js";
 describe("isValidHex", () => {
     describe("valid hex", () => {
@@ -44,11 +46,10 @@ describe("isValidHex", () => {
         it("returns false for only 0x", () => {
             expect(isValidHex("0x")).toBe(false);
         });
-        it("returns false for 63 chars", () => {
-            expect(isValidHex("0x123456789abcdef123456789abcdef123456789abcdef123456789abcdef12")).toBe(false);
-        });
-        it("returns false for 65 chars", () => {
-            expect(isValidHex("0x123456789abcdef123456789abcdef123456789abcdef123456789abcdef123")).toBe(false);
+        it.each([62, 63, 65])("rejects %i hex digits", (length) => {
+            const hex = `0x${"a".repeat(length)}`;
+            expect(isValidHex(hex)).toBe(false);
+            expect(() => fromHex(hex)).toThrow(InvalidLengthError);
         });
     });
     describe("invalid characters", () => {
@@ -78,11 +79,11 @@ describe("isValidHex", () => {
         });
     });
     describe("validation before parsing", () => {
-        it("can be used before fromHex", () => {
-            const hex = "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
-            if (isValidHex(hex)) {
-                expect(true).toBe(true);
-            }
+        it.each(["0x", ""])('validates and parses a hash with prefix "%s"', (prefix) => {
+            const digits = "000102030405060708090a0B0c0D0e0F101112131415161718191a1B1c1D1e1F";
+            const hex = prefix + digits;
+            expect(isValidHex(hex)).toBe(true);
+            expect(fromHex(hex)).toEqual(Uint8Array.from({ length: 32 }, (_, i) => i));
         });
         it("prevents invalid input", () => {
             const hex = "0x1234";
