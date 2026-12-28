@@ -6,11 +6,12 @@ import { fromNumber } from "./fromNumber.js";
 /**
  * Create Address from various input types (universal constructor)
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param {number | bigint | string | Uint8Array | number[]} value - Number, bigint, hex string, Uint8Array, or number array
  * @returns {import('./AddressType.js').AddressType} Address
- * @throws {InvalidValueError} If value type is unsupported or invalid
- * @throws {InvalidHexFormatError} If hex string is invalid
- * @throws {InvalidAddressLengthError} If bytes length is not 20
+ * @throws {InvalidValueError} If value type is unsupported, or a number is negative or not an integer
+ * @throws {InvalidHexFormatError} If a string is not a 0x-prefixed 20-byte hex string
+ * @throws {InvalidAddressLengthError} If a Uint8Array or number array does not have 20 bytes
  *
  * @example
  * ```typescript

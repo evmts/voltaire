@@ -9,11 +9,13 @@ import { isValid } from "./isValid.js";
 /**
  * Assert that value is a valid address, optionally with strict checksum validation
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param {string | Uint8Array} value - Value to validate
  * @param {{ strict?: boolean, keccak256?: (data: Uint8Array) => Uint8Array }} [options] - Options
  * @returns {import('./AddressType.js').AddressType} The validated address as bytes
  * @throws {InvalidAddressError} If address format is invalid
- * @throws {InvalidChecksumError} If strict mode and checksum is invalid
+ * @throws {InvalidValueError} If strict mode, value is a mixed-case string, and keccak256 is missing
+ * @throws {InvalidChecksumError} If strict mode and the checksum of a mixed-case string is invalid
  *
  * @example
  * ```typescript
@@ -21,10 +23,8 @@ import { isValid } from "./isValid.js";
  * Address.assert("0x742d35Cc6634C0532925a3b844Bc9e7595f251e3");
  *
  * // Strict validation (requires valid checksum for mixed-case)
- * Address.assert("0x742d35Cc6634C0532925a3b844Bc9e7595f251e3", {
- *   strict: true,
- *   keccak256: hash
- * });
+ * // Address.assert supplies keccak256
+ * Address.assert("0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", { strict: true });
  *
  * // All lowercase/uppercase passes strict mode
  * Address.assert("0x742d35cc6634c0532925a3b844bc9e7595f251e3", { strict: true });
@@ -110,8 +110,21 @@ export function assert(value, options = {}) {
 /**
  * Factory: Create assert function with keccak256 injected
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param {{ keccak256: (data: Uint8Array) => Uint8Array }} deps - Crypto dependencies
- * @returns {(value: string | Uint8Array, options?: { strict?: boolean }) => import('./AddressType.js').AddressType}
+ * @returns {(value: string | Uint8Array, options?: { strict?: boolean }) => import('./AddressType.js').AddressType} Function that validates an address and returns its bytes
+ * @throws {InvalidAddressError} If the returned function receives an invalid address format
+ * @throws {InvalidValueError} If keccak256 is missing and the returned function checks a mixed-case string in strict mode
+ * @throws {InvalidChecksumError} If the returned function runs in strict mode and the checksum of a mixed-case string is invalid
+ *
+ * @example
+ * ```typescript
+ * import { Assert } from '@tevm/voltaire/Address/functional'
+ * import { hash as keccak256 } from '@tevm/voltaire/Keccak256'
+ *
+ * const assert = Assert({ keccak256 })
+ * const addr = assert("0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", { strict: true })
+ * ```
  */
 export function Assert({ keccak256 }) {
 	return (value, options = {}) => assert(value, { ...options, keccak256 });

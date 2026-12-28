@@ -1,8 +1,10 @@
 /**
  * Convert Signature to raw bytes (without metadata)
  *
+ * @see https://voltaire.tevm.sh/primitives/signature for Signature documentation
  * @param {import('./SignatureType.js').SignatureType} signature - Signature to convert
  * @returns {Uint8Array} Raw signature bytes
+ * @throws {never}
  *
  * @example
  * ```typescript

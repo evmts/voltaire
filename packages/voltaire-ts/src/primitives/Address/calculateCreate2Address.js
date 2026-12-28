@@ -3,9 +3,25 @@ import { InvalidLengthError } from "../errors/ValidationError.js";
 /**
  * Factory function to create calculateCreate2Address with injected keccak256 dependency
  *
+ * @see https://voltaire.tevm.sh/primitives/address/calculate-create2-address for CREATE2 address documentation
  * @param {Object} deps - Dependencies
  * @param {(data: Uint8Array) => Uint8Array} deps.keccak256 - Keccak256 hash function
- * @returns {(address: import('./AddressType.js').AddressType, salt: import('../Hash/HashType.js').HashType, initCode: import('../Bytecode/BytecodeType.js').BrandedBytecode) => import('./AddressType.js').AddressType}
+ * @returns {(address: import('./AddressType.js').AddressType, salt: import('../Hash/HashType.js').HashType, initCode: import('../Bytecode/BytecodeType.js').BrandedBytecode) => import('./AddressType.js').AddressType} Function that calculates a CREATE2 contract address
+ * @throws {InvalidLengthError} If the returned function receives a salt that is not exactly 32 bytes
+ *
+ * @example
+ * ```typescript
+ * import { CalculateCreate2Address, from } from '@tevm/voltaire/Address/functional'
+ * import * as Bytecode from '@tevm/voltaire/Bytecode'
+ * import * as Hash from '@tevm/voltaire/Hash'
+ * import { hash as keccak256 } from '@tevm/voltaire/Keccak256'
+ *
+ * const calculateCreate2Address = CalculateCreate2Address({ keccak256 })
+ * const deployer = from("0x742d35Cc6634C0532925a3b844Bc9e7595f251e3")
+ * const salt = Hash.from(new Uint8Array(32))
+ * const initCode = Bytecode.from("0x6001")
+ * const contractAddr = calculateCreate2Address(deployer, salt, initCode)
+ * ```
  */
 export function CalculateCreate2Address({ keccak256 }) {
 	/**
@@ -26,7 +42,7 @@ export function CalculateCreate2Address({ keccak256 }) {
 	 * import * as Bytecode from './primitives/Bytecode/index.js';
 	 *
 	 * const calculateCreate2Address = CalculateCreate2Address({ keccak256: hash });
-	 * const salt = Hash.from(245n);
+	 * const salt = Hash.from(new Uint8Array(32));
 	 * const initCode = Bytecode.from("0x6080...");
 	 * const contractAddr = calculateCreate2Address(
 	 *   deployerAddr,

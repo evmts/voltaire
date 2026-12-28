@@ -7,8 +7,10 @@ import { isCanonical } from "./isCanonical.js";
 /**
  * Normalize ECDSA signature to canonical form (s = n - s if s > n/2)
  *
+ * @see https://voltaire.tevm.sh/primitives/signature for Signature documentation
  * @param {import('./SignatureType.js').SignatureType} signature - Signature to normalize
  * @returns {import('./SignatureType.js').SignatureType} Normalized signature
+ * @throws {never}
  *
  * @example
  * ```typescript

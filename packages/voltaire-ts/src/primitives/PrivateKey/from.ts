@@ -12,6 +12,7 @@ const HEX_REGEX = /^[0-9a-fA-F]+$/;
 /**
  * Create PrivateKey from hex string
  *
+ * @see https://voltaire.tevm.sh/primitives/private-key for PrivateKey documentation
  * @param hex - Hex string (32 bytes)
  * @returns Private key
  * @throws {InvalidFormatError} If hex string format is invalid

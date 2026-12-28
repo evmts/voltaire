@@ -6,8 +6,10 @@ import { COMPONENT_SIZE } from "./constants.js";
  * For secp256k1 and p256, a signature is canonical if s <= curve_order / 2
  * This prevents signature malleability.
  *
+ * @see https://voltaire.tevm.sh/primitives/signature for Signature documentation
  * @param {import('./SignatureType.js').SignatureType} signature - Signature to check
  * @returns {boolean} True if signature is canonical or Ed25519
+ * @throws {never}
  *
  * @example
  * ```typescript

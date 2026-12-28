@@ -10,6 +10,17 @@ import { RlpEncodingError } from "./errors.js";
  * Encode bytes as RLP
  * @param data - Data to encode
  * @returns RLP-encoded bytes
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
+ * @throws {Error} If WASM memory cannot grow to fit the data or the WASM call fails
+ * @see https://voltaire.tevm.sh/primitives/rlp for RLP documentation
+ * @example
+ * ```javascript
+ * import { encodeBytes } from './primitives/Rlp/Rlp.wasm.js';
+ * import { loadWasm } from './wasm-loader/loader.js';
+ * await loadWasm();
+ * const encoded = encodeBytes(new TextEncoder().encode('dog'));
+ * // Uint8Array [0x83, 0x64, 0x6f, 0x67]
+ * ```
  */
 export function encodeBytes(data: Uint8Array): Uint8Array {
 	const input = new Uint8Array(data);
@@ -21,6 +32,18 @@ export function encodeBytes(data: Uint8Array): Uint8Array {
  * @param value - 32-byte big-endian u256 value
  * @returns RLP-encoded bytes
  * @throws {RlpEncodingError} If value is not exactly 32 bytes
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
+ * @throws {Error} If the WASM call fails
+ * @see https://voltaire.tevm.sh/primitives/rlp for RLP documentation
+ * @example
+ * ```javascript
+ * import { encodeUint } from './primitives/Rlp/Rlp.wasm.js';
+ * import { loadWasm } from './wasm-loader/loader.js';
+ * await loadWasm();
+ * const value = new Uint8Array(32);
+ * value[30] = 0x04; // 1024 as a big-endian u256
+ * const encoded = encodeUint(value); // Uint8Array [0x82, 0x04, 0x00]
+ * ```
  */
 export function encodeUint(value: Uint8Array): Uint8Array {
 	const input = new Uint8Array(value);
@@ -35,8 +58,22 @@ export function encodeUint(value: Uint8Array): Uint8Array {
 
 /**
  * Encode unsigned integer from bigint
- * @param value - BigInt value
+ *
+ * Does not check the range of `value`. A negative value or a value of 2^256 or
+ * more gives a wrong encoding instead of an error.
+ *
+ * @param value - BigInt value from 0 to 2^256 - 1
  * @returns RLP-encoded bytes
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
+ * @throws {Error} If the WASM call fails
+ * @see https://voltaire.tevm.sh/primitives/rlp for RLP documentation
+ * @example
+ * ```javascript
+ * import { encodeUintFromBigInt } from './primitives/Rlp/Rlp.wasm.js';
+ * import { loadWasm } from './wasm-loader/loader.js';
+ * await loadWasm();
+ * const encoded = encodeUintFromBigInt(1024n); // Uint8Array [0x82, 0x04, 0x00]
+ * ```
  */
 export function encodeUintFromBigInt(value: bigint): Uint8Array {
 	// Convert bigint to 32-byte big-endian buffer
@@ -52,6 +89,16 @@ export function encodeUintFromBigInt(value: bigint): Uint8Array {
  * Convert RLP bytes to hex string
  * @param rlpData - RLP-encoded data
  * @returns Hex string with 0x prefix
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
+ * @throws {Error} If WASM memory cannot grow to fit the data or the WASM call fails
+ * @see https://voltaire.tevm.sh/primitives/rlp for RLP documentation
+ * @example
+ * ```javascript
+ * import { toHex } from './primitives/Rlp/Rlp.wasm.js';
+ * import { loadWasm } from './wasm-loader/loader.js';
+ * await loadWasm();
+ * const hex = toHex(new Uint8Array([0x83, 0x64, 0x6f, 0x67])); // "0x83646f67"
+ * ```
  */
 export function toHex(rlpData: Uint8Array): string {
 	const input = new Uint8Array(rlpData);
@@ -60,8 +107,19 @@ export function toHex(rlpData: Uint8Array): string {
 
 /**
  * Convert hex string to RLP bytes
- * @param hex - Hex string (with or without 0x prefix)
+ * @param hex - Hex string with 0x prefix
  * @returns RLP bytes
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
+ * @throws {Error} If the WASM module rejects hex, for example when the 0x prefix is missing
+ * @throws {Error} If WASM memory cannot grow to fit the string
+ * @see https://voltaire.tevm.sh/primitives/rlp for RLP documentation
+ * @example
+ * ```javascript
+ * import { fromHex } from './primitives/Rlp/Rlp.wasm.js';
+ * import { loadWasm } from './wasm-loader/loader.js';
+ * await loadWasm();
+ * const rlp = fromHex('0x83646f67'); // Uint8Array [0x83, 0x64, 0x6f, 0x67]
+ * ```
  */
 export function fromHex(hex: string): Uint8Array {
 	return loader.rlpFromHex(hex);

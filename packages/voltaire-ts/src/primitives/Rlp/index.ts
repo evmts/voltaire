@@ -10,10 +10,14 @@ type RlpInput = Uint8Array | BrandedRlp | BrandedRlp[];
 
 /**
  * Creates an RLP data structure from various inputs
+ *
+ * @see https://voltaire.tevm.sh/primitives/rlp for RLP documentation
  * @param value - Uint8Array, BrandedRlp, or array to convert
  * @returns BrandedRlp data structure
+ * @throws {RlpEncodingError} When value is not a Uint8Array, BrandedRlp, or array
  * @example
  * ```typescript
+ * import { Rlp } from './primitives/Rlp/index.js';
  * const data = Rlp(new Uint8Array([1, 2, 3]))
  * ```
  */

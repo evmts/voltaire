@@ -5,8 +5,10 @@ import type { PrivateKeyType } from "./PrivateKeyType.js";
 /**
  * Derive public key from private key
  *
+ * @see https://voltaire.tevm.sh/primitives/private-key for PrivateKey documentation
  * @param this - Private key
  * @returns Public key (uncompressed 64 bytes)
+ * @throws {Error} If the private key is not 32 bytes or is out of range [1, n-1]
  *
  * @example
  * ```typescript

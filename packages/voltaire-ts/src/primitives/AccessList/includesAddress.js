@@ -16,15 +16,17 @@ function addressEquals(a, b) {
 /**
  * Check if address is in access list (EIP-2930)
  *
+ * @see https://voltaire.tevm.sh/primitives/accesslist for AccessList documentation
  * @param {import('./AccessListType.js').BrandedAccessList} list - Access list to search
  * @param {import('../Address/AddressType.js').AddressType} address - Address to find
  * @returns {boolean} true if address is in access list
+ * @throws {never}
  *
  * @example
  * ```typescript
- * const list = AccessList([{ address, storageKeys: [] }]);
- * const hasAddress = AccessList.includesAddress(list, address); // Static call
- * const hasAddress2 = list.includesAddress(address); // Instance call
+ * import { AccessList } from './primitives/AccessList/index.js';
+ * const list = AccessList.from([{ address, storageKeys: [] }]);
+ * const hasAddress = AccessList.includesAddress(list, address); // true
  * ```
  */
 export function includesAddress(list, address) {
