@@ -27,6 +27,12 @@ describe("Keystore hex decoding", () => {
  */
 const DEFAULT_KDF_TIMEOUT = 120_000;
 
+/** Change a hex string. Overwriting a digit with a constant can leave it as it was. */
+function flipLastDigit(hex: string): string {
+	const last = Number.parseInt(hex.slice(-1), 16);
+	return hex.slice(0, -1) + (last ^ 1).toString(16);
+}
+
 describe("Keystore", () => {
 	describe("encrypt / decrypt", () => {
 		it(
@@ -544,7 +550,7 @@ describe("Keystore", () => {
 			});
 
 			// Corrupt ciphertext
-			keystore.crypto.ciphertext = `${keystore.crypto.ciphertext.slice(0, -2)}ff`;
+			keystore.crypto.ciphertext = flipLastDigit(keystore.crypto.ciphertext);
 
 			try {
 				Keystore.decrypt(keystore, "password");
@@ -565,7 +571,7 @@ describe("Keystore", () => {
 			});
 
 			// Corrupt MAC
-			keystore.crypto.mac = `${keystore.crypto.mac.slice(0, -2)}ff`;
+			keystore.crypto.mac = flipLastDigit(keystore.crypto.mac);
 
 			try {
 				Keystore.decrypt(keystore, "password");
