@@ -4,7 +4,7 @@ description: Submit, query, and track Ethereum transactions via JSON-RPC
 ---
 
 <Warning>
-TypeScript-first: In Zig, build JSON-RPC payloads with `std.json` and POST via `std.http.Client`. For sending transactions, sign separately and use `eth_sendRawTransaction`.
+TypeScript-first: In Zig, call `request` on a client from the `provider` module with the method name and parameters. For sending transactions, sign separately and use `eth_sendRawTransaction`.
 </Warning>
 
 
