@@ -15,12 +15,12 @@ const cache = new WeakMap();
  * selector. The cached hash is copied, so callers may mutate what they receive.
  *
  * @internal
- * @template {(deps: { keccak256String: (str: string) => import('../Hash/HashType.js').HashType }) => (item: any) => Uint8Array} Factory
+ * @template {(deps: { keccak256String: (str: string) => import('../Hash/HashType.js').HashType }) => (item: object) => Uint8Array} Factory
  * @param {Factory} GetSelector - Function or event selector factory
  * @returns {ReturnType<Factory>} getSelector with the factory's own signature
  */
 export function withSelectorCache(GetSelector) {
-	/** @param {any} item */
+	/** @param {object} item */
 	const getSelector = (item) =>
 		GetSelector({
 			keccak256String: (signature) => {
