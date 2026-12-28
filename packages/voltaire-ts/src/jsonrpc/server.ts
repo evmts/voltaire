@@ -28,17 +28,33 @@ class PayloadTooLargeError extends Error {
 	}
 }
 
+const internalError = {
+	code: JsonRpcErrorCode.INTERNAL_ERROR,
+	message: "Internal error",
+};
+
 // Encode once per reply so a bad handler value cannot invalidate its batch.
 function encodeResponse(response: JsonRpcResponse): string {
 	try {
-		return JSON.stringify(response);
-	} catch {
 		return JSON.stringify(
-			createErrorResponse(response.id, {
-				code: JsonRpcErrorCode.INTERNAL_ERROR,
-				message: "Internal error",
-			}),
+			response,
+			function (this: unknown, key, value: unknown) {
+				// The replacer sees the value after toJSON. Optional nested properties
+				// can be omitted, but a successful reply must have its own result.
+				if (
+					this === response &&
+					key === "result" &&
+					(value === undefined ||
+						typeof value === "function" ||
+						typeof value === "symbol")
+				) {
+					throw new TypeError("Missing JSON-RPC result");
+				}
+				return value;
+			},
 		);
+	} catch {
+		return JSON.stringify(createErrorResponse(response.id, internalError));
 	}
 }
 
@@ -260,7 +276,12 @@ async function handleSingleRequest(
 		return createSuccessResponse(request.id ?? null, result);
 	} catch (error) {
 		if (isNotification) return null;
-		return createErrorResponse(request.id ?? null, toJsonRpcError(error));
+		// A handler may throw an object whose properties are themselves getters.
+		try {
+			return createErrorResponse(request.id ?? null, toJsonRpcError(error));
+		} catch {
+			return createErrorResponse(request.id ?? null, internalError);
+		}
 	}
 }
 

@@ -158,6 +158,17 @@ describe("createJsonRpcServer", () => {
 		const { url } = await startServer({
 			async handle(method) {
 				if (method === "cycle") return cyclic;
+				if (method === "empty") return undefined;
+				if (method === "omitted") return { toJSON: () => undefined };
+				if (method === "lazy") {
+					throw {
+						code: -32000,
+						message: "failure",
+						get data() {
+							throw new Error("cannot read data");
+						},
+					};
+				}
 				if (method === "fail") {
 					throw { code: -32000, message: "failure", data: cyclic };
 				}
@@ -188,9 +199,19 @@ describe("createJsonRpcServer", () => {
 				cycle,
 				valid,
 				{ jsonrpc: "2.0", id: 0, method: "fail" },
+				{ jsonrpc: "2.0", id: 2, method: "lazy" },
+				{ jsonrpc: "2.0", id: 3, method: "empty" },
+				{ jsonrpc: "2.0", id: 4, method: "omitted" },
 				{ jsonrpc: "2.0", method: "cycle" },
 			]),
-		).toEqual([failure, success, { jsonrpc: "2.0", id: 0, error }]);
+		).toEqual([
+			failure,
+			success,
+			{ jsonrpc: "2.0", id: 0, error },
+			{ jsonrpc: "2.0", id: 2, error },
+			{ jsonrpc: "2.0", id: 3, error },
+			{ jsonrpc: "2.0", id: 4, error },
+		]);
 		expect(await send(valid)).toEqual(success);
 	});
 
