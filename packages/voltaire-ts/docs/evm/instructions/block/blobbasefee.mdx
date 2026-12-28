@@ -3,9 +3,9 @@ title: "BLOBBASEFEE (0x4A)"
 description: "Get the current blob base fee for EIP-4844 blob transactions"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -65,32 +65,31 @@ Formula: blob_base_fee = fake_exponential(
 ### Basic Usage
 
 ```typescript
-import { blobbasefee } from '@tevm/voltaire/evm/block';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { handler_0x4a_BLOBBASEFEE } from '@tevm/voltaire/evm/block';
+import { Frame } from '@tevm/voltaire/evm/Frame';
+import { CANCUN } from '@tevm/voltaire/Hardfork';
 
-const frame = createFrame({
+const frame = Frame({
   stack: [],
-  hardfork: 'CANCUN',
-  blockContext: {
-    blob_base_fee: 1n // Minimum 1 wei
-  }
+  hardfork: CANCUN
 });
+frame.blobBaseFee = 1n; // Minimum 1 wei
 
-const err = blobbasefee(frame);
+const err = handler_0x4a_BLOBBASEFEE(frame);
 console.log(frame.stack); // [1n]
-console.log(frame.gasRemaining); // Original - 2
+console.log(frame.gasRemaining); // 999998n (2 gas)
 ```
 
 ### Pre-Cancun Error
 
 ```typescript
-// Before Cancun hardfork
-const preCancunFrame = createFrame({
-  hardfork: 'SHANGHAI',
-  blockContext: { blob_base_fee: 1n }
-});
+import { SHANGHAI } from '@tevm/voltaire/Hardfork';
 
-const err = blobbasefee(preCancunFrame);
+// Before Cancun hardfork
+const preCancunFrame = Frame({ hardfork: SHANGHAI });
+preCancunFrame.blobBaseFee = 1n;
+
+const err = handler_0x4a_BLOBBASEFEE(preCancunFrame);
 console.log(err); // { type: "InvalidOpcode" }
 ```
 
@@ -98,34 +97,35 @@ console.log(err); // { type: "InvalidOpcode" }
 
 ```typescript
 // Calculate cost for blob transaction
-blobbasefee(frame);
-const blobBaseFee = frame.stack[0];
-
 const BLOB_GAS_PER_BLOB = 131_072n; // Fixed per blob
 const numBlobs = 3n;
 
-const totalBlobGas = BLOB_GAS_PER_BLOB * numBlobs;
-const blobCost = blobBaseFee * totalBlobGas;
+const frame = Frame();
+frame.blobBaseFee = 1n;
 
-console.log(`Cost for ${numBlobs} blobs: ${blobCost} wei`);
+handler_0x4a_BLOBBASEFEE(frame);
+const blobBaseFee = frame.stack[0];
+
+console.log(blobBaseFee * BLOB_GAS_PER_BLOB * numBlobs); // 393216n (wei for 3 blobs)
 ```
 
 ### Blob Fee Market Analysis
 
 ```typescript
-// Compare blob fee to execution gas fee
-blobbasefee(frame);
-const blobFee = frame.stack[0];
+// Compare the cost of 128 KiB as a blob and as calldata
+import { handler_0x48_BASEFEE } from '@tevm/voltaire/evm/block';
 
-basefee(frame);
-const executionFee = frame.stack[0];
+const frame = Frame();
+frame.blobBaseFee = 1_000_000_000n; // 1 gwei
+frame.blockBaseFee = 1_000_000_000n; // 1 gwei
 
-const blobCostPerKB = (blobFee * 131_072n) / 128n; // Per KB
-const executionCostPerKB = executionFee * 256n; // ~256 gas/KB calldata
+handler_0x4a_BLOBBASEFEE(frame);
+handler_0x48_BASEFEE(frame);
+const [blobFee, executionFee] = frame.stack;
 
-console.log(`Blob data: ${blobCostPerKB} wei/KB`);
-console.log(`Calldata: ${executionCostPerKB} wei/KB`);
-// Blobs are dramatically cheaper for data availability
+const blobCost = blobFee * 131_072n; // 1 blob gas per byte
+const calldataCost = executionFee * 131_072n * 16n; // 16 gas per nonzero byte
+console.log(calldataCost / blobCost); // 16n (times the blob cost at equal fees)
 ```
 
 ## Gas Cost
@@ -392,22 +392,19 @@ function fake_exponential(
  * BLOBBASEFEE opcode (0x4A) - Get blob base fee
  * Available: Cancun+ (EIP-7516)
  */
-export function blobbasefee(frame: FrameType): EvmError | null {
-  // Check hardfork availability
-  if (frame.evm.hardfork.isBefore('CANCUN')) {
+export function handler_0x4a_BLOBBASEFEE(frame: FrameType): EvmError | null {
+  if (frame.hardfork && !isAtLeast(frame.hardfork, CANCUN)) {
     return { type: "InvalidOpcode" };
   }
+  const gasErr = consumeGas(frame, QuickStep);
+  if (gasErr) return gasErr;
 
-  // Consume gas (GasQuickStep = 2)
-  frame.gasRemaining -= 2n;
-  if (frame.gasRemaining < 0n) {
-    frame.gasRemaining = 0n;
-    return { type: "OutOfGas" };
-  }
+  // Use block context blob base fee (EIP-7516, Cancun+)
+  // Defaults to 1 wei minimum per EIP-4844
+  const blobBaseFee = frame.blobBaseFee ?? 1n;
 
-  // Push blob base fee to stack
-  if (frame.stack.length >= 1024) return { type: "StackOverflow" };
-  frame.stack.push(frame.evm.blockContext.blob_base_fee);
+  const pushErr = pushStack(frame, blobBaseFee);
+  if (pushErr) return pushErr;
 
   frame.pc += 1;
   return null;
@@ -421,52 +418,52 @@ export function blobbasefee(frame: FrameType): EvmError | null {
 ### Pre-Cancun Execution
 
 ```typescript
-// Before Cancun: InvalidOpcode
-const frame = createFrame({
-  hardfork: 'SHANGHAI',
-  blockContext: { blob_base_fee: 1n }
-});
+import { SHANGHAI } from '@tevm/voltaire/Hardfork';
 
-const err = blobbasefee(frame);
+// Before Cancun: InvalidOpcode
+const frame = Frame({ hardfork: SHANGHAI });
+frame.blobBaseFee = 1n;
+
+const err = handler_0x4a_BLOBBASEFEE(frame);
 console.log(err); // { type: "InvalidOpcode" }
 ```
 
 ### Minimum Fee (1 wei)
 
 ```typescript
-// No blob congestion
-const frame = createFrame({
-  hardfork: 'CANCUN',
-  blockContext: { blob_base_fee: 1n }
-});
+import { CANCUN } from '@tevm/voltaire/Hardfork';
 
-blobbasefee(frame);
+// No blob congestion
+const frame = Frame({ hardfork: CANCUN });
+frame.blobBaseFee = 1n;
+
+handler_0x4a_BLOBBASEFEE(frame);
 console.log(frame.stack); // [1n]
 ```
 
 ### High Congestion
 
 ```typescript
-// Extreme blob demand
-const frame = createFrame({
-  hardfork: 'CANCUN',
-  blockContext: { blob_base_fee: 1_000_000_000n } // 1 gwei
-});
+import { CANCUN } from '@tevm/voltaire/Hardfork';
 
-blobbasefee(frame);
+// Extreme blob demand
+const frame = Frame({ hardfork: CANCUN });
+frame.blobBaseFee = 1_000_000_000n; // 1 gwei
+
+handler_0x4a_BLOBBASEFEE(frame);
 console.log(frame.stack); // [1000000000n]
 ```
 
 ### First Cancun Block
 
 ```typescript
-// Initial blob base fee
-const frame = createFrame({
-  hardfork: 'CANCUN',
-  blockContext: { blob_base_fee: 1n } // Starts at minimum
-});
+import { CANCUN } from '@tevm/voltaire/Hardfork';
 
-blobbasefee(frame);
+// Initial blob base fee
+const frame = Frame({ hardfork: CANCUN });
+frame.blobBaseFee = 1n; // Starts at minimum
+
+handler_0x4a_BLOBBASEFEE(frame);
 console.log(frame.stack); // [1n]
 ```
 

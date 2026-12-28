@@ -3,9 +3,9 @@ title: "GASLIMIT (0x45)"
 description: "Get the current block's gas limit"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -53,19 +53,15 @@ The gas limit can adjust by ±1/1024 per block, allowing gradual increases or de
 ### Basic Usage
 
 ```typescript
-import { gaslimit } from '@tevm/voltaire/evm/block';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { handler_0x45_GASLIMIT } from '@tevm/voltaire/evm/block';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
-const frame = createFrame({
-  stack: [],
-  blockContext: {
-    block_gas_limit: 30_000_000n
-  }
-});
+const frame = Frame({ stack: [] });
+frame.blockGasLimit = 30_000_000n;
 
-const err = gaslimit(frame);
+const err = handler_0x45_GASLIMIT(frame);
 console.log(frame.stack); // [30000000n]
-console.log(frame.gasRemaining); // Original - 2
+console.log(frame.gasRemaining); // 999998n (2 gas)
 ```
 
 ### Gas Capacity Checks
@@ -74,25 +70,24 @@ console.log(frame.gasRemaining); // Original - 2
 // Check if transaction could fit in block
 const TX_GAS = 500_000n;
 
-gaslimit(frame);
-const blockGasLimit = frame.stack[0];
+const frame = Frame();
+frame.blockGasLimit = 30_000_000n;
 
-const canFit = TX_GAS <= blockGasLimit;
-console.log(`Transaction fits: ${canFit}`);
+handler_0x45_GASLIMIT(frame);
+console.log(TX_GAS <= frame.stack[0]); // true
 ```
 
 ### Gas Usage Estimation
 
 ```typescript
 // Calculate block capacity
-gaslimit(frame);
-const limit = frame.stack[0];
+const frame = Frame();
+frame.blockGasLimit = 30_000_000n;
 
-// Average simple transfer: 21,000 gas
-const maxSimpleTransfers = limit / 21_000n;
+handler_0x45_GASLIMIT(frame);
 
-console.log(`Max simple transfers: ${maxSimpleTransfers}`);
-// ~1,428 transfers per block
+// A simple transfer costs 21,000 gas
+console.log(frame.stack[0] / 21_000n); // 1428n (transfers per block)
 ```
 
 ## Gas Cost
@@ -291,17 +286,15 @@ contract EIP1559Aware {
 /**
  * GASLIMIT opcode (0x45) - Get block gas limit
  */
-export function gaslimit(frame: FrameType): EvmError | null {
-  // Consume gas (GasQuickStep = 2)
-  frame.gasRemaining -= 2n;
-  if (frame.gasRemaining < 0n) {
-    frame.gasRemaining = 0n;
-    return { type: "OutOfGas" };
-  }
+export function handler_0x45_GASLIMIT(frame: FrameType): EvmError | null {
+  const gasErr = consumeGas(frame, QuickStep);
+  if (gasErr) return gasErr;
 
-  // Push gas limit to stack
-  if (frame.stack.length >= 1024) return { type: "StackOverflow" };
-  frame.stack.push(BigInt(frame.evm.blockContext.block_gas_limit));
+  // Use block context gas limit (defaults to 30M if not set)
+  const gasLimit = frame.blockGasLimit ?? 30_000_000n;
+
+  const pushErr = pushStack(frame, gasLimit);
+  if (pushErr) return pushErr;
 
   frame.pc += 1;
   return null;
@@ -316,11 +309,10 @@ export function gaslimit(frame: FrameType): EvmError | null {
 
 ```typescript
 // Extremely low gas limit (test network)
-const frame = createFrame({
-  blockContext: { block_gas_limit: 5000 }
-});
+const frame = Frame();
+frame.blockGasLimit = 5000n;
 
-gaslimit(frame);
+handler_0x45_GASLIMIT(frame);
 console.log(frame.stack); // [5000n]
 ```
 
@@ -328,38 +320,36 @@ console.log(frame.stack); // [5000n]
 
 ```typescript
 // Theoretical maximum (u64 in practice)
-const frame = createFrame({
-  blockContext: { block_gas_limit: 1_000_000_000 }
-});
+const frame = Frame();
+frame.blockGasLimit = 1_000_000_000n;
 
-gaslimit(frame);
+handler_0x45_GASLIMIT(frame);
 console.log(frame.stack); // [1000000000n]
 ```
 
 ### Historical Gas Limits
 
 ```typescript
-// London hardfork (~15M)
-const londonFrame = createFrame({
-  blockContext: { block_gas_limit: 15_000_000 }
-});
+// The limit is a property of the block, not of the hardfork
+const early = Frame();
+early.blockGasLimit = 15_000_000n;
 
-// Current (~30M)
-const currentFrame = createFrame({
-  blockContext: { block_gas_limit: 30_000_000 }
-});
+const later = Frame();
+later.blockGasLimit = 30_000_000n;
+
+handler_0x45_GASLIMIT(early);
+handler_0x45_GASLIMIT(later);
+console.log(early.stack, later.stack); // [15000000n], [30000000n]
 ```
 
 ### Stack Overflow
 
 ```typescript
 // Stack full (1024 items)
-const frame = createFrame({
-  stack: new Array(1024).fill(0n),
-  blockContext: { block_gas_limit: 30_000_000 }
-});
+const frame = Frame({ stack: new Array(1024).fill(0n) });
+frame.blockGasLimit = 30_000_000n;
 
-const err = gaslimit(frame);
+const err = handler_0x45_GASLIMIT(frame);
 console.log(err); // { type: "StackOverflow" }
 ```
 

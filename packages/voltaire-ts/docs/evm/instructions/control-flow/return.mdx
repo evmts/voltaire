@@ -3,9 +3,9 @@ title: "RETURN (0xf3)"
 description: "Halt execution successfully and return output data"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -52,7 +52,7 @@ RETURN terminates execution with output:
 **State Effects:**
 - All state changes preserved (storage, logs, balance transfers)
 - Output data available to caller
-- Remaining gas NOT refunded (consumed by transaction)
+- Unused gas goes back to the caller
 - Execution marked as successful
 
 ## Examples
@@ -60,24 +60,23 @@ RETURN terminates execution with output:
 ### Basic Return
 
 ```typescript
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 import { handler_0xf3_RETURN } from '@tevm/voltaire/evm/control';
 
-// Return 32 bytes from memory offset 0
-const frame = createFrame({
-  stack: [32n, 0n],  // length=32, offset=0
-  memory: Bytes64(),
+// Return 2 bytes from memory offset 0
+const frame = Frame({
+  stack: [2n, 0n],  // length=2, offset=0
   gasRemaining: 1000n
 });
 
-// Write data to memory
-frame.memory[0] = 0x42;
+// Memory is a Map from offset to byte. Unset bytes are zero.
+frame.memory.set(0, 0x42);
 
 const err = handler_0xf3_RETURN(frame);
 
-console.log(err);             // null (success)
+console.log(err);             // null
 console.log(frame.stopped);   // true
-console.log(frame.output);    // Uint8Array([0x42, 0x00, ...]) (32 bytes)
+console.log(frame.output);    // new Uint8Array([0x42, 0x00])
 ```
 
 ### Return Value
@@ -137,14 +136,14 @@ RETURN
 
 ```typescript
 // Return 0 bytes (void function)
-const frame = createFrame({
+const frame = Frame({
   stack: [0n, 0n],  // length=0, offset=0
   gasRemaining: 1000n
 });
 
 handler_0xf3_RETURN(frame);
 
-console.log(frame.output);  // undefined (no output)
+console.log(frame.output);  // new Uint8Array(0) (no output)
 console.log(frame.stopped); // true
 ```
 
@@ -184,34 +183,38 @@ gas = memory_cost - previous_memory_cost
 
 Return 32 bytes (1 word):
 ```typescript
-const frame = createFrame({
-  stack: [32n, 0n],
-  memorySize: 0,
+const frame = Frame({
+  stack: [32n, 0n]
 });
 
 // New memory size: 32 bytes = 1 word
-// Cost: (1^2)/512 + 3*1 = 0 + 3 = 3 gas
+// Cost: 1² / 512 + 3 * 1 = 3 gas
+handler_0xf3_RETURN(frame);
+console.log(frame.gasRemaining); // 999997n
 ```
 
 Return 256 bytes (8 words):
 ```typescript
-const frame = createFrame({
-  stack: [256n, 0n],
-  memorySize: 0,
+const frame = Frame({
+  stack: [256n, 0n]
 });
 
 // New memory size: 256 bytes = 8 words
-// Cost: (8^2)/512 + 3*8 = 0.125 + 24 = 24 gas (rounded)
+// Cost: 8² / 512 + 3 * 8 = 24 gas (rounded down)
+handler_0xf3_RETURN(frame);
+console.log(frame.gasRemaining); // 999976n
 ```
 
 Return from existing memory (no expansion):
 ```typescript
-const frame = createFrame({
-  stack: [32n, 0n],
-  memorySize: 64,  // Already expanded
+const frame = Frame({
+  stack: [32n, 0n]
 });
+frame.memorySize = 64; // Already expanded
 
 // No expansion needed: 0 gas
+handler_0xf3_RETURN(frame);
+console.log(frame.gasRemaining); // 1000000n
 ```
 
 ## Edge Cases
@@ -220,39 +223,38 @@ const frame = createFrame({
 
 ```typescript
 // Return 0 bytes
-const frame = createFrame({
+const frame = Frame({
   stack: [0n, 0n],
   gasRemaining: 1000n
 });
 
 handler_0xf3_RETURN(frame);
 
-console.log(frame.output);     // undefined
+console.log(frame.output);     // new Uint8Array(0)
 console.log(frame.stopped);    // true
-console.log(frame.gasRemaining); // ~1000n (minimal gas consumed)
+console.log(frame.gasRemaining); // 1000n (RETURN itself is free)
 ```
 
 ### Large Return Data
 
 ```typescript
 // Return 1 KB
-const frame = createFrame({
+const frame = Frame({
   stack: [1024n, 0n],
-  memory: new Uint8Array(2048),
   gasRemaining: 10000n
 });
 
 handler_0xf3_RETURN(frame);
 
 console.log(frame.output.length); // 1024
-// Gas consumed for 32 words memory expansion
+console.log(frame.gasRemaining);  // 9902n (32 words of memory cost 98 gas)
 ```
 
 ### Out of Bounds
 
 ```typescript
-// Offset + length overflow u32
-const frame = createFrame({
+// A length of 2^32 or more is rejected
+const frame = Frame({
   stack: [0x100000000n, 0n],  // length > u32::MAX
   gasRemaining: 1000n
 });
@@ -264,9 +266,9 @@ console.log(err); // { type: "OutOfBounds" }
 ### Offset Overflow
 
 ```typescript
-// offset + length causes overflow
-const frame = createFrame({
-  stack: [100n, 0xffffffffn],  // offset + length overflows
+// offset + length above 2^32 is rejected
+const frame = Frame({
+  stack: [100n, 0xffffffffn],  // offset + length > 0xffffffff
   gasRemaining: 1000n
 });
 
@@ -278,7 +280,7 @@ console.log(err); // { type: "OutOfBounds" }
 
 ```typescript
 // Need 2 stack items
-const frame = createFrame({
+const frame = Frame({
   stack: [32n],  // Only 1 item
   gasRemaining: 1000n
 });
@@ -291,9 +293,9 @@ console.log(err); // { type: "StackUnderflow" }
 
 ```typescript
 // Insufficient gas for memory expansion
-const frame = createFrame({
+const frame = Frame({
   stack: [1000n, 0n],  // Large return data
-  gasRemaining: 1n,    // Insufficient gas
+  gasRemaining: 1n    // Insufficient gas
 });
 
 const err = handler_0xf3_RETURN(frame);
@@ -431,52 +433,47 @@ import { readMemory } from "../Frame/readMemory.js";
 export function handler_0xf3_RETURN(frame: FrameType): EvmError | null {
   const offsetResult = popStack(frame);
   if (offsetResult.error) return offsetResult.error;
-  const offset = offsetResult.value;
-
   const lengthResult = popStack(frame);
   if (lengthResult.error) return lengthResult.error;
+
+  const offset = offsetResult.value;
   const length = lengthResult.value;
 
-  // Check if offset + length fits in u32
+  if (length === 0n) {
+    frame.output = new Uint8Array(0);
+    frame.stopped = true;
+    return null;
+  }
+
   if (offset > 0xffffffffn || length > 0xffffffffn) {
     return { type: "OutOfBounds" };
   }
 
   const off = Number(offset);
   const len = Number(length);
+  const endOffset = off + len;
+  if (endOffset > 0xffffffff) {
+    return { type: "OutOfBounds" };
+  }
 
-  if (length > 0n) {
-    // Check for overflow
-    const endOffset = off + len;
-    if (endOffset < off) {
-      return { type: "OutOfBounds" };
-    }
+  // Charge memory expansion
+  const memCost = memoryExpansionCost(frame, endOffset);
+  const gasErr = consumeGas(frame, memCost);
+  if (gasErr) return gasErr;
 
-    // Charge memory expansion
-    const memCost = memoryExpansionCost(frame, endOffset);
-    const gasErr = consumeGas(frame, memCost);
-    if (gasErr) return gasErr;
+  const alignedSize = wordAlignedSize(endOffset);
+  if (alignedSize > frame.memorySize) {
+    frame.memorySize = alignedSize;
+  }
 
-    const alignedSize = wordAlignedSize(endOffset);
-    if (alignedSize > frame.memorySize) {
-      frame.memorySize = alignedSize;
-    }
-
-    // Copy memory to output
-    frame.output = new Uint8Array(len);
-    for (let idx = 0; idx < len; idx++) {
-      const addr = off + idx;
-      frame.output[idx] = readMemory(frame, addr);
-    }
+  // Copy memory to output
+  frame.output = new Uint8Array(len);
+  for (let idx = 0; idx < len; idx++) {
+    frame.output[idx] = readMemory(frame, off + idx);
   }
 
   frame.stopped = true;
   return null;
-}
-
-function wordAlignedSize(bytes: number): number {
-  const words = Math.ceil(bytes / 32);
-  return words * 32;
 }
 ```
 </Tab>

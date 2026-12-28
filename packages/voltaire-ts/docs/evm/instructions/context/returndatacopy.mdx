@@ -3,9 +3,9 @@ title: "RETURNDATACOPY (0x3e)"
 description: "Copy return data from previous call to memory"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -32,13 +32,30 @@ length (bytes to copy)
 
 ## Behavior
 
-Copies `length` bytes from return data at `offset` to memory at `destOffset`. Reverts if offset + length exceeds return data size.
+Copies `length` bytes from return data at `offset` to memory at `destOffset`. If offset + length exceeds the return data size, the frame fails and uses all its gas.
 
 Key difference from other copy opcodes:
-- **Does NOT zero-pad** - reverts on out-of-bounds access
+- **Does NOT zero-pad** - an out-of-bounds access fails the frame
 - Strict bounds checking prevents reading beyond return data
 
 ## Examples
+
+### Run the handler
+
+```typescript
+import { returndatacopy } from '@tevm/voltaire/evm/context';
+import { Frame } from '@tevm/voltaire/evm/Frame';
+
+const frame = Frame({ stack: [2n, 1n, 0n] }); // length, return data offset, memory offset (top)
+frame.returnData = new Uint8Array([0xaa, 0xbb, 0xcc]);
+
+console.log(returndatacopy(frame)); // null
+console.log([0, 1].map((i) => frame.memory.get(i))); // [0xbb, 0xcc]
+
+// Unlike CALLDATACOPY, reading past the end is an error
+frame.stack.push(3n, 1n, 0n);
+console.log(returndatacopy(frame)); // { type: "OutOfBounds" }
+```
 
 ### Basic Usage
 
@@ -120,9 +137,9 @@ function delegate(address impl, bytes memory data) public returns (bytes memory)
 
 ## Security
 
-### Out-of-Bounds Reverts
+### Out-of-Bounds Access Fails
 
-Unlike CALLDATACOPY/CODECOPY, RETURNDATACOPY reverts on out-of-bounds:
+Unlike CALLDATACOPY/CODECOPY, RETURNDATACOPY fails the frame when it reads out of bounds:
 
 ```solidity
 function outOfBounds() public {
@@ -153,26 +170,56 @@ function safeReturnCopy(uint256 offset, uint256 length) public {
 <Tab title="TypeScript">
 ```typescript
 export function returndatacopy(frame: FrameType): EvmError | null {
+  if (frame.hardfork && !isAtLeast(frame.hardfork, BYZANTIUM)) {
+    return { type: "InvalidOpcode" };
+  }
+
   const destOffsetResult = popStack(frame);
   if (destOffsetResult.error) return destOffsetResult.error;
-
   const offsetResult = popStack(frame);
   if (offsetResult.error) return offsetResult.error;
-
   const lengthResult = popStack(frame);
   if (lengthResult.error) return lengthResult.error;
 
-  const offset = Number(offsetResult.value);
-  const length = Number(lengthResult.value);
+  const destOffset = destOffsetResult.value;
+  const offset = offsetResult.value;
+  const length = lengthResult.value;
 
-  // Strict bounds check - REVERTS if out of bounds
-  if (offset > frame.returnData.length ||
-      length > frame.returnData.length - offset) {
+  // EIP-211: overflow-safe returnData bounds check applies even when length == 0
+  const rdLen = BigInt(frame.returnData.length);
+  if (offset > rdLen || length > rdLen - offset) {
     return { type: "OutOfBounds" };
   }
 
-  // Copy returndata to memory
-  // See full implementation in codebase
+  if (length === 0n) {
+    const gasErr = consumeGas(frame, 3n);
+    if (gasErr) return gasErr;
+    frame.pc += 1;
+    return null;
+  }
+
+  if (destOffset > 0xffffffffn) return { type: "OutOfBounds" };
+  const destOff = Number(destOffset);
+  const srcOff = Number(offset);
+  const len = Number(length);
+  const endBytes = destOff + len;
+  if (endBytes > 0xffffffff) return { type: "OutOfBounds" };
+
+  const memCost = memoryExpansionCost(frame, endBytes);
+  const copyCost = BigInt(Math.ceil(len / 32) * 3);
+  const gasErr = consumeGas(frame, 3n + memCost + copyCost);
+  if (gasErr) return gasErr;
+
+  const alignedSize = Math.ceil(endBytes / 32) * 32;
+  if (alignedSize > frame.memorySize) frame.memorySize = alignedSize;
+
+  for (let i = 0; i < len; i++) {
+    writeMemory(
+      frame,
+      destOff + i,
+      frame.returnData[srcOff + i],
+    );
+  }
 
   frame.pc += 1;
   return null;

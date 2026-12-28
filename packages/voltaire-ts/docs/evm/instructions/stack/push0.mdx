@@ -3,9 +3,9 @@ title: "PUSH0 (0x5f)"
 description: "Push constant zero onto stack"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -50,10 +50,10 @@ Key characteristics:
 
 ```typescript
 import { handler_0x5f_PUSH0 } from '@tevm/voltaire/evm/stack/handlers';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // Push zero
-const frame = createFrame({
+const frame = Frame({
   stack: [],
   gasRemaining: 1000n
 });
@@ -172,7 +172,7 @@ assembly {
 
 ### Shanghai Check
 
-```typescript
+```zig
 // Zig implementation checks hardfork
 if (push_size == 0) {
     const evm = frame.getEvm();
@@ -305,7 +305,8 @@ assembly {
 ```typescript
 import { consumeGas } from "../../Frame/consumeGas.js";
 import { pushStack } from "../../Frame/pushStack.js";
-import { QuickStep } from "../../../primitives/GasConstants/BrandedGasConstants/constants.js";
+import { QuickStep } from "../../../primitives/GasConstants/constants.js";
+import { isAtLeast, SHANGHAI } from "../../../primitives/Hardfork/index.js";
 
 /**
  * PUSH0 opcode (0x5f) - Push 0 onto stack
@@ -315,10 +316,9 @@ import { QuickStep } from "../../../primitives/GasConstants/BrandedGasConstants/
  * Gas: 2 (GasQuickStep)
  */
 export function handler_0x5f_PUSH0(frame: FrameType): EvmError | null {
-  // Note: Add hardfork validation when Hardfork module is available
-  // if (evm.hardfork.isBefore(.SHANGHAI)) {
-  //   return { type: "InvalidOpcode" };
-  // }
+  if (frame.hardfork && !isAtLeast(frame.hardfork, SHANGHAI)) {
+    return { type: "InvalidOpcode" };
+  }
 
   const gasErr = consumeGas(frame, QuickStep);
   if (gasErr) return gasErr;
@@ -340,7 +340,7 @@ export function handler_0x5f_PUSH0(frame: FrameType): EvmError | null {
 
 ```typescript
 // Stack at maximum capacity
-const frame = createFrame({
+const frame = Frame({
   stack: new Array(1024).fill(0n),
   gasRemaining: 10n
 });
@@ -353,7 +353,7 @@ console.log(err); // { type: "StackOverflow" }
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({
+const frame = Frame({
   stack: [],
   gasRemaining: 1n
 });
@@ -365,15 +365,12 @@ console.log(err); // { type: "OutOfGas" }
 ### Pre-Shanghai Error
 
 ```typescript
-// Would error on pre-Shanghai hardfork
-// (hardfork check not yet implemented in TS)
-const frame = createFrame({
-  hardfork: 'london',
-  stack: []
-});
+import { LONDON } from '@tevm/voltaire/Hardfork';
 
-// Note: Once hardfork check is wired, this should return InvalidOpcode
+const frame = Frame({ hardfork: LONDON });
+
 const err = handler_0x5f_PUSH0(frame);
+console.log(err); // { type: "InvalidOpcode" }
 ```
 
 ## References

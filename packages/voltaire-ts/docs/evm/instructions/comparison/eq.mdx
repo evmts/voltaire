@@ -3,9 +3,9 @@ title: "EQ (0x14)"
 description: "Bitwise equality comparison for 256-bit values"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -50,23 +50,23 @@ Comparison is bitwise - no interpretation as signed/unsigned is needed.
 ### Basic Equality
 
 ```typescript
-import { eq } from '@tevm/voltaire/evm/comparison';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { EQ } from '@tevm/voltaire/evm/comparison';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // 42 == 42 = 1 (true)
-const frame = createFrame({ stack: [42n, 42n] });
-const err = eq(frame);
+const frame = Frame({ stack: [42n, 42n] });
+const err = EQ(frame);
 
 console.log(frame.stack); // [1n]
-console.log(frame.gasRemaining); // Original - 3
+console.log(frame.gasRemaining); // 999997n (3 gas)
 ```
 
 ### Inequality
 
 ```typescript
 // 10 == 20 = 0 (false)
-const frame = createFrame({ stack: [10n, 20n] });
-const err = eq(frame);
+const frame = Frame({ stack: [10n, 20n] });
+const err = EQ(frame);
 
 console.log(frame.stack); // [0n]
 ```
@@ -75,13 +75,13 @@ console.log(frame.stack); // [0n]
 
 ```typescript
 // 0 == 0 = 1 (true)
-const frame = createFrame({ stack: [0n, 0n] });
-eq(frame);
+const frame = Frame({ stack: [0n, 0n] });
+EQ(frame);
 console.log(frame.stack); // [1n]
 
 // 0 == 1 = 0 (false)
-const frame2 = createFrame({ stack: [0n, 1n] });
-eq(frame2);
+const frame2 = Frame({ stack: [0n, 1n] });
+EQ(frame2);
 console.log(frame2.stack); // [0n]
 ```
 
@@ -90,8 +90,8 @@ console.log(frame2.stack); // [0n]
 ```typescript
 // MAX == MAX = 1 (true)
 const MAX = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [MAX, MAX] });
-eq(frame);
+const frame = Frame({ stack: [MAX, MAX] });
+EQ(frame);
 
 console.log(frame.stack); // [1n]
 ```
@@ -102,8 +102,8 @@ console.log(frame.stack); // [1n]
 // Common use case: checking addresses
 const addr1 = 0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb3n;
 const addr2 = 0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb3n;
-const frame = createFrame({ stack: [addr1, addr2] });
-eq(frame);
+const frame = Frame({ stack: [addr1, addr2] });
+EQ(frame);
 
 console.log(frame.stack); // [1n] (addresses match)
 ```
@@ -118,8 +118,8 @@ const value2 = (1n << 256n) - 1n;
 // As unsigned: 2^256 - 1
 // As signed: -1
 // EQ: bitwise equal = 1
-const frame = createFrame({ stack: [value1, value2] });
-eq(frame);
+const frame = Frame({ stack: [value1, value2] });
+EQ(frame);
 
 console.log(frame.stack); // [1n]
 ```
@@ -143,23 +143,35 @@ EQ shares the lowest gas tier with all comparison operations:
 ### Identical Values
 
 ```typescript
+const eq = (a, b) => {
+  const frame = Frame({ stack: [b, a] });
+  EQ(frame);
+  return frame.stack[0];
+};
+
 // Any value equals itself
-eq(createFrame({ stack: [0n, 0n] }));  // [1n]
-eq(createFrame({ stack: [42n, 42n] }));  // [1n]
+console.log(eq(0n, 0n)); // 1n
+console.log(eq(42n, 42n)); // 1n
 
 const MAX = (1n << 256n) - 1n;
-eq(createFrame({ stack: [MAX, MAX] }));  // [1n]
+console.log(eq(MAX, MAX)); // 1n
 ```
 
 ### Different Values
 
 ```typescript
+const eq = (a, b) => {
+  const frame = Frame({ stack: [b, a] });
+  EQ(frame);
+  return frame.stack[0];
+};
+
 // Different values are never equal
-eq(createFrame({ stack: [1n, 2n] }));  // [0n]
-eq(createFrame({ stack: [0n, 1n] }));  // [0n]
+console.log(eq(2n, 1n)); // 0n
+console.log(eq(1n, 0n)); // 0n
 
 const MAX = (1n << 256n) - 1n;
-eq(createFrame({ stack: [MAX, MAX - 1n] }));  // [0n]
+console.log(eq(MAX - 1n, MAX)); // 0n
 ```
 
 ### Large Values
@@ -169,14 +181,14 @@ eq(createFrame({ stack: [MAX, MAX - 1n] }));  // [0n]
 const a = 0xDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFn;
 const b = 0xDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFn;
 
-const frame = createFrame({ stack: [a, b] });
-eq(frame);
+const frame = Frame({ stack: [a, b] });
+EQ(frame);
 console.log(frame.stack); // [1n]
 
 // One bit different
 const c = 0xDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEEn;
-const frame2 = createFrame({ stack: [a, c] });
-eq(frame2);
+const frame2 = Frame({ stack: [a, c] });
+EQ(frame2);
 console.log(frame2.stack); // [0n]
 ```
 
@@ -184,19 +196,19 @@ console.log(frame2.stack); // [0n]
 
 ```typescript
 // Not enough stack items
-const frame = createFrame({ stack: [42n] });
-const err = eq(frame);
+const frame = Frame({ stack: [42n] });
+const err = EQ(frame);
 
 console.log(err); // { type: "StackUnderflow" }
-console.log(frame.stack); // [42n] (unchanged)
+console.log(frame.stack); // [] (the only item was removed before the check failed)
 ```
 
 ### Out of Gas
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({ stack: [42n, 42n], gasRemaining: 2n });
-const err = eq(frame);
+const frame = Frame({ stack: [42n, 42n], gasRemaining: 2n });
+const err = EQ(frame);
 
 console.log(err); // { type: "OutOfGas" }
 console.log(frame.gasRemaining); // 0n

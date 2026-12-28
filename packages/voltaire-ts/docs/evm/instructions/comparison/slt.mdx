@@ -3,9 +3,9 @@ title: "SLT (0x12)"
 description: "Signed less than comparison using two's complement representation"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -55,15 +55,15 @@ SLT pops two values from the stack, interprets them as signed 256-bit two's comp
 ### Positive Values
 
 ```typescript
-import { slt } from '@tevm/voltaire/evm/comparison';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { SLT } from '@tevm/voltaire/evm/comparison';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // 10 < 20 = 1 (both positive)
-const frame = createFrame({ stack: [10n, 20n] });
-const err = slt(frame);
+const frame = Frame({ stack: [20n, 10n] });
+const err = SLT(frame);
 
 console.log(frame.stack); // [1n]
-console.log(frame.gasRemaining); // Original - 3
+console.log(frame.gasRemaining); // 999997n (3 gas)
 ```
 
 ### Negative Less Than Positive
@@ -71,8 +71,8 @@ console.log(frame.gasRemaining); // Original - 3
 ```typescript
 // -1 < 10 = 1 (true)
 const NEG_1 = (1n << 256n) - 1n;  // Two's complement -1
-const frame = createFrame({ stack: [NEG_1, 10n] });
-slt(frame);
+const frame = Frame({ stack: [10n, NEG_1] });
+SLT(frame);
 
 console.log(frame.stack); // [1n]
 ```
@@ -82,8 +82,8 @@ console.log(frame.stack); // [1n]
 ```typescript
 // 10 < -1 = 0 (false, 10 > -1)
 const NEG_1 = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [10n, NEG_1] });
-slt(frame);
+const frame = Frame({ stack: [NEG_1, 10n] });
+SLT(frame);
 
 console.log(frame.stack); // [0n]
 ```
@@ -94,8 +94,8 @@ console.log(frame.stack); // [0n]
 // -10 < -5 = 1 (true)
 const NEG_10 = (1n << 256n) - 10n;
 const NEG_5 = (1n << 256n) - 5n;
-const frame = createFrame({ stack: [NEG_10, NEG_5] });
-slt(frame);
+const frame = Frame({ stack: [NEG_5, NEG_10] });
+SLT(frame);
 
 console.log(frame.stack); // [1n]
 ```
@@ -105,14 +105,14 @@ console.log(frame.stack); // [1n]
 ```typescript
 // -1 < 0 = 1 (true)
 const NEG_1 = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [NEG_1, 0n] });
-slt(frame);
+const frame = Frame({ stack: [0n, NEG_1] });
+SLT(frame);
 
 console.log(frame.stack); // [1n]
 
 // 0 < 1 = 1 (true)
-const frame2 = createFrame({ stack: [0n, 1n] });
-slt(frame2);
+const frame2 = Frame({ stack: [1n, 0n] });
+SLT(frame2);
 console.log(frame2.stack); // [1n]
 ```
 
@@ -122,8 +122,8 @@ console.log(frame2.stack); // [1n]
 // MIN_INT256 < MAX_INT256 = 1
 const MIN_INT256 = 1n << 255n;  // -2^255
 const MAX_INT256 = (1n << 255n) - 1n;  // 2^255 - 1
-const frame = createFrame({ stack: [MIN_INT256, MAX_INT256] });
-slt(frame);
+const frame = Frame({ stack: [MAX_INT256, MIN_INT256] });
+SLT(frame);
 
 console.log(frame.stack); // [1n]
 ```
@@ -131,17 +131,19 @@ console.log(frame.stack); // [1n]
 ### Contrast with Unsigned LT
 
 ```typescript
+import { LT } from '@tevm/voltaire/evm/comparison';
+
 // 2^255 has bit 255 set
 const SIGN_BIT = 1n << 255n;
 
 // SLT: -2^255 < 1 = 1 (true, signed)
-const frame1 = createFrame({ stack: [SIGN_BIT, 1n] });
-slt(frame1);
+const frame1 = Frame({ stack: [1n, SIGN_BIT] });
+SLT(frame1);
 console.log(frame1.stack); // [1n]
 
 // LT: 2^255 < 1 = 0 (false, unsigned - 2^255 is huge positive)
-const frame2 = createFrame({ stack: [SIGN_BIT, 1n] });
-lt(frame2);
+const frame2 = Frame({ stack: [1n, SIGN_BIT] });
+LT(frame2);
 console.log(frame2.stack); // [0n]
 ```
 
@@ -164,32 +166,44 @@ SLT shares the lowest gas tier with all comparison operations:
 ### Signed Boundary Values
 
 ```typescript
+const slt = (a, b) => {
+  const frame = Frame({ stack: [b, a] });
+  SLT(frame);
+  return frame.stack[0];
+};
+
 const MIN_INT256 = 1n << 255n;  // -2^255
 const MAX_INT256 = (1n << 255n) - 1n;  // 2^255 - 1
 const NEG_1 = (1n << 256n) - 1n;  // -1
 
 // MIN < MAX
-slt(createFrame({ stack: [MIN_INT256, MAX_INT256] }));  // [1n]
+console.log(slt(MIN_INT256, MAX_INT256)); // 1n
 
 // MAX > MIN
-slt(createFrame({ stack: [MAX_INT256, MIN_INT256] }));  // [0n]
+console.log(slt(MAX_INT256, MIN_INT256)); // 0n
 
 // -1 < 0
-slt(createFrame({ stack: [NEG_1, 0n] }));  // [1n]
+console.log(slt(NEG_1, 0n)); // 1n
 
 // 0 > -1
-slt(createFrame({ stack: [0n, NEG_1] }));  // [0n]
+console.log(slt(0n, NEG_1)); // 0n
 ```
 
 ### Equal Values
 
 ```typescript
+const slt = (a, b) => {
+  const frame = Frame({ stack: [b, a] });
+  SLT(frame);
+  return frame.stack[0];
+};
+
 // Any value compared to itself
 const NEG_10 = (1n << 256n) - 10n;
 
-slt(createFrame({ stack: [20n, 20n] }));  // [0n]
-slt(createFrame({ stack: [NEG_10, NEG_10] }));  // [0n]
-slt(createFrame({ stack: [0n, 0n] }));  // [0n]
+console.log(slt(20n, 20n)); // 0n
+console.log(slt(NEG_10, NEG_10)); // 0n
+console.log(slt(0n, 0n)); // 0n
 ```
 
 ### Sign Bit Boundary
@@ -202,29 +216,33 @@ const MAX_POS = (1n << 255n) - 1n;
 const MIN_NEG = 1n << 255n;
 
 // Unsigned: MIN_NEG > MAX_POS
-lt(createFrame({ stack: [MIN_NEG, MAX_POS] }));  // [0n]
+const unsigned = Frame({ stack: [MAX_POS, MIN_NEG] });
+LT(unsigned);
+console.log(unsigned.stack); // [0n]
 
 // Signed: MIN_NEG < MAX_POS
-slt(createFrame({ stack: [MIN_NEG, MAX_POS] }));  // [1n]
+const signed = Frame({ stack: [MAX_POS, MIN_NEG] });
+SLT(signed);
+console.log(signed.stack); // [1n]
 ```
 
 ### Stack Underflow
 
 ```typescript
 // Not enough stack items
-const frame = createFrame({ stack: [10n] });
-const err = slt(frame);
+const frame = Frame({ stack: [10n] });
+const err = SLT(frame);
 
 console.log(err); // { type: "StackUnderflow" }
-console.log(frame.stack); // [10n] (unchanged)
+console.log(frame.stack); // [] (the only item was removed before the check failed)
 ```
 
 ### Out of Gas
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({ stack: [10n, 20n], gasRemaining: 2n });
-const err = slt(frame);
+const frame = Frame({ stack: [20n, 10n], gasRemaining: 2n });
+const err = SLT(frame);
 
 console.log(err); // { type: "OutOfGas" }
 console.log(frame.gasRemaining); // 0n
@@ -307,14 +325,14 @@ export function handle(frame: FrameType): EvmError | null {
   const gasErr = consumeGas(frame, FastestStep);
   if (gasErr) return gasErr;
 
-  // Pop operands (b is top, a is second)
-  const bResult = popStack(frame);
-  if (bResult.error) return bResult.error;
-  const b = bResult.value;
-
+  // Pop operands (a is top, b is second)
   const aResult = popStack(frame);
   if (aResult.error) return aResult.error;
   const a = aResult.value;
+
+  const bResult = popStack(frame);
+  if (bResult.error) return bResult.error;
+  const b = bResult.value;
 
   // Convert to signed and compare
   const aSigned = toSigned256(a);
@@ -355,7 +373,7 @@ import { handle as SLT } from './0x12_SLT.js';
 
 describe('SLT (0x12)', () => {
   it('returns 1 when a < b (both positive)', () => {
-    const frame = createFrame([10n, 20n]);
+    const frame = createFrame([20n, 10n]);
     expect(SLT(frame)).toBeNull();
     expect(frame.stack).toEqual([1n]);
     expect(frame.gasRemaining).toBe(997n);
@@ -363,14 +381,14 @@ describe('SLT (0x12)', () => {
 
   it('returns 1 when negative < positive', () => {
     const NEG_1 = (1n << 256n) - 1n;
-    const frame = createFrame([NEG_1, 10n]);
+    const frame = createFrame([10n, NEG_1]);
     expect(SLT(frame)).toBeNull();
     expect(frame.stack).toEqual([1n]); // -1 < 10
   });
 
   it('returns 0 when positive > negative', () => {
     const NEG_1 = (1n << 256n) - 1n;
-    const frame = createFrame([10n, NEG_1]);
+    const frame = createFrame([NEG_1, 10n]);
     expect(SLT(frame)).toBeNull();
     expect(frame.stack).toEqual([0n]); // 10 > -1
   });
@@ -378,14 +396,14 @@ describe('SLT (0x12)', () => {
   it('compares negative numbers correctly', () => {
     const NEG_10 = (1n << 256n) - 10n;
     const NEG_5 = (1n << 256n) - 5n;
-    const frame = createFrame([NEG_10, NEG_5]);
+    const frame = createFrame([NEG_5, NEG_10]);
     expect(SLT(frame)).toBeNull();
     expect(frame.stack).toEqual([1n]); // -10 < -5
   });
 
   it('handles -1 < 0', () => {
     const NEG_1 = (1n << 256n) - 1n;
-    const frame = createFrame([NEG_1, 0n]);
+    const frame = createFrame([0n, NEG_1]);
     expect(SLT(frame)).toBeNull();
     expect(frame.stack).toEqual([1n]);
   });
@@ -393,7 +411,7 @@ describe('SLT (0x12)', () => {
   it('handles MIN_INT256 < MAX_INT256', () => {
     const MIN = 1n << 255n;
     const MAX = (1n << 255n) - 1n;
-    const frame = createFrame([MIN, MAX]);
+    const frame = createFrame([MAX, MIN]);
     expect(SLT(frame)).toBeNull();
     expect(frame.stack).toEqual([1n]);
   });
@@ -410,7 +428,7 @@ describe('SLT (0x12)', () => {
   });
 
   it('preserves stack below compared values', () => {
-    const frame = createFrame([100n, 200n, 10n, 20n]);
+    const frame = createFrame([100n, 200n, 20n, 10n]);
     expect(SLT(frame)).toBeNull();
     expect(frame.stack).toEqual([100n, 200n, 1n]);
   });
@@ -513,13 +531,8 @@ function toSigned256(value: bigint): bigint {
   return value;
 }
 
-// Equivalent but more complex:
-function toSigned256Alt(value: bigint): bigint {
-  if (value & (1n << 255n)) {  // Check sign bit
-    return -(((~value) & ((1n << 256n) - 1n)) + 1n);  // Two's complement
-  }
-  return value;
-}
+console.log(toSigned256((1n << 256n) - 10n)); // -10n
+console.log(toSigned256(10n)); // 10n
 ```
 
 ### Comparison Patterns

@@ -3,9 +3,9 @@ title: "SWAP15 (0x9E)"
 description: "Swap top with 16th stack item"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -31,18 +31,18 @@ SWAP15 exchanges the top stack item with the 16th item from the top. Only these 
 **Operation:**
 ```
 temp = stack[top]
-stack[top] = stack[top - 16]
-stack[top - 16] = temp
+stack[top] = stack[top - 15]
+stack[top - 15] = temp
 ```
 
 ## Behavior
 
-SWAP15 exchanges positions of the top item and the item at position 16 from top. Requires stack depth ≥ 16.
+SWAP15 exchanges positions of the top item and the 16th item from the top. Requires stack depth ≥ 16.
 
 Key characteristics:
 - Requires stack depth ≥ 16
 - Only two items change positions
-- Middle items (items 1-15) unchanged
+- The items between them (2nd to 15th) are unchanged
 - StackUnderflow if depth < 16
 - Stack depth unchanged
 
@@ -52,10 +52,10 @@ Key characteristics:
 
 ```typescript
 import { handler_0x9E_SWAP15 } from '@tevm/voltaire/evm/stack/handlers';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // Swap top with 16th item
-const frame = createFrame({
+const frame = Frame({
   stack: [1600n, 1500n, 1400n, 1300n, 1200n, 1100n, 1000n, 900n, 800n, 700n, 600n, 500n, 400n, 300n, 200n, 100n],
   gasRemaining: 1000n
 });
@@ -286,7 +286,7 @@ export function handler_0x9E_SWAP15(frame: FrameType): EvmError | null {
 
 ```typescript
 // Insufficient stack depth
-const frame = createFrame({
+const frame = Frame({
   stack: [100n, 100n, 100n, 100n, 100n, 100n, 100n, 100n, 100n, 100n, 100n, 100n, 100n, 100n, 100n]  // Only 15 items, need 16
 });
 
@@ -298,7 +298,7 @@ console.log(err); // { type: "StackUnderflow" }
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({
+const frame = Frame({
   stack: [100n, 100n, 100n, 100n, 100n, 100n, 100n, 100n, 100n, 100n, 100n, 100n, 100n, 100n, 100n, 100n],
   gasRemaining: 2n  // Need 3
 });
@@ -311,12 +311,12 @@ console.log(err); // { type: "OutOfGas" }
 
 ```typescript
 // Swap same values
-const frame = createFrame({
+const frame = Frame({
   stack: new Array(16).fill(42n)
 });
 
 handler_0x9E_SWAP15(frame);
-console.log(frame.stack); // All still 42n
+console.log(frame.stack.every((item) => item === 42n)); // true
 ```
 
 ### Maximum Values
@@ -324,8 +324,8 @@ console.log(frame.stack); // All still 42n
 ```typescript
 // Swap with max uint256
 const MAX = (1n << 256n) - 1n;
-const frame = createFrame({
-  stack: [0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, MAX, 1n]
+const frame = Frame({
+  stack: [MAX, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, 1n]
 });
 
 handler_0x9E_SWAP15(frame);

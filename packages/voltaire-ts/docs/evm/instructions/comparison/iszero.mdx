@@ -3,9 +3,9 @@ title: "ISZERO (0x15)"
 description: "Zero check operation for 256-bit values"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -49,23 +49,23 @@ This operation is functionally equivalent to `EQ(a, 0)` but uses only one stack 
 ### Zero Check
 
 ```typescript
-import { iszero } from '@tevm/voltaire/evm/comparison';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { ISZERO } from '@tevm/voltaire/evm/comparison';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // 0 is zero = 1 (true)
-const frame = createFrame({ stack: [0n] });
-const err = iszero(frame);
+const frame = Frame({ stack: [0n] });
+const err = ISZERO(frame);
 
 console.log(frame.stack); // [1n]
-console.log(frame.gasRemaining); // Original - 3
+console.log(frame.gasRemaining); // 999997n (3 gas)
 ```
 
 ### Non-Zero Check
 
 ```typescript
 // 42 is not zero = 0 (false)
-const frame = createFrame({ stack: [42n] });
-const err = iszero(frame);
+const frame = Frame({ stack: [42n] });
+const err = ISZERO(frame);
 
 console.log(frame.stack); // [0n]
 ```
@@ -75,13 +75,13 @@ console.log(frame.stack); // [0n]
 ```typescript
 // ISZERO implements boolean NOT for 0/1 values
 // NOT 1 = 0
-const frame1 = createFrame({ stack: [1n] });
-iszero(frame1);
+const frame1 = Frame({ stack: [1n] });
+ISZERO(frame1);
 console.log(frame1.stack); // [0n]
 
 // NOT 0 = 1
-const frame2 = createFrame({ stack: [0n] });
-iszero(frame2);
+const frame2 = Frame({ stack: [0n] });
+ISZERO(frame2);
 console.log(frame2.stack); // [1n]
 ```
 
@@ -90,8 +90,8 @@ console.log(frame2.stack); // [1n]
 ```typescript
 // Any non-zero value returns 0
 const MAX = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [MAX] });
-iszero(frame);
+const frame = Frame({ stack: [MAX] });
+ISZERO(frame);
 
 console.log(frame.stack); // [0n]
 ```
@@ -100,8 +100,8 @@ console.log(frame.stack); // [0n]
 
 ```typescript
 // 1 is not zero
-const frame = createFrame({ stack: [1n] });
-iszero(frame);
+const frame = Frame({ stack: [1n] });
+ISZERO(frame);
 
 console.log(frame.stack); // [0n]
 ```
@@ -125,37 +125,55 @@ ISZERO shares the lowest gas tier with other comparison operations:
 ### Zero Value
 
 ```typescript
+const iszero = (a) => {
+  const frame = Frame({ stack: [a] });
+  ISZERO(frame);
+  return frame.stack[0];
+};
+
 // Only returns 1 for exactly zero
-iszero(createFrame({ stack: [0n] }));  // [1n]
+console.log(iszero(0n)); // 1n
 ```
 
 ### Non-Zero Values
 
 ```typescript
+const iszero = (a) => {
+  const frame = Frame({ stack: [a] });
+  ISZERO(frame);
+  return frame.stack[0];
+};
+
 // All non-zero values return 0
-iszero(createFrame({ stack: [1n] }));  // [0n]
-iszero(createFrame({ stack: [42n] }));  // [0n]
+console.log(iszero(1n)); // 0n
+console.log(iszero(42n)); // 0n
 
 const MAX = (1n << 256n) - 1n;
-iszero(createFrame({ stack: [MAX] }));  // [0n]
+console.log(iszero(MAX)); // 0n
 ```
 
 ### Boolean Values
 
 ```typescript
+const iszero = (a) => {
+  const frame = Frame({ stack: [a] });
+  ISZERO(frame);
+  return frame.stack[0];
+};
+
 // ISZERO(1) = 0 (NOT true = false)
-iszero(createFrame({ stack: [1n] }));  // [0n]
+console.log(iszero(1n)); // 0n
 
 // ISZERO(0) = 1 (NOT false = true)
-iszero(createFrame({ stack: [0n] }));  // [1n]
+console.log(iszero(0n)); // 1n
 ```
 
 ### Stack Underflow
 
 ```typescript
 // Empty stack
-const frame = createFrame({ stack: [] });
-const err = iszero(frame);
+const frame = Frame({ stack: [] });
+const err = ISZERO(frame);
 
 console.log(err); // { type: "StackUnderflow" }
 console.log(frame.stack); // [] (unchanged)
@@ -165,8 +183,8 @@ console.log(frame.stack); // [] (unchanged)
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({ stack: [0n], gasRemaining: 2n });
-const err = iszero(frame);
+const frame = Frame({ stack: [0n], gasRemaining: 2n });
+const err = ISZERO(frame);
 
 console.log(err); // { type: "OutOfGas" }
 console.log(frame.gasRemaining); // 0n

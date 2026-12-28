@@ -3,9 +3,9 @@ title: "POP (0x50)"
 description: "Remove top item from stack"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -41,7 +41,7 @@ Key characteristics:
 - Requires stack depth ≥ 1
 - Does not return the popped value
 - Decreases stack depth by 1
-- Cannot fail on empty stack (reverts with StackUnderflow)
+- Fails with StackUnderflow on an empty stack
 
 ## Examples
 
@@ -49,10 +49,10 @@ Key characteristics:
 
 ```typescript
 import { handler_0x50_POP } from '@tevm/voltaire/evm/stack/handlers';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // Discard top value
-const frame = createFrame({
+const frame = Frame({
   stack: [42n, 100n],
   gasRemaining: 1000n
 });
@@ -266,7 +266,7 @@ assembly {
 ```typescript
 import { consumeGas } from "../../Frame/consumeGas.js";
 import { popStack } from "../../Frame/popStack.js";
-import { QuickStep } from "../../../primitives/GasConstants/BrandedGasConstants/constants.js";
+import { QuickStep } from "../../../primitives/GasConstants/constants.js";
 
 /**
  * POP opcode (0x50) - Remove top item from stack
@@ -295,7 +295,7 @@ export function handler_0x50_POP(frame: FrameType): EvmError | null {
 
 ```typescript
 // Stack underflow
-const frame = createFrame({ stack: [] });
+const frame = Frame({ stack: [] });
 const err = handler_0x50_POP(frame);
 
 console.log(err); // { type: "StackUnderflow" }
@@ -305,7 +305,7 @@ console.log(err); // { type: "StackUnderflow" }
 
 ```typescript
 // Success case
-const frame = createFrame({ stack: [100n] });
+const frame = Frame({ stack: [100n] });
 const err = handler_0x50_POP(frame);
 
 console.log(err); // null
@@ -316,7 +316,7 @@ console.log(frame.stack); // []
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({
+const frame = Frame({
   stack: [42n],
   gasRemaining: 1n
 });
@@ -329,7 +329,7 @@ console.log(err); // { type: "OutOfGas" }
 
 ```typescript
 // Works at any depth
-const frame = createFrame({
+const frame = Frame({
   stack: new Array(1024).fill(0n)
 });
 

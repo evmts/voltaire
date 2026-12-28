@@ -3,9 +3,9 @@ title: "SELFBALANCE (0x47)"
 description: "Get the balance of the currently executing contract"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -54,40 +54,27 @@ This is significantly cheaper than the equivalent sequence:
 ### Basic Usage
 
 ```typescript
-import { selfbalance } from '@tevm/voltaire/evm/block';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { handler_0x47_SELFBALANCE } from '@tevm/voltaire/evm/block';
+import { Frame } from '@tevm/voltaire/evm/Frame';
+import { ISTANBUL } from '@tevm/voltaire/Hardfork';
 
-const contractAddress = new Uint8Array(20).fill(0xaa);
+const frame = Frame({ hardfork: ISTANBUL });
+frame.selfBalance = 1_500_000_000_000_000_000n; // 1.5 ETH
 
-const frame = createFrame({
-  stack: [],
-  hardfork: 'ISTANBUL',
-  address: contractAddress,
-  evm: {
-    get_balance: (addr) => {
-      if (addr.every((b, i) => b === contractAddress[i])) {
-        return 1_500_000_000_000_000_000n; // 1.5 ETH
-      }
-      return 0n;
-    }
-  }
-});
-
-const err = selfbalance(frame);
+const err = handler_0x47_SELFBALANCE(frame);
 console.log(frame.stack); // [1500000000000000000n]
-console.log(frame.gasRemaining); // Original - 5
+console.log(frame.gasRemaining); // 999995n (5 gas)
 ```
 
 ### Pre-Istanbul Error
 
 ```typescript
 // Before Istanbul hardfork
-const preIstanbulFrame = createFrame({
-  hardfork: 'PETERSBURG',
-  address: contractAddress
-});
+import { PETERSBURG } from '@tevm/voltaire/Hardfork';
 
-const err = selfbalance(preIstanbulFrame);
+const preIstanbulFrame = Frame({ hardfork: PETERSBURG });
+
+const err = handler_0x47_SELFBALANCE(preIstanbulFrame);
 console.log(err); // { type: "InvalidOpcode" }
 ```
 
@@ -95,12 +82,13 @@ console.log(err); // { type: "InvalidOpcode" }
 
 ```typescript
 // Check if contract has sufficient balance
-selfbalance(frame);
-const balance = frame.stack[0];
 const required = 1_000_000_000_000_000_000n; // 1 ETH
 
-const hasFunds = balance >= required;
-console.log(`Sufficient funds: ${hasFunds}`);
+const frame = Frame();
+frame.selfBalance = 1_500_000_000_000_000_000n; // 1.5 ETH
+
+handler_0x47_SELFBALANCE(frame);
+console.log(frame.stack[0] >= required); // true
 ```
 
 ## Gas Cost
@@ -322,25 +310,19 @@ contract GasAware {
  * SELFBALANCE opcode (0x47) - Get balance of executing contract
  * Available: Istanbul+
  */
-export function selfbalance(frame: FrameType): EvmError | null {
-  // Check hardfork availability
-  if (frame.evm.hardfork.isBefore('ISTANBUL')) {
+export function handler_0x47_SELFBALANCE(frame: FrameType): EvmError | null {
+  if (frame.hardfork && !isAtLeast(frame.hardfork, ISTANBUL)) {
     return { type: "InvalidOpcode" };
   }
+  const gasErr = consumeGas(frame, FastStep);
+  if (gasErr) return gasErr;
 
-  // Consume gas (GasFastStep = 5)
-  frame.gasRemaining -= 5n;
-  if (frame.gasRemaining < 0n) {
-    frame.gasRemaining = 0n;
-    return { type: "OutOfGas" };
-  }
+  // Use selfBalance from block context (balance of executing account)
+  // Note: selfBalance should be set by the caller/host, not frame.value (call value)
+  const balance = frame.selfBalance ?? 0n;
 
-  // Get balance of current contract
-  const balance = frame.evm.get_balance(frame.address);
-
-  // Push to stack
-  if (frame.stack.length >= 1024) return { type: "StackOverflow" };
-  frame.stack.push(balance);
+  const pushErr = pushStack(frame, balance);
+  if (pushErr) return pushErr;
 
   frame.pc += 1;
   return null;
@@ -355,12 +337,11 @@ export function selfbalance(frame: FrameType): EvmError | null {
 
 ```typescript
 // Before Istanbul: InvalidOpcode
-const frame = createFrame({
-  hardfork: 'CONSTANTINOPLE',
-  address: contractAddress
-});
+import { CONSTANTINOPLE } from '@tevm/voltaire/Hardfork';
 
-const err = selfbalance(frame);
+const frame = Frame({ hardfork: CONSTANTINOPLE });
+
+const err = handler_0x47_SELFBALANCE(frame);
 console.log(err); // { type: "InvalidOpcode" }
 ```
 
@@ -368,15 +349,10 @@ console.log(err); // { type: "InvalidOpcode" }
 
 ```typescript
 // Contract with no ETH
-const frame = createFrame({
-  hardfork: 'ISTANBUL',
-  address: contractAddress,
-  evm: {
-    get_balance: () => 0n
-  }
-});
+const frame = Frame();
+frame.selfBalance = 0n;
 
-selfbalance(frame);
+handler_0x47_SELFBALANCE(frame);
 console.log(frame.stack); // [0n]
 ```
 
@@ -384,32 +360,26 @@ console.log(frame.stack); // [0n]
 
 ```typescript
 // Theoretical maximum balance
-const frame = createFrame({
-  hardfork: 'ISTANBUL',
-  address: contractAddress,
-  evm: {
-    get_balance: () => (1n << 256n) - 1n
-  }
-});
+const MAX = (1n << 256n) - 1n;
+const frame = Frame();
+frame.selfBalance = MAX;
 
-selfbalance(frame);
-console.log(frame.stack); // [max u256]
+handler_0x47_SELFBALANCE(frame);
+console.log(frame.stack); // [MAX]
 ```
 
 ### During ETH Transfer
 
 ```typescript
-// Balance mid-execution (after receive)
-const frame = createFrame({
-  hardfork: 'ISTANBUL',
-  address: contractAddress,
-  evm: {
-    get_balance: () => 1_000_000_000_000_000_000n + 500_000_000_000_000_000n
-    // Original 1 ETH + 0.5 ETH just received
-  }
-});
+// The host credits the value of a call before it runs the code, so it must set
+// selfBalance to a balance that includes the value
+const before = 1_000_000_000_000_000_000n; // 1 ETH
+const received = 500_000_000_000_000_000n; // 0.5 ETH
 
-selfbalance(frame);
+const frame = Frame();
+frame.selfBalance = before + received;
+
+handler_0x47_SELFBALANCE(frame);
 console.log(frame.stack); // [1500000000000000000n]
 ```
 

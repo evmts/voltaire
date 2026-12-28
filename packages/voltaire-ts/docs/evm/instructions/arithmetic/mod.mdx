@@ -3,9 +3,9 @@ title: "MOD (0x06)"
 description: "Unsigned modulo operation with modulo-by-zero returning zero"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -52,25 +52,25 @@ The result satisfies: `a = (a / b) * b + (a % b)` for all `b ≠ 0`.
 
 ```typescript
 import { mod } from '@tevm/voltaire/evm/arithmetic';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // 10 % 3 = 1
-const frame = createFrame({ stack: [10n, 3n] });
+const frame = Frame({ stack: [3n, 10n] });
 const err = mod(frame);
 
 console.log(frame.stack); // [1n]
-console.log(frame.gasRemaining); // Original - 5
+console.log(frame.gasRemaining); // 999995n (5 gas)
 ```
 
 ### Even/Odd Check
 
 ```typescript
 // Check if number is even (n % 2 == 0)
-const frame = createFrame({ stack: [42n, 2n] });
+const frame = Frame({ stack: [2n, 42n] });
 mod(frame);
 console.log(frame.stack); // [0n] - even
 
-const frame2 = createFrame({ stack: [43n, 2n] });
+const frame2 = Frame({ stack: [2n, 43n] });
 mod(frame2);
 console.log(frame2.stack); // [1n] - odd
 ```
@@ -79,7 +79,7 @@ console.log(frame2.stack); // [1n] - odd
 
 ```typescript
 // Modulo by zero returns 0 (no exception)
-const frame = createFrame({ stack: [42n, 0n] });
+const frame = Frame({ stack: [0n, 42n] });
 const err = mod(frame);
 
 console.log(frame.stack); // [0n]
@@ -90,7 +90,7 @@ console.log(err); // null (no error!)
 
 ```typescript
 // n % 2^k extracts lower k bits
-const frame = createFrame({ stack: [0x12345678n, 0x100n] }); // % 256
+const frame = Frame({ stack: [0x100n, 0x12345678n] }); // % 256
 mod(frame);
 
 console.log(frame.stack); // [0x78n] - lower 8 bits
@@ -100,17 +100,17 @@ console.log(frame.stack); // [0x78n] - lower 8 bits
 
 ```typescript
 // n % n = 0
-const frame1 = createFrame({ stack: [42n, 42n] });
+const frame1 = Frame({ stack: [42n, 42n] });
 mod(frame1);
 console.log(frame1.stack); // [0n]
 
 // n % 1 = 0
-const frame2 = createFrame({ stack: [42n, 1n] });
+const frame2 = Frame({ stack: [1n, 42n] });
 mod(frame2);
 console.log(frame2.stack); // [0n]
 
 // n % (n+1) = n (when n < n+1)
-const frame3 = createFrame({ stack: [42n, 43n] });
+const frame3 = Frame({ stack: [43n, 42n] });
 mod(frame3);
 console.log(frame3.stack); // [42n]
 ```
@@ -135,12 +135,12 @@ MOD and DIV are typically implemented together in hardware, hence identical cost
 
 ```typescript
 // 0 % 0 = 0 (special case)
-const frame = createFrame({ stack: [0n, 0n] });
+const frame = Frame({ stack: [0n, 0n] });
 mod(frame);
 console.log(frame.stack); // [0n]
 
 // 0 % n = 0 (for any n)
-const frame2 = createFrame({ stack: [0n, 42n] });
+const frame2 = Frame({ stack: [42n, 0n] });
 mod(frame2);
 console.log(frame2.stack); // [0n]
 ```
@@ -149,7 +149,7 @@ console.log(frame2.stack); // [0n]
 
 ```typescript
 // a % b = a when a < b
-const frame = createFrame({ stack: [5n, 10n] });
+const frame = Frame({ stack: [10n, 5n] });
 mod(frame);
 
 console.log(frame.stack); // [5n]
@@ -160,11 +160,11 @@ console.log(frame.stack); // [5n]
 ```typescript
 // Large number modulo
 const MAX = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [MAX, 100n] });
+const frame = Frame({ stack: [100n, MAX] });
 mod(frame);
 
-// MAX % 100 = 99 (since MAX = 100k + 99 for some k)
-console.log(frame.stack); // [99n]
+// MAX % 100 = 35 (the last two decimal digits of MAX)
+console.log(frame.stack); // [35n]
 ```
 
 ### Power of Two Modulus
@@ -178,9 +178,9 @@ const cases = [
 ];
 
 for (const [a, b] of cases) {
-  const frame = createFrame({ stack: [a, b] });
+  const frame = Frame({ stack: [b, a] });
   mod(frame);
-  console.log(frame.stack[0]);
+  console.log(frame.stack[0]); // a & (b - 1n)
 }
 ```
 
@@ -312,13 +312,13 @@ import { mod } from './0x06_MOD.js';
 
 describe('MOD (0x06)', () => {
   it('computes modulo', () => {
-    const frame = createFrame([10n, 3n]);
+    const frame = createFrame([3n, 10n]);
     expect(mod(frame)).toBeNull();
     expect(frame.stack).toEqual([1n]);
   });
 
   it('handles modulo by zero', () => {
-    const frame = createFrame([42n, 0n]);
+    const frame = createFrame([0n, 42n]);
     expect(mod(frame)).toBeNull();
     expect(frame.stack).toEqual([0n]);
   });
@@ -330,13 +330,13 @@ describe('MOD (0x06)', () => {
   });
 
   it('checks even number', () => {
-    const frame = createFrame([42n, 2n]);
+    const frame = createFrame([2n, 42n]);
     expect(mod(frame)).toBeNull();
     expect(frame.stack).toEqual([0n]);
   });
 
   it('checks odd number', () => {
-    const frame = createFrame([43n, 2n]);
+    const frame = createFrame([2n, 43n]);
     expect(mod(frame)).toBeNull();
     expect(frame.stack).toEqual([1n]);
   });
@@ -348,19 +348,19 @@ describe('MOD (0x06)', () => {
   });
 
   it('handles n % 1 = 0', () => {
-    const frame = createFrame([42n, 1n]);
+    const frame = createFrame([1n, 42n]);
     expect(mod(frame)).toBeNull();
     expect(frame.stack).toEqual([0n]);
   });
 
   it('handles a < b case', () => {
-    const frame = createFrame([5n, 10n]);
+    const frame = createFrame([10n, 5n]);
     expect(mod(frame)).toBeNull();
     expect(frame.stack).toEqual([5n]);
   });
 
   it('consumes correct gas (5)', () => {
-    const frame = createFrame([10n, 3n], 100n);
+    const frame = createFrame([3n, 10n], 100n);
     expect(mod(frame)).toBeNull();
     expect(frame.gasRemaining).toBe(95n);
   });

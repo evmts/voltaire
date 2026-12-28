@@ -3,9 +3,9 @@ title: "BLOBHASH (0x49)"
 description: "Get versioned blob hash by index from EIP-4844 blob transaction"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -64,36 +64,36 @@ Length: 32 bytes
 ### Basic Usage
 
 ```typescript
-import { blobhash } from '@tevm/voltaire/evm/block';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { handler_0x49_BLOBHASH } from '@tevm/voltaire/evm/block';
+import { Frame } from '@tevm/voltaire/evm/Frame';
+import { CANCUN } from '@tevm/voltaire/Hardfork';
 
-const blobHash0 = Bytes32();
-blobHash0[0] = 0x01; // Version byte
-// ... rest of hash
+// A versioned hash starts with the version byte 0x01
+const blobHash0 = 0x01abababababababababababababababababababababababababababababababn;
 
-const frame = createFrame({
+const frame = Frame({
   stack: [0n], // Query index 0
-  hardfork: 'CANCUN',
-  evm: {
-    blob_versioned_hashes: [blobHash0]
-  }
+  hardfork: CANCUN,
 });
+frame.blobVersionedHashes = [blobHash0];
 
-const err = blobhash(frame);
-console.log(frame.stack); // [hash as u256]
-console.log(frame.gasRemaining); // Original - 3
+const err = handler_0x49_BLOBHASH(frame);
+console.log(frame.stack); // [blobHash0]
+console.log(frame.gasRemaining); // 999997n (3 gas)
 ```
 
 ### Pre-Cancun Error
 
 ```typescript
+import { SHANGHAI } from '@tevm/voltaire/Hardfork';
+
 // Before Cancun hardfork
-const preCancunFrame = createFrame({
+const preCancunFrame = Frame({
   stack: [0n],
-  hardfork: 'SHANGHAI'
+  hardfork: SHANGHAI
 });
 
-const err = blobhash(preCancunFrame);
+const err = handler_0x49_BLOBHASH(preCancunFrame);
 console.log(err); // { type: "InvalidOpcode" }
 ```
 
@@ -101,15 +101,10 @@ console.log(err); // { type: "InvalidOpcode" }
 
 ```typescript
 // Query index beyond available blobs
-const frame = createFrame({
-  stack: [5n], // Index 5
-  hardfork: 'CANCUN',
-  evm: {
-    blob_versioned_hashes: [blob0, blob1] // Only 2 blobs
-  }
-});
+const frame = Frame({ stack: [5n] });
+frame.blobVersionedHashes = [0x01aan, 0x01bbn]; // Only 2 blobs (hashes shortened)
 
-blobhash(frame);
+handler_0x49_BLOBHASH(frame);
 console.log(frame.stack); // [0n] - Out of bounds returns 0
 ```
 
@@ -117,40 +112,26 @@ console.log(frame.stack); // [0n] - Out of bounds returns 0
 
 ```typescript
 // Access multiple blobs sequentially
-const frame = createFrame({
-  hardfork: 'CANCUN',
-  evm: {
-    blob_versioned_hashes: [hash0, hash1, hash2]
-  }
-});
+const frame = Frame();
+frame.blobVersionedHashes = [0x01aan, 0x01bbn, 0x01ccn]; // Shortened hashes
 
-// Get first blob hash
 frame.stack.push(0n);
-blobhash(frame);
-const firstHash = frame.stack.pop();
-
-// Get second blob hash
+handler_0x49_BLOBHASH(frame);
 frame.stack.push(1n);
-blobhash(frame);
-const secondHash = frame.stack.pop();
+handler_0x49_BLOBHASH(frame);
 
-console.log(`Hash 0: ${firstHash}, Hash 1: ${secondHash}`);
+console.log(frame.stack); // [0x01aan, 0x01bbn]
 ```
 
 ### Index Overflow Handling
 
 ```typescript
-// Index larger than usize can represent
-const frame = createFrame({
-  stack: [(1n << 256n) - 1n], // Maximum u256
-  hardfork: 'CANCUN',
-  evm: {
-    blob_versioned_hashes: [hash0]
-  }
-});
+// Any u256 index is accepted
+const frame = Frame({ stack: [(1n << 256n) - 1n] }); // Maximum u256
+frame.blobVersionedHashes = [0x01aan];
 
-blobhash(frame);
-console.log(frame.stack); // [0n] - Safely returns 0
+handler_0x49_BLOBHASH(frame);
+console.log(frame.stack); // [0n]
 ```
 
 ## Gas Cost
@@ -413,40 +394,25 @@ uint256 constant BLOB_SIZE = 128 * 1024; // 128 KB per blob
  * BLOBHASH opcode (0x49) - Get versioned blob hash
  * Available: Cancun+ (EIP-4844)
  */
-export function blobhash(frame: FrameType): EvmError | null {
-  // Check hardfork availability
-  if (frame.evm.hardfork.isBefore('CANCUN')) {
+export function handler_0x49_BLOBHASH(frame: FrameType): EvmError | null {
+  if (frame.hardfork && !isAtLeast(frame.hardfork, CANCUN)) {
     return { type: "InvalidOpcode" };
   }
+  const gasErr = consumeGas(frame, FastestStep);
+  if (gasErr) return gasErr;
 
-  // Consume gas (GasFastestStep = 3)
-  frame.gasRemaining -= 3n;
-  if (frame.gasRemaining < 0n) {
-    frame.gasRemaining = 0n;
-    return { type: "OutOfGas" };
-  }
+  const { value: index, error: popErr } = popStack(frame);
+  if (popErr) return popErr;
 
-  // Pop index
-  if (frame.stack.length < 1) return { type: "StackUnderflow" };
-  const index = frame.stack.pop();
-
-  // Get blob hash at index, or 0 if out of bounds
+  // Return the blob versioned hash at the given index, or 0 if out of bounds
   let hashValue = 0n;
-
-  if (index < BigInt(frame.evm.blob_versioned_hashes.length)) {
-    const indexNum = Number(index);
-    const blobHash = frame.evm.blob_versioned_hashes[indexNum];
-
-    // Convert 32-byte hash to u256
-    for (const byte of blobHash) {
-      hashValue = (hashValue << 8n) | BigInt(byte);
-    }
+  const blobHashes = frame.blobVersionedHashes;
+  if (blobHashes && index < BigInt(blobHashes.length)) {
+    hashValue = blobHashes[Number(index)] ?? 0n;
   }
-  // else: out of bounds, hashValue remains 0
 
-  // Push result
-  if (frame.stack.length >= 1024) return { type: "StackOverflow" };
-  frame.stack.push(hashValue);
+  const pushErr = pushStack(frame, hashValue);
+  if (pushErr) return pushErr;
 
   frame.pc += 1;
   return null;
@@ -460,13 +426,15 @@ export function blobhash(frame: FrameType): EvmError | null {
 ### Pre-Cancun Execution
 
 ```typescript
+import { SHANGHAI } from '@tevm/voltaire/Hardfork';
+
 // Before Cancun: InvalidOpcode
-const frame = createFrame({
+const frame = Frame({
   stack: [0n],
-  hardfork: 'SHANGHAI'
+  hardfork: SHANGHAI
 });
 
-const err = blobhash(frame);
+const err = handler_0x49_BLOBHASH(frame);
 console.log(err); // { type: "InvalidOpcode" }
 ```
 
@@ -474,46 +442,33 @@ console.log(err); // { type: "InvalidOpcode" }
 
 ```typescript
 // Non-blob transaction (empty array)
-const frame = createFrame({
-  stack: [0n],
-  hardfork: 'CANCUN',
-  evm: {
-    blob_versioned_hashes: []
-  }
-});
+const frame = Frame({ stack: [0n] });
+frame.blobVersionedHashes = [];
 
-blobhash(frame);
+handler_0x49_BLOBHASH(frame);
 console.log(frame.stack); // [0n]
 ```
 
 ### Maximum Blob Index
 
 ```typescript
-// Access last blob in max-blob transaction
-const frame = createFrame({
-  stack: [5n], // Index 5 (6th blob, 0-indexed)
-  hardfork: 'CANCUN',
-  evm: {
-    blob_versioned_hashes: new Array(6).fill(mockHash)
-  }
-});
+// The index is zero-based, so index 5 is the sixth blob
+const frame = Frame({ stack: [5n] });
+frame.blobVersionedHashes = [0x01aan, 0x01bbn, 0x01ccn, 0x01ddn, 0x01een, 0x01ffn];
 
-blobhash(frame);
-console.log(frame.stack); // [hash as u256]
+handler_0x49_BLOBHASH(frame);
+console.log(frame.stack); // [0x01ffn]
 ```
 
 ### Index Overflow
 
 ```typescript
-// Index too large for usize
-const frame = createFrame({
-  stack: [BigInt(Number.MAX_SAFE_INTEGER) + 1000n],
-  hardfork: 'CANCUN',
-  evm: { blob_versioned_hashes: [hash0] }
-});
+// Index above Number.MAX_SAFE_INTEGER
+const frame = Frame({ stack: [BigInt(Number.MAX_SAFE_INTEGER) + 1000n] });
+frame.blobVersionedHashes = [0x01aan];
 
-blobhash(frame);
-console.log(frame.stack); // [0n] - Safely handled
+handler_0x49_BLOBHASH(frame);
+console.log(frame.stack); // [0n]
 ```
 
 ## Benchmarks

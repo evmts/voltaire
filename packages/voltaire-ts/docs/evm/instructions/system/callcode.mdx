@@ -3,9 +3,9 @@ title: "CALLCODE (0xf2)"
 description: "Execute code in current context - DEPRECATED, use DELEGATECALL instead"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -35,7 +35,7 @@ outLength (returndata size)
 success   (1 if call succeeded, 0 if failed)
 ```
 
-**Gas Cost:** 700 + value_transfer + cold_access + memory_expansion
+**Gas Cost:** account_access + value_transfer + memory_expansion
 
 **Operation:**
 ```
@@ -51,9 +51,8 @@ CALLCODE executes foreign code with confusing context semantics:
 
 1. **Pop 7 stack arguments** (same as CALL)
 2. **Calculate gas cost:**
-   - Base: 700 gas (Tangerine Whistle+)
+   - Account access: 2,600 gas cold or 100 gas warm (700 gas from Tangerine Whistle to Istanbul)
    - Value transfer: +9,000 gas if value > 0
-   - Cold access: +2,600 gas for first access (Berlin+)
    - Memory expansion for input and output regions
 3. **Read calldata** from memory
 4. **Forward gas:** Up to 63/64 of remaining gas (EIP-150)
@@ -82,25 +81,37 @@ CALLCODE executes foreign code with confusing context semantics:
 ### Basic CALLCODE (Don't Do This!)
 
 ```typescript
-import { CALLCODE } from '@tevm/voltaire/evm/system';
+import { callcode } from '@tevm/voltaire/evm/system';
+import { Frame } from '@tevm/voltaire/evm/Frame';
+import { Host } from '@tevm/voltaire/evm/Host';
 
-// DON'T USE - deprecated opcode
-const frame = createFrame({
-  gasRemaining: 1000000n,
-  address: Address("0x1234..."),
+let params;
+const host = {
+  ...Host.createMemoryHost(),
+  call: (received) => {
+    params = received;
+    return { success: true, gasUsed: 0n, output: new Uint8Array(0), logs: [], gasRefund: 0n };
+  },
+};
+
+const frame = Frame({
+  address: new Uint8Array(20).fill(0xaa),
+  caller: new Uint8Array(20).fill(0xbb),
 });
+frame.stack.push(0n, 0n, 0n, 0n); // outLength, outOffset, inLength, inOffset
+frame.stack.push(5n, 0x1234n, 100_000n); // value, address of the code, gas
 
-// Stack: [gas=100000, address, value=0, inOffset=0, inLength=0, outOffset=0, outLength=0]
-frame.stack.push(0n);                               // outLength
-frame.stack.push(0n);                               // outOffset
-frame.stack.push(0n);                               // inLength
-frame.stack.push(0n);                               // inOffset
-frame.stack.push(0n);                               // value
-frame.stack.push(BigInt("0x742d35Cc..."));          // address (code source)
-frame.stack.push(100000n);                          // gas
+console.log(callcode(frame, host)); // null
+console.log(params.callType, params.value); // 'CALLCODE', 5n
 
-// USE DELEGATECALL INSTEAD!
+// The code sees this contract as msg.sender. DELEGATECALL keeps the original sender.
+console.log(params.caller); // frame.address
+
+// 2600 cold + 9000 for the value - 2300 stipend that the code did not use
+console.log(1_000_000n - frame.gasRemaining); // 9300n
 ```
+
+Use DELEGATECALL instead.
 
 ### Why CALLCODE is Confusing
 
@@ -205,11 +216,13 @@ contract NewPattern {
 
 ## Gas Cost
 
-**Total cost:** 700 + value_transfer + cold_access + memory_expansion + forwarded_gas
+**Total cost:** account_access + value_transfer + memory_expansion + forwarded_gas
 
-### Base Cost: 700 gas (Tangerine Whistle+)
+### Account Access
 
-**Pre-Tangerine Whistle:** 40 gas
+- From Berlin (EIP-2929): 2,600 gas for the first access to the address in the transaction, 100 gas after that
+- Tangerine Whistle to Istanbul: 700 gas
+- Before Tangerine Whistle: 40 gas
 
 ### Value Transfer: +9,000 gas
 
@@ -221,17 +234,6 @@ if (value > 0) {
 ```
 
 **Note:** No new account cost - value sent to caller's own address.
-
-### Cold Access: +2,600 gas (Berlin+)
-
-**EIP-2929 (Berlin+):** First access to target address:
-```
-if (firstAccess(address)) {
-  cost += 2600  // ColdAccountAccess
-} else {
-  cost += 100   // WarmStorageRead
-}
-```
 
 ### Memory Expansion
 
@@ -347,6 +349,8 @@ contract ConfusingValue {
 
 ## Implementation
 
+`chargeCall` computes the gas. It is in [`callGas.js`](https://github.com/evmts/voltaire/blob/main/packages/voltaire-ts/src/evm/system/callGas.js).
+
 <Tabs>
 <Tab title="TypeScript">
 ```typescript
@@ -354,75 +358,36 @@ contract ConfusingValue {
  * CALLCODE opcode (0xf2) - DEPRECATED
  * Execute code in current context
  */
-export function callcode(frame: FrameType): EvmError | null {
-  // Pop 7 arguments (same as CALL)
+export function callcode(frame: FrameType, host: BrandedHost): EvmError | null {
   const gas = popStack(frame);
+  if (gas.error) return gas.error;
   const address = popStack(frame);
+  if (address.error) return address.error;
   const value = popStack(frame);
+  if (value.error) return value.error;
   const inOffset = popStack(frame);
+  if (inOffset.error) return inOffset.error;
   const inLength = popStack(frame);
+  if (inLength.error) return inLength.error;
   const outOffset = popStack(frame);
+  if (outOffset.error) return outOffset.error;
   const outLength = popStack(frame);
+  if (outLength.error) return outLength.error;
 
-  // Calculate gas cost
-  let gasCost = 700n;  // Base (Tangerine Whistle+)
-
-  // Value transfer (even though to self)
-  if (value > 0n) {
-    gasCost += 9000n;
-    // No new account cost - value sent to self
-  }
-
-  // Cold access cost (Berlin+)
-  const accessCost = getAccessCost(address);
-  gasCost += accessCost;
-
-  // Memory expansion
-  const inEnd = inLength > 0 ? inOffset + inLength : 0;
-  const outEnd = outLength > 0 ? outOffset + outLength : 0;
-  const maxEnd = Math.max(inEnd, outEnd);
-
-  if (maxEnd > 0) {
-    gasCost += memoryExpansionCost(frame, maxEnd);
-    updateMemorySize(frame, maxEnd);
-  }
-
-  // Calculate forwarded gas (63/64 rule)
-  const afterCharge = frame.gasRemaining - gasCost;
-  const maxForward = afterCharge - afterCharge / 64n;
-  const forwardedGas = min(gas, maxForward);
-
-  // Charge total cost
-  consumeGas(frame, gasCost + forwardedGas);
-
-  // Read calldata
-  const calldata = readMemory(frame, inOffset, inLength);
-
-  // Execute in caller context with target's code
-  const result = executeCallCode({
-    codeAddress: address,      // Code to execute
-    storageAddress: frame.address,  // Storage to modify
-    sender: frame.address,     // msg.sender = caller
-    value: value,              // msg.value = specified
-    data: calldata,
-    gas: forwardedGas
+  return executeCall(frame, host, {
+    callType: "CALLCODE",
+    gas: gas.value,
+    address: address.value,
+    value: value.value,
+    transferValue: value.value,
+    caller: frame.address,
+    isStatic: frame.isStatic,
+    collectLogs: true,
+    inOffset: inOffset.value,
+    inLength: inLength.value,
+    outOffset: outOffset.value,
+    outLength: outLength.value,
   });
-
-  // Refund unused gas
-  frame.gasRemaining += result.gasLeft;
-
-  // Copy returndata
-  const copySize = min(outLength, result.returnData.length);
-  writeMemory(frame, outOffset, result.returnData.slice(0, copySize));
-
-  // Set return_data buffer
-  frame.returnData = result.returnData;
-
-  // Push success flag
-  pushStack(frame, result.success ? 1n : 0n);
-
-  frame.pc += 1;
-  return null;
 }
 ```
 </Tab>

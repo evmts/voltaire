@@ -16,7 +16,7 @@ describe("GT (0x11) - Documentation Examples", async () => {
 
 	describe("Basic Comparison", () => {
 		it("10 > 5 = 1 (true)", () => {
-			const frame = createFrame([10n, 5n]);
+			const frame = createFrame([5n, 10n]);
 			const err = GT(frame);
 
 			expect(err).toBeNull();
@@ -36,7 +36,7 @@ describe("GT (0x11) - Documentation Examples", async () => {
 
 	describe("Lesser Value", () => {
 		it("20 > 30 = 0 (false)", () => {
-			const frame = createFrame([20n, 30n]);
+			const frame = createFrame([30n, 20n]);
 			const err = GT(frame);
 
 			expect(err).toBeNull();
@@ -46,13 +46,13 @@ describe("GT (0x11) - Documentation Examples", async () => {
 
 	describe("Zero Comparison", () => {
 		it("1 > 0 = 1 (true)", () => {
-			const frame = createFrame([1n, 0n]);
+			const frame = createFrame([0n, 1n]);
 			GT(frame);
 			expect(frame.stack).toEqual([1n]);
 		});
 
 		it("0 > 1 = 0 (false)", () => {
-			const frame = createFrame([0n, 1n]);
+			const frame = createFrame([1n, 0n]);
 			GT(frame);
 			expect(frame.stack).toEqual([0n]);
 		});
@@ -61,7 +61,7 @@ describe("GT (0x11) - Documentation Examples", async () => {
 	describe("Maximum Values", () => {
 		it("MAX > (MAX - 1) = 1 (true)", () => {
 			const MAX = (1n << 256n) - 1n;
-			const frame = createFrame([MAX, MAX - 1n]);
+			const frame = createFrame([MAX - 1n, MAX]);
 			GT(frame);
 
 			expect(frame.stack).toEqual([1n]);
@@ -71,7 +71,7 @@ describe("GT (0x11) - Documentation Examples", async () => {
 	describe("Unsigned Treatment", () => {
 		it("2^255 > 1 = 1 (true, unsigned)", () => {
 			const SIGN_BIT = 1n << 255n;
-			const frame = createFrame([SIGN_BIT, 1n]);
+			const frame = createFrame([1n, SIGN_BIT]);
 			GT(frame);
 
 			expect(frame.stack).toEqual([1n]);
@@ -81,14 +81,14 @@ describe("GT (0x11) - Documentation Examples", async () => {
 	describe("Edge Cases", () => {
 		it("MAX > 0 = 1", () => {
 			const MAX = (1n << 256n) - 1n;
-			const frame = createFrame([MAX, 0n]);
+			const frame = createFrame([0n, MAX]);
 			GT(frame);
 			expect(frame.stack).toEqual([1n]);
 		});
 
 		it("0 > MAX = 0", () => {
 			const MAX = (1n << 256n) - 1n;
-			const frame = createFrame([0n, MAX]);
+			const frame = createFrame([MAX, 0n]);
 			GT(frame);
 			expect(frame.stack).toEqual([0n]);
 		});
@@ -108,7 +108,7 @@ describe("GT (0x11) - Documentation Examples", async () => {
 		});
 
 		it("returns OutOfGas when insufficient gas", () => {
-			const frame = createFrame([10n, 5n], 2n);
+			const frame = createFrame([5n, 10n], 2n);
 			const err = GT(frame);
 
 			expect(err).toEqual({ type: "OutOfGas" });
@@ -118,7 +118,7 @@ describe("GT (0x11) - Documentation Examples", async () => {
 
 	describe("Gas Cost", () => {
 		it("consumes 3 gas (GasFastestStep)", () => {
-			const frame = createFrame([10n, 5n], 100n);
+			const frame = createFrame([5n, 10n], 100n);
 			const err = GT(frame);
 
 			expect(err).toBeNull();

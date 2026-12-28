@@ -3,9 +3,9 @@ title: "DUP4 (0x83)"
 description: "Duplicate 4th stack item"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -51,17 +51,17 @@ Key characteristics:
 
 ```typescript
 import { handler_0x83_DUP4 } from '@tevm/voltaire/evm/stack/handlers';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // Duplicate 4th item
-const frame = createFrame({
+const frame = Frame({
   stack: [400n, 300n, 200n, 100n],
   gasRemaining: 1000n
 });
 
 const err = handler_0x83_DUP4(frame);
 
-console.log(frame.stack); // [400n, 300n, 200n, 100n, 100n] - 4th item duplicated
+console.log(frame.stack); // [400n, 300n, 200n, 100n, 400n] - 4th item duplicated
 console.log(frame.gasRemaining); // 997n (3 gas consumed)
 ```
 
@@ -221,7 +221,7 @@ export function handler_0x83_DUP4(frame: FrameType): EvmError | null {
 
 ```typescript
 // Insufficient stack depth
-const frame = createFrame({
+const frame = Frame({
   stack: [100n, 100n, 100n]  // Only 3 items
 });
 
@@ -233,7 +233,7 @@ console.log(err); // { type: "StackUnderflow" }
 
 ```typescript
 // Stack at maximum, can't add more
-const frame = createFrame({
+const frame = Frame({
   stack: new Array(1024).fill(0n)
 });
 
@@ -245,7 +245,7 @@ console.log(err); // { type: "StackOverflow" }
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({
+const frame = Frame({
   stack: [100n, 100n, 100n, 100n],
   gasRemaining: 2n  // Need 3
 });
@@ -259,8 +259,8 @@ console.log(err); // { type: "OutOfGas" }
 ```typescript
 // Duplicate max uint256
 const MAX = (1n << 256n) - 1n;
-const frame = createFrame({
-  stack: [0n, 0n, 0n, MAX]
+const frame = Frame({
+  stack: [MAX, 0n, 0n, 0n]
 });
 
 handler_0x83_DUP4(frame);

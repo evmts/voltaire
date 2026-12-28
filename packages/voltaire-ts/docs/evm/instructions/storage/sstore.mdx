@@ -3,9 +3,9 @@ title: "SSTORE (0x55)"
 description: "Save word to persistent storage with complex gas pricing and refunds (EIP-2200, EIP-2929, EIP-3529)"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -15,9 +15,9 @@ description: "Save word to persistent storage with complex gas pricing and refun
 
 SSTORE writes a 256-bit value to persistent storage. Unlike SLOAD, SSTORE has complex gas pricing:
 
-- **Sentry check:** Requires >= 2300 gas remaining (EIP-2200)
+- **Sentry check:** Requires more than 2300 gas remaining (EIP-2200)
 - **Cost varies:** Depends on current value, original value, and warm/cold access
-- **Refunds:** Up to 4800 gas refunded for clearing slots (EIP-3529)
+- **Refunds:** 4800 gas for clearing a slot, and up to 19900 gas for restoring its original value (EIP-3529)
 
 This operation commits data to blockchain state and powers smart contract state management.
 
@@ -35,57 +35,56 @@ value (256-bit value to store)
 ```
 
 **Gas Cost:** Complex (see detailed table below)
-- **Base:** 100-5000 gas depending on operation type
-- **Cold access:** Additional 2100 gas for first-time write
-- **Sentry:** Requires >= 2300 gas remaining
-- **Refund:** Up to 4800 gas refunded when clearing
+- **Base:** 100, 2900 or 20000 gas
+- **Cold access:** Additional 2100 gas for the first access to the slot
+- **Sentry:** Requires more than 2300 gas remaining
+- **Refund:** 4800 gas for clearing, up to 19900 gas for restoring the original value
 
 **Operation:**
 ```
 key = pop()
 value = pop()
 
-// Check sentry (EIP-2200)
-if (gasRemaining < 2300) fail
+if (gasRemaining <= 2300) fail  // EIP-2200
 
-// Compute gas based on current/original value
-if (currentValue == 0 && value != 0) cost = 20000  // Set
-else if (currentValue != 0 || value != 0) cost = 5000  // Reset
-else cost = 0  // Noop, already zero
-
-// Refund if clearing
-if (value == 0 && currentValue != 0) refund = 4800  // EIP-3529
+cost = slot is cold ? 2100 : 0  // EIP-2929
+if (value == current) cost += 100
+else if (current != original) cost += 100  // Already changed in this transaction
+else if (original == 0) cost += 20000
+else cost += 2900
 
 storage[address][key] = value
-gasRemaining -= cost
 ```
 
 ## Behavior
 
 SSTORE modifies an account's storage and marks the slot as changed in the transaction:
 
-1. **Pop key and value** from stack
-2. **Check sentry** - Requires >= 2300 gas remaining (EIP-2200)
-3. **Prevent state modification in static calls** - Return WriteProtection error
+1. **Prevent state modification in static calls** - Return WriteProtection error
+2. **Pop key and value** from stack
+3. **Check sentry** - Requires more than 2300 gas remaining (EIP-2200)
 4. **Compute gas cost** based on:
    - Current value (what's stored now)
    - Original value (what was before transaction)
    - Whether slot is cold/warm (EIP-2929)
 5. **Consume gas** or return OutOfGas error
-6. **Apply refunds** for clearing (max 4800)
+6. **Apply refunds** for clearing or restoring the slot
 7. **Write to storage** and increment PC
 
 ### EIP-2200 Gas Metering
 
-Modern gas metering (Istanbul+) tracks two values:
+The cost depends on three values: the value at the start of the transaction (original), the value now (current) and the new value. These are the costs for a warm slot from London on. A cold slot costs 2100 more.
 
-| Case | Current | Original | Value | Cost | Refund | Notes |
-|------|---------|----------|-------|------|--------|-------|
-| Set | 0 | 0 | non-zero | 20000 | 0 | New entry |
-| Update | non-zero | non-zero | different | 5000 | 0 | Modify existing |
-| Clear | non-zero | non-zero | 0 | 5000 | 4800 | Refund on delete |
-| Restore | non-zero | non-zero | original | 5000 | 4800 | Return to original |
-| Noop | 0 | 0 | 0 | 0 | 0 | Already zero |
+| Case | Original | Current | New | Cost | Refund |
+|------|----------|---------|-----|------|--------|
+| No change | any | A | A | 100 | 0 |
+| Set | 0 | 0 | A | 20000 | 0 |
+| Update | A | A | B | 2900 | 0 |
+| Clear | A | A | 0 | 2900 | 4800 |
+| Change again | A | B | C | 100 | 0 |
+| Restore a value | A | B | A | 100 | 2800 |
+| Restore zero | 0 | A | 0 | 100 | 19900 |
+| Undo a clear | A | 0 | B | 100 | -4800 |
 
 ### Cold/Warm Access (EIP-2929)
 
@@ -98,168 +97,111 @@ Additional gas added for cold (first-access) writes:
 
 ### Refund Mechanics (EIP-3529)
 
-Refunds apply when clearing slots:
+- Clearing a slot adds 4800 gas to the refund counter. Writing a cleared slot again removes it.
+- Restoring the original value returns the part of the first write that was not needed: 2800 gas, or 19900 gas if the original value was zero.
+- The transaction returns at most 1/5 of the gas it used.
 
-```
-if (newValue == 0 && currentValue != 0) {
-  addRefund(4800)  // Max refund per cleared slot
-}
-```
-
-**Refund limit:** Maximum refund is 1/5 of total gas consumed in transaction.
+The handler adds refunds to `frame.gasRefunds`. The code that runs the transaction applies the limit.
 
 ## Examples
 
 ### Basic Storage Write
 
 ```typescript
-import { sstore } from '@tevm/voltaire/evm';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
-import { createMemoryHost } from '@tevm/voltaire/evm/Host';
+import { sstore } from '@tevm/voltaire/evm/storage/handlers';
+import { Frame } from '@tevm/voltaire/evm/Frame';
+import { Host } from '@tevm/voltaire/evm/Host';
 
-const host = createMemoryHost();
-const frame = createFrame({
-  stack: [0x42n, 0x1337n],  // [key, value]
-  gasRemaining: 30000n,
-  address: contractAddr,
-  isStatic: false,
-});
+const host = Host.createMemoryHost();
+const frame = Frame({ stack: [0x1337n, 0x42n], gasRemaining: 30_000n }); // value, key (top)
 
-const error = sstore(frame, host);
-
-console.log(error);              // null (success)
-console.log(frame.gasRemaining); // ~25000 (30000 - 5000 base)
-console.log(host.getStorage(contractAddr, 0x42n));  // 0x1337n
+console.log(sstore(frame, host)); // null
+console.log(host.getStorage(frame.address, 0x42n)); // 0x1337n
+console.log(frame.gasRemaining); // 7900n (20000 to set the slot, 2100 because it is cold)
 ```
 
 ### Zero to Non-Zero (Set)
 
 ```typescript
-// Writing non-zero to empty slot (Set operation)
-const host = createMemoryHost();
-const frame = createFrame({
-  stack: [0x42n, 0x1337n],  // [key, value]
-  gasRemaining: 30000n,
-  address: contractAddr,
-  isStatic: false,
-});
+const host = Host.createMemoryHost();
+const frame = Frame({ gasRemaining: 100_000n });
 
-// Before: slot 0x42 is empty (0)
-// After: slot 0x42 = 0x1337n
-const error = sstore(frame, host);
+const write = (slot, value) => {
+  const before = frame.gasRemaining;
+  frame.stack.push(value, slot);
+  sstore(frame, host);
+  return before - frame.gasRemaining;
+};
 
-console.log(frame.gasRemaining);  // 10000 (30000 - 20000 set cost)
+console.log(write(1n, 7n)); // 22100n (2100 cold + 20000 set)
+console.log(write(1n, 8n)); // 100n (the slot already changed in this transaction)
+console.log(write(1n, 8n)); // 100n (no change)
 ```
 
 ### Modify Existing (Update)
 
 ```typescript
-// Slot already has a value, writing different value
-const host = createMemoryHost();
-host.setStorage(contractAddr, 0x42n, 0x1111n);  // Pre-existing
+const host = Host.createMemoryHost();
+const frame = Frame({ stack: [0x2222n, 0x42n], gasRemaining: 10_000n });
+host.setStorage(frame.address, 0x42n, 0x1111n); // Stored before the transaction
 
-const frame = createFrame({
-  stack: [0x42n, 0x2222n],  // [key, new value]
-  gasRemaining: 10000n,
-  address: contractAddr,
-  isStatic: false,
-});
-
-const error = sstore(frame, host);
-
-console.log(frame.gasRemaining);  // 5000 (10000 - 5000 reset cost)
-console.log(host.getStorage(contractAddr, 0x42n));  // 0x2222n
+sstore(frame, host);
+console.log(frame.gasRemaining); // 5000n (2100 cold + 2900 update)
+console.log(host.getStorage(frame.address, 0x42n)); // 0x2222n
 ```
 
 ### Clear Storage (With Refund)
 
 ```typescript
-// Clearing a slot (setting to 0) - gets refund
-const host = createMemoryHost();
-host.setStorage(contractAddr, 0x42n, 0x1337n);  // Has value
+const host = Host.createMemoryHost();
+const frame = Frame({ stack: [0n, 0x42n], gasRemaining: 10_000n });
+host.setStorage(frame.address, 0x42n, 0x1337n);
 
-const frame = createFrame({
-  stack: [0x42n, 0n],  // [key, 0] - clearing
-  gasRemaining: 10000n,
-  address: contractAddr,
-  isStatic: false,
-});
-
-const error = sstore(frame, host);
-
-console.log(frame.gasRemaining);  // 5000 (10000 - 5000 clear cost)
-console.log(frame.refunds);       // 4800 (refund for clearing)
-console.log(host.getStorage(contractAddr, 0x42n));  // 0n (cleared)
+sstore(frame, host);
+console.log(frame.gasRemaining); // 5000n
+console.log(frame.gasRefunds); // 4800n
+console.log(host.getStorage(frame.address, 0x42n)); // 0n
 ```
 
 ### Restore to Original (Refund Path)
 
 ```typescript
-// Modifying and then restoring original value - gets refund
-const host = createMemoryHost();
-host.setStorage(contractAddr, 0x42n, 0x1337n);  // Original value
-const original = 0x1337n;
+const host = Host.createMemoryHost();
+const frame = Frame({ gasRemaining: 10_000n });
+host.setStorage(frame.address, 0x42n, 0x1337n);
 
-const frame = createFrame({
-  stack: [0x42n, 0x1337n],  // [key, original value]
-  gasRemaining: 10000n,
-  address: contractAddr,
-  isStatic: false,
-});
+frame.stack.push(0x2222n, 0x42n);
+sstore(frame, host); // Change the slot: 5000 gas
 
-// This might be second write in transaction
-// First write: SSTORE(0x42, 0x2222) - modifies
-// Second write: SSTORE(0x42, 0x1337) - restores
-// Second write costs 5000 and refunds 4800
+frame.stack.push(0x1337n, 0x42n);
+sstore(frame, host); // Restore it: 100 gas
 
-const error = sstore(frame, host);
-console.log(frame.refunds);  // 4800 (refund for restoration)
+console.log(frame.gasRemaining); // 4900n
+console.log(frame.gasRefunds); // 2800n
 ```
 
 ### Insufficient Gas (Sentry Check)
 
 ```typescript
-// Fails sentry check - requires >= 2300 gas
-const frame = createFrame({
-  stack: [0x42n, 0x1337n],
-  gasRemaining: 100n,  // < 2300
-  address: contractAddr,
-  isStatic: false,
-});
+// 2300 gas is not enough, even for a write that costs less
+const host = Host.createMemoryHost();
+const frame = Frame({ stack: [0n, 0x42n], gasRemaining: 2300n });
 
-const error = sstore(frame, host);
-console.log(error);  // { type: "OutOfGas" } - sentry failed
-console.log(frame.pc);  // 0 (not executed)
+console.log(sstore(frame, host)); // { type: "OutOfGas" }
+console.log(frame.pc); // 0
 ```
 
 ### Static Call Protection
 
 ```typescript
-// Cannot modify storage in static context
-const frame = createFrame({
-  stack: [0x42n, 0x1337n],
-  gasRemaining: 30000n,
-  address: contractAddr,
-  isStatic: true,  // Static call context
-});
+const frame = Frame({ stack: [0x1337n, 0x42n], isStatic: true });
 
-const error = sstore(frame, host);
-console.log(error);  // { type: "WriteProtection" }
+console.log(sstore(frame, Host.createMemoryHost())); // { type: "WriteProtection" }
 ```
 
 ## Gas Cost
 
-### Cost Matrix
-
-| Scenario | Current | Original | Value | Gas | Refund | EIP |
-|----------|---------|----------|-------|-----|--------|-----|
-| Set (new) | 0 | 0 | ≠0 | 20000 | 0 | - |
-| Update | ≠0 | ≠0 | ≠0,≠current | 5000 | 0 | - |
-| Clear | ≠0 | ≠0 | 0 | 5000 | 4800 | 3529 |
-| Restore original | ≠0 | X | original | 5000 | 4800 | 3529 |
-| Noop | 0 | 0 | 0 | 0 | 0 | - |
-| Cold set | 0 | 0 | ≠0 | 22100 | 0 | 2929 |
-| Cold update | ≠0 | ≠0 | ≠0,≠current | 7100 | 0 | 2929 |
+See [EIP-2200 Gas Metering](#eip-2200-gas-metering) for the cost of each case.
 
 ### Gas Evolution (EIP Timeline)
 
@@ -269,65 +211,44 @@ console.log(error);  // { type: "WriteProtection" }
 - Refund: 15000 gas for clearing
 
 **Istanbul (EIP-2200):**
-- Added sentry check (>= 2300 gas required)
-- Complex metering based on original value
-- Reduced refund to 4800 (EIP-3529)
+- Fails unless more than 2300 gas remains
+- Cost depends on the original value: 20000 or 5000 for the first change, 800 for later ones and for no change
 
 **Berlin (EIP-2929):**
-- Added cold/warm access tracking
-- First write to slot: +2100 gas
+- First access to a slot: +2100 gas
+- First change of a non-zero value: 2900 gas, later changes and no change: 100 gas
 
 **London (EIP-3529):**
-- Reduced refunds from 15000 to 4800
-- Max refund limited to 1/5 of total gas
+- Refund for clearing a slot: 4800 gas instead of 15000
+- Refund limit: 1/5 of the gas used instead of 1/2
 
 ## Edge Cases
 
 ### Noop Write (Already Zero)
 
 ```typescript
-// Writing 0 to already-zero slot costs nothing
-const host = createMemoryHost();
-const frame = createFrame({
-  stack: [0x42n, 0n],
-  gasRemaining: 1000n,
-  address: contractAddr,
-  isStatic: false,
-});
+// Writing the current value is not free
+const host = Host.createMemoryHost();
+const frame = Frame({ stack: [0n, 0x42n], gasRemaining: 3000n });
 
-// Slot 0x42 is uninitialized (already 0)
-const error = sstore(frame, host);
-
-console.log(error);              // null
-console.log(frame.gasRemaining); // 1000 (unchanged, noop cost = 0)
+console.log(sstore(frame, host)); // null
+console.log(frame.gasRemaining); // 800n (2100 cold + 100)
 ```
 
 ### Max Value Write
 
 ```typescript
 const MAX = (1n << 256n) - 1n;
-const frame = createFrame({
-  stack: [0x42n, MAX],
-  gasRemaining: 30000n,
-  address: contractAddr,
-  isStatic: false,
-});
+const host = Host.createMemoryHost();
+const frame = Frame({ stack: [MAX, 0x42n] });
 
 sstore(frame, host);
-console.log(host.getStorage(contractAddr, 0x42n));  // MAX
+console.log(host.getStorage(frame.address, 0x42n)); // MAX
 ```
 
 ### Refund Limit
 
-```typescript
-// Refunds capped at 1/5 of total transaction gas
-// If transaction uses 100000 gas, max refund = 20000
-// Even if multiple clears would give 40000 refund
-
-const refundQuotient = 5n;  // 1/5
-const maxRefund = totalGasUsed / refundQuotient;
-const actualRefund = Math.min(4800 * numClears, maxRefund);
-```
+A transaction that uses 100000 gas gets back at most 20000 gas, even if its writes add 40000 gas to the refund counter. `sstore` does not apply this limit.
 
 ## Common Usage
 
@@ -339,13 +260,14 @@ contract Counter {
 
   function increment() public {
     count++;  // SLOAD + ADD + SSTORE
-    // First SSTORE to count: 20000 gas (set)
-    // Subsequent increments: 5000 gas (update)
+    // The SLOAD makes the slot warm (2100 gas), so the SSTORE costs:
+    // From 0: 20000 gas (set)
+    // From another value: 2900 gas (update)
   }
 
   function reset() public {
     count = 0;  // SSTORE with refund
-    // Cost: 5000 gas
+    // Cost: 5000 gas (2100 cold + 2900)
     // Refund: 4800 gas
   }
 }
@@ -361,14 +283,14 @@ contract Bank {
     uint256 bal = balances[msg.sender];  // SLOAD
     balances[msg.sender] = bal + msg.value;  // SSTORE
     // First deposit: 20000 gas (set)
-    // Subsequent: 5000 gas (update)
+    // Later deposits: 2900 gas (update)
   }
 
   function withdraw(uint256 amount) public {
     uint256 bal = balances[msg.sender];
     require(bal >= amount);
     balances[msg.sender] = bal - amount;  // SSTORE
-    // If balance becomes 0: 5000 gas + 4800 refund
+    // If balance becomes 0: 2900 gas, and a refund of 4800
   }
 }
 ```
@@ -379,8 +301,8 @@ contract Bank {
 function batchUpdate(uint256[] calldata newValues) public {
   for (uint i = 0; i < newValues.length; i++) {
     data[i] = newValues[i];  // Multiple SSTORE
-    // First write to slot: 20000 gas (cold set)
-    // Writes to same slot: 5000 gas (warm update)
+    // Empty slot: 22100 gas (2100 cold + 20000 set)
+    // Slot with a value: 5000 gas (2100 cold + 2900 update)
   }
 }
 ```
@@ -395,9 +317,9 @@ function cleanup() public {
   slot1 = 0;  // 5000 gas, 4800 refund
   slot2 = 0;  // 5000 gas, 4800 refund
 
-  // Total cost: 15000 gas
-  // Total refund: 14400 gas (limited by 1/5 rule)
-  // Actual cost: 15000 - 14400 = 600 gas
+  // These writes cost 15000 gas and add 14400 gas to the refund counter.
+  // The transaction gets back at most 1/5 of the gas it uses: 7200 gas if it
+  // uses 36000 gas, and the full 14400 gas only from 72000 gas up.
 }
 ```
 
@@ -406,15 +328,6 @@ function cleanup() public {
 <Tabs>
 <Tab title="TypeScript">
 ```typescript
-import * as Frame from "../../Frame/index.js";
-import {
-  SstoreSentry,
-  SstoreSet,
-  SstoreReset,
-  SstoreRefund,
-  ColdSload,
-} from "../../../primitives/GasConstants/BrandedGasConstants/constants.js";
-
 /**
  * SSTORE (0x55) - Save word to storage
  *
@@ -424,48 +337,61 @@ import {
  *
  * Gas: Complex - EIP-2200 (Istanbul+) / EIP-2929 (Berlin+) / EIP-3529 (London+)
  */
-export function sstore(frame, host) {
-  // EIP-214: Cannot modify state in static call
-  if (frame.isStatic) {
-    return { type: "WriteProtection" };
-  }
+export function sstore(frame: FrameType, host: BrandedHost): EvmError | null {
+  if (frame.isStatic) return { type: "WriteProtection" };
 
-  // Pop key and value from stack
   const keyResult = Frame.popStack(frame);
   if (keyResult.error) return keyResult.error;
-  const key = keyResult.value;
-
   const valueResult = Frame.popStack(frame);
   if (valueResult.error) return valueResult.error;
+
+  const requiresSentry = !frame.hardfork || isAtLeast(frame.hardfork, ISTANBUL);
+  if (requiresSentry && frame.gasRemaining <= SstoreSentry) {
+    return { type: "OutOfGas" };
+  }
+
+  const key = keyResult.value;
   const value = valueResult.value;
-
-  // Get current value for gas calculation
   const currentValue = host.getStorage(frame.address, key);
+  const storageKey = getStorageMapKey(frame.address, key);
+  const isCold = !(frame.accessedStorageKeys?.has(storageKey) ?? false);
+  const hasOriginal = frame.storageOriginalValues?.has(storageKey) ?? false;
+  const originalValue = hasOriginal
+    ? frame.storageOriginalValues?.get(storageKey)
+    : currentValue;
 
-  // Outline: Implement full EIP-2200/2929/3529 logic with:
-  // - Original value tracking (getOriginal)
-  // - Access list for cold/warm slots
-  // - Hardfork-dependent gas costs and refunds
-  // - Sentry check (requires >= 2300 gas)
-
-  // Simplified gas calculation
-  const gasCost = currentValue === 0n && value !== 0n
-    ? SstoreSet   // 20000 - new entry
-    : SstoreReset;  // 5000 - modify/clear
-
+  const { gasCost, refundDelta } = hasNetMetering(frame.hardfork)
+    ? calculateSstoreGasAndRefund(
+        originalValue,
+        currentValue,
+        value,
+        isCold,
+        frame.hardfork,
+      )
+    : simpleSstoreGasAndRefund(currentValue, value);
   const gasError = Frame.consumeGas(frame, gasCost);
   if (gasError) return gasError;
 
-  // Then: Apply refund logic
-  if (value === 0n && currentValue !== 0n) {
-    frame.refunds += SstoreRefund;  // 4800 refund
-  }
-
-  // Store value via host
+  commitSstoreTracking(
+    frame,
+    storageKey,
+    currentValue,
+    hasOriginal,
+    refundDelta,
+  );
   host.setStorage(frame.address, key, value);
-
   frame.pc += 1;
   return null;
+}
+
+/**
+ * Get consistent storage key for tracking accessed slots and original values
+ * @param {Uint8Array} address
+ * @param {bigint} slot
+ * @returns {string}
+ */
+function getStorageMapKey(address, slot) {
+  return `${Hex.fromBytes(address).slice(2)}-${slot.toString(16)}`;
 }
 ```
 </Tab>
@@ -474,181 +400,16 @@ export function sstore(frame, host) {
 
 ## Testing
 
-### Test Coverage
-
-```typescript
-import { describe, it, expect } from 'vitest';
-import { sstore } from './0x55_SSTORE.js';
-import { createFrame } from '../../Frame/index.js';
-import { createMemoryHost } from '../../Host/createMemoryHost.js';
-import { from as addressFrom } from '../../../primitives/Address/index.js';
-
-describe('SSTORE (0x55)', () => {
-  it('stores value to empty slot (set)', () => {
-    const host = createMemoryHost();
-    const addr = addressFrom("0x1234567890123456789012345678901234567890");
-
-    const frame = createFrame({
-      stack: [0x42n, 0x1337n],
-      gasRemaining: 30000n,
-      address: addr,
-      isStatic: false,
-    });
-
-    expect(sstore(frame, host)).toBeNull();
-    expect(host.getStorage(addr, 0x42n)).toBe(0x1337n);
-    expect(frame.gasRemaining).toBe(10000n);  // 30000 - 20000
-  });
-
-  it('updates existing value (reset)', () => {
-    const host = createMemoryHost();
-    const addr = addressFrom("0x1234567890123456789012345678901234567890");
-    host.setStorage(addr, 0x42n, 0x1111n);
-
-    const frame = createFrame({
-      stack: [0x42n, 0x2222n],
-      gasRemaining: 10000n,
-      address: addr,
-      isStatic: false,
-    });
-
-    expect(sstore(frame, host)).toBeNull();
-    expect(host.getStorage(addr, 0x42n)).toBe(0x2222n);
-    expect(frame.gasRemaining).toBe(5000n);  // 10000 - 5000
-  });
-
-  it('clears storage with refund', () => {
-    const host = createMemoryHost();
-    const addr = addressFrom("0x1234567890123456789012345678901234567890");
-    host.setStorage(addr, 0x42n, 0x1337n);
-
-    const frame = createFrame({
-      stack: [0x42n, 0n],
-      gasRemaining: 10000n,
-      address: addr,
-      isStatic: false,
-      refunds: 0n,
-    });
-
-    expect(sstore(frame, host)).toBeNull();
-    expect(host.getStorage(addr, 0x42n)).toBe(0n);
-    expect(frame.gasRemaining).toBe(5000n);   // 10000 - 5000
-    expect(frame.refunds).toBe(4800n);        // Refund
-  });
-
-  it('rejects write in static call', () => {
-    const host = createMemoryHost();
-    const frame = createFrame({
-      stack: [0x42n, 0x1337n],
-      gasRemaining: 30000n,
-      address: addressFrom("0x1234567890123456789012345678901234567890"),
-      isStatic: true,
-    });
-
-    expect(sstore(frame, host)).toEqual({ type: "WriteProtection" });
-  });
-
-  it('fails sentry check with insufficient gas', () => {
-    const host = createMemoryHost();
-    const frame = createFrame({
-      stack: [0x42n, 0x1337n],
-      gasRemaining: 100n,  // < 2300
-      address: addressFrom("0x1234567890123456789012345678901234567890"),
-      isStatic: false,
-    });
-
-    // Note: Implement sentry check
-    // expect(sstore(frame, host)).toEqual({ type: "OutOfGas" });
-  });
-
-  it('handles noop write (zero to zero)', () => {
-    const host = createMemoryHost();
-    const addr = addressFrom("0x1234567890123456789012345678901234567890");
-
-    const frame = createFrame({
-      stack: [0x42n, 0n],
-      gasRemaining: 1000n,
-      address: addr,
-      isStatic: false,
-    });
-
-    // Slot uninitialized, writing 0 to 0
-    expect(sstore(frame, host)).toBeNull();
-    expect(frame.gasRemaining).toBe(1000n);  // No cost
-  });
-
-  it('returns StackUnderflow on insufficient stack', () => {
-    const host = createMemoryHost();
-    const frame = createFrame({
-      stack: [0x42n],  // Only key, missing value
-      gasRemaining: 30000n,
-      address: addressFrom("0x1234567890123456789012345678901234567890"),
-      isStatic: false,
-    });
-
-    expect(sstore(frame, host)).toEqual({ type: "StackUnderflow" });
-  });
-
-  it('returns OutOfGas when base cost exceeds remaining', () => {
-    const host = createMemoryHost();
-    const frame = createFrame({
-      stack: [0x42n, 0x1337n],
-      gasRemaining: 100n,  // < 20000 for set
-      address: addressFrom("0x1234567890123456789012345678901234567890"),
-      isStatic: false,
-    });
-
-    expect(sstore(frame, host)).toEqual({ type: "OutOfGas" });
-  });
-
-  it('isolates storage by address', () => {
-    const host = createMemoryHost();
-    const addr1 = addressFrom("0x1111111111111111111111111111111111111111");
-    const addr2 = addressFrom("0x2222222222222222222222222222222222222222");
-
-    const frame1 = createFrame({
-      stack: [0x42n, 0xAAAAn],
-      gasRemaining: 30000n,
-      address: addr1,
-      isStatic: false,
-    });
-    sstore(frame1, host);
-
-    const frame2 = createFrame({
-      stack: [0x42n, 0xBBBBn],
-      gasRemaining: 30000n,
-      address: addr2,
-      isStatic: false,
-    });
-    sstore(frame2, host);
-
-    expect(host.getStorage(addr1, 0x42n)).toBe(0xAAAAn);
-    expect(host.getStorage(addr2, 0x42n)).toBe(0xBBBBn);
-  });
-});
-```
+[`forkRules.test.ts`](https://github.com/evmts/voltaire/blob/main/packages/voltaire-ts/src/evm/forkRules.test.ts) checks SSTORE costs and refunds in each fork.
 
 ## Security
 
 ### Sentry Check (EIP-2200)
 
-The sentry ensures SSTORE cannot be called with insufficient gas to complete state modifications:
+A plain ETH transfer gives its recipient 2300 gas. Contracts rely on that being too little to change storage. EIP-2200 made some writes cheaper than 2300 gas, so it also added a check that keeps this guarantee:
 
-```solidity
-// VULNERABLE: Old code (pre-Istanbul)
-function mayModifyState() public {
-  if (msg.value < 0.01 ether) return;
-  storage[msg.sender] = data;
-}
-
-// After SSTORE, state is modified but transaction might fail later
-// Could create inconsistent blockchain state
 ```
-
-**Solution:** Sentry check (>= 2300 gas) prevents this:
-```
-if (gasRemaining < 2300) revert
-// SSTORE cannot occur with less than 2300 gas available
+if (gasRemaining <= 2300) fail  // Out of gas
 ```
 
 ### Static Call Protection
@@ -671,19 +432,19 @@ function badFunction() public view returns (uint256) {
 ### Reentrancy with Storage
 
 ```solidity
-// VULNERABLE: Read-modify-write pattern with call
+// VULNERABLE before Solidity 0.8 (later versions revert on the underflow):
+// calls out before it updates the balance
 function withdraw(uint256 amount) public {
-  uint256 balance = balances[msg.sender];  // SLOAD
-  require(balance >= amount);
+  require(balances[msg.sender] >= amount);
 
-  balances[msg.sender] = balance - amount;  // SSTORE
-  (bool ok, ) = msg.sender.call{value: amount}("");  // REENTRANT
+  (bool ok, ) = msg.sender.call{value: amount}("");
+  require(ok, "transfer failed");
 
-  // Attacker can re-enter here and call withdraw again
-  // Original SSTORE not yet committed to state
+  // A reentrant call runs before this line and still sees the old balance
+  balances[msg.sender] -= amount;
 }
 
-// SAFE: Effects-Interactions pattern
+// SAFE: Checks-Effects-Interactions pattern
 function withdraw(uint256 amount) public {
   require(balances[msg.sender] >= amount);
   balances[msg.sender] -= amount;  // SSTORE first
@@ -695,71 +456,53 @@ function withdraw(uint256 amount) public {
 
 ### Refund Manipulation
 
-Attacker might try to maximize refunds:
+Writing a value and clearing it again never earns gas:
 
 ```solidity
-// INEFFICIENT: Clearing to get refund
-function attackRefunds() public {
-  // Write then clear intentionally to get refund
-  data = 42;      // 20000 gas (set)
-  data = 0;       // 5000 gas (clear) + 4800 refund
-  // Total cost: 25000 - 4800 = 20200 gas
-  // vs: original cost + cleanup elsewhere
+function setAndClear() public {
+  data = 42;  // 22100 gas (2100 cold + 20000 set)
+  data = 0;   // 100 gas, and a refund of 19900 for restoring zero
 }
-
-// Not really an attack, but refunds incentivize cleanup
-// This is intentional - EIP-3529 refunds are feature, not bug
 ```
+
+The refund limit of 1/5 of the gas used also prevents storing cheap slots in order to clear them later when gas is expensive.
 
 ### Gas Cost Calculation Errors
 
+The cost of a write depends on what the slot holds, so a loop cannot assume one price:
+
 ```solidity
-// WRONG: Assuming constant SSTORE cost
 function batchWrite(uint256[] calldata values) public {
-  uint256 gasPerWrite = 5000;  // WRONG - ignores set cost
-  require(gasleft() > values.length * gasPerWrite);
-
-  for (uint i = 0; i < values.length; i++) {
-    data[i] = values[i];  // First write: 20000 (set)
-    // Second write onward: 5000 (update)
-    // Can run out of gas!
-  }
-}
-
-// RIGHT: Account for variable costs
-function batchWrite(uint256[] calldata values) public {
-  uint256 firstWriteCost = 20000;
-  uint256 updateCost = 5000;
-  uint256 requiredGas = firstWriteCost + (values.length - 1) * updateCost;
-  require(gasleft() > requiredGas, "insufficient gas");
-
   for (uint i = 0; i < values.length; i++) {
     data[i] = values[i];
+    // Empty slot: 22100 gas. Slot with another value: 5000 gas.
   }
 }
 ```
+
+For an upper limit, use 22100 gas per slot.
 
 ## Benchmarks
 
 **Storage write costs:**
 - Set (0 → non-zero): 20000 gas
-- Update (non-zero → different): 5000 gas
-- Clear (non-zero → 0): 5000 gas + 4800 refund
+- Update (non-zero → different): 2900 gas
+- Clear (non-zero → 0): 2900 gas, and a refund of 4800
+- Change again in the same transaction: 100 gas
 - Cold access penalty: +2100 gas (EIP-2929)
 
 **Relative performance:**
 - MSTORE (memory): 3 gas
 - Warm SLOAD: 100 gas
 - Cold SLOAD: 2100 gas
-- Warm SSTORE update: 5000 gas
-- SSTORE set: 20000 gas (4x more expensive than update)
+- Warm SSTORE update: 2900 gas
+- Warm SSTORE set: 20000 gas (about 7 times an update)
 
 **Optimization tactics:**
 ```solidity
-// Batch updates in single transaction (warm access)
-// vs multiple transactions (cold access each time)
-// Single tx: 20000 + 5000 = 25000 gas
-// Multiple tx: 20000 + 2100 + 2100 + ... (much higher)
+// Write a slot twice in one transaction instead of in two transactions
+// One transaction: 22100 + 100 = 22200 gas
+// Two transactions: 22100 + 5000 = 27100 gas, and 21000 gas more base cost
 ```
 
 ## References

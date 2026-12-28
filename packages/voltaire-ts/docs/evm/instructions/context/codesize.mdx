@@ -3,9 +3,9 @@ title: "CODESIZE (0x38)"
 description: "Get size of executing code in bytes"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -38,6 +38,18 @@ stack.push(code.length)
 Returns the size of the currently executing bytecode, including deployed code and constructor code.
 
 ## Examples
+
+### Run the handler
+
+```typescript
+import { codesize } from '@tevm/voltaire/evm/context';
+import { Frame } from '@tevm/voltaire/evm/Frame';
+
+const frame = Frame({ bytecode: new Uint8Array([0x60, 0x2a, 0x38]) });
+
+console.log(codesize(frame)); // null
+console.log(frame.stack); // [3n]
+```
 
 ### Basic Usage
 

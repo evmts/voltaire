@@ -159,7 +159,7 @@ Ethereum Name Service: offline normalization and hashing in the `Ens` primitive,
   - [G1 Operations](/crypto/bls12-381/g1-operations): G1 curve operations
   - [G2 Operations](/crypto/bls12-381/g2-operations): G2 curve operations
   - [Pairing](/crypto/bls12-381/pairing): Pairing operations
-  - [Precompiles](/crypto/bls12-381/precompiles): EVM precompile implementations
+  - [Precompiles](/evm/precompiles/bls12-381): EVM precompile implementations
   - [Performance](/crypto/bls12-381/performance): Performance benchmarks
   - [Security](/crypto/bls12-381/security): Security considerations
   - [Test Vectors](/crypto/bls12-381/test-vectors): Standard test vectors

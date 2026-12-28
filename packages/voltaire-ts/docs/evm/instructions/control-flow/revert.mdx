@@ -3,16 +3,16 @@ title: "REVERT (0xfd)"
 description: "Halt execution, revert state changes, and return error data"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
 **Opcode:** `0xfd`
 **Introduced:** Byzantium (EIP-140)
 
-REVERT halts execution, reverts all state changes in the current execution context, and returns error data to the caller. Unlike pre-Byzantium failures, REVERT refunds remaining gas and provides error information.
+REVERT halts execution, reverts all state changes in the current execution context, and returns error data to the caller. Unlike pre-Byzantium failures, REVERT returns the remaining gas to the caller and provides error information.
 
 This enables graceful failure handling with gas efficiency and informative error messages.
 
@@ -36,7 +36,7 @@ length       - Length of error data in bytes
 4. Revert all state changes in current context
 5. Set reverted = true
 6. Return to caller with failure status
-7. Refund remaining gas
+7. Return remaining gas to the caller
 ```
 
 ## Behavior
@@ -51,12 +51,12 @@ REVERT terminates execution with error:
 6. Reverts all state changes (storage, logs, balance transfers)
 7. Sets execution state to reverted
 8. Returns control to caller with failure status
-9. Refunds remaining gas to transaction
+9. Returns remaining gas to the caller
 
 **State Effects:**
 - All state changes reverted in current call context
 - Error data available to caller
-- Remaining gas refunded (not consumed like INVALID)
+- Remaining gas goes back to the caller (INVALID consumes it)
 - Execution marked as failed
 
 **Hardfork Requirement:**
@@ -68,27 +68,25 @@ REVERT terminates execution with error:
 ### Basic Revert
 
 ```typescript
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 import { handler_0xfd_REVERT } from '@tevm/voltaire/evm/control';
 
-// Revert with error message
-const frame = createFrame({
-  stack: [32n, 0n],  // length=32, offset=0
-  memory: Bytes64(),
-  gasRemaining: 1000n,
-  evm: { hardfork: Hardfork.BYZANTIUM }
-});
+// Revert with error data. Solidity encodes it as Error(string); this example
+// uses the raw text.
+const message = new TextEncoder().encode('Insufficient balance');
 
-// Write error data to memory
-const errorMsg = Buffer("Insufficient balance");
-frame.memory.set(errorMsg, 0);
+const frame = Frame({
+  stack: [BigInt(message.length), 0n],  // length=20, offset=0
+  gasRemaining: 1000n
+});
+message.forEach((byte, offset) => frame.memory.set(offset, byte));
 
 const err = handler_0xfd_REVERT(frame);
 
-console.log(err);             // null (opcode succeeded)
+console.log(err);             // null (the opcode itself succeeded)
 console.log(frame.reverted);  // true (execution reverted)
-console.log(frame.output);    // Uint8Array containing error message
-console.log(frame.gasRemaining); // ~1000n (remaining gas preserved)
+console.log(new TextDecoder().decode(frame.output)); // 'Insufficient balance'
+console.log(frame.gasRemaining); // 997n (1 word of memory cost 3 gas)
 ```
 
 ### Require Statement
@@ -178,26 +176,30 @@ continue:
 ### Empty Revert
 
 ```typescript
+import { BYZANTIUM } from '@tevm/voltaire/Hardfork';
+
 // Revert with no error data
-const frame = createFrame({
+const frame = Frame({
   stack: [0n, 0n],  // length=0, offset=0
   gasRemaining: 1000n,
-  evm: { hardfork: Hardfork.BYZANTIUM }
+  hardfork: BYZANTIUM
 });
 
 handler_0xfd_REVERT(frame);
 
-console.log(frame.output);    // undefined (no error data)
+console.log(frame.output);    // new Uint8Array(0) (no error data)
 console.log(frame.reverted);  // true
 ```
 
 ### Pre-Byzantium Error
 
 ```typescript
+import { HOMESTEAD } from '@tevm/voltaire/Hardfork';
+
 // REVERT before Byzantium hardfork
-const frame = createFrame({
+const frame = Frame({
   stack: [0n, 0n],
-  evm: { hardfork: Hardfork.HOMESTEAD }  // Before Byzantium
+  hardfork: HOMESTEAD  // Before Byzantium
 });
 
 const err = handler_0xfd_REVERT(frame);
@@ -207,33 +209,34 @@ console.log(err); // { type: "InvalidOpcode" }
 
 ## Gas Cost
 
-**Cost:** Memory expansion cost (dynamic) + remaining gas refunded
+**Cost:** Memory expansion cost (dynamic)
 
 **Memory Expansion Formula:**
 ```
 memory_size_word = (offset + length + 31) / 32
 memory_cost = (memory_size_word ^ 2) / 512 + (3 * memory_size_word)
 gas_consumed = memory_cost - previous_memory_cost
-remaining_gas = refunded to transaction
 ```
 
 **Key Difference from INVALID:**
-- REVERT: Refunds remaining gas
+- REVERT: The caller gets the remaining gas back
 - INVALID (0xfe): Consumes all gas
 
 **Example:**
 
 ```typescript
-const frame = createFrame({
+import { BYZANTIUM } from '@tevm/voltaire/Hardfork';
+
+const frame = Frame({
   stack: [32n, 0n],
   gasRemaining: 10000n,
-  evm: { hardfork: Hardfork.BYZANTIUM }
+  hardfork: BYZANTIUM
 });
 
 handler_0xfd_REVERT(frame);
 
-// Memory expansion: ~3 gas consumed
-// Remaining: ~9997 gas refunded to transaction
+// 1 word of memory cost 3 gas. The caller gets the rest back.
+console.log(frame.gasRemaining); // 9997n
 ```
 
 ## Edge Cases
@@ -241,45 +244,50 @@ handler_0xfd_REVERT(frame);
 ### Zero Length Revert
 
 ```typescript
+import { BYZANTIUM } from '@tevm/voltaire/Hardfork';
+
 // Revert with no error data
-const frame = createFrame({
+const frame = Frame({
   stack: [0n, 0n],
   gasRemaining: 1000n,
-  evm: { hardfork: Hardfork.BYZANTIUM }
+  hardfork: BYZANTIUM
 });
 
 handler_0xfd_REVERT(frame);
 
-console.log(frame.output);     // undefined
+console.log(frame.output);     // new Uint8Array(0)
 console.log(frame.reverted);   // true
-console.log(frame.gasRemaining); // ~1000n (minimal gas consumed)
+console.log(frame.gasRemaining); // 1000n (REVERT itself is free)
 ```
 
 ### Large Error Data
 
 ```typescript
+import { BYZANTIUM } from '@tevm/voltaire/Hardfork';
+
 // Revert with 1 KB error message
-const frame = createFrame({
+const frame = Frame({
   stack: [1024n, 0n],
-  memory: new Uint8Array(2048),
   gasRemaining: 10000n,
-  evm: { hardfork: Hardfork.BYZANTIUM }
+  hardfork: BYZANTIUM
 });
 
 handler_0xfd_REVERT(frame);
 
 console.log(frame.output.length); // 1024
 console.log(frame.reverted);      // true
-// Gas consumed for memory expansion, rest refunded
+console.log(frame.gasRemaining);  // 9902n (32 words of memory cost 98 gas)
 ```
 
 ### Out of Bounds
 
 ```typescript
-// Offset + length overflow u32
-const frame = createFrame({
+import { BYZANTIUM } from '@tevm/voltaire/Hardfork';
+
+// A length of 2^32 or more is rejected
+const frame = Frame({
   stack: [0x100000000n, 0n],  // length > u32::MAX
-  evm: { hardfork: Hardfork.BYZANTIUM }
+  hardfork: BYZANTIUM
 });
 
 const err = handler_0xfd_REVERT(frame);
@@ -289,10 +297,12 @@ console.log(err); // { type: "OutOfBounds" }
 ### Stack Underflow
 
 ```typescript
+import { BYZANTIUM } from '@tevm/voltaire/Hardfork';
+
 // Need 2 stack items
-const frame = createFrame({
+const frame = Frame({
   stack: [32n],  // Only 1 item
-  evm: { hardfork: Hardfork.BYZANTIUM }
+  hardfork: BYZANTIUM
 });
 
 const err = handler_0xfd_REVERT(frame);
@@ -302,20 +312,12 @@ console.log(err); // { type: "StackUnderflow" }
 ### State Reversion
 
 ```typescript
-// State changes are reverted
-const frame = createFrame({
-  stack: [0n, 0n],
-  storage: new Map([[0n, 42n]]),
-  evm: { hardfork: Hardfork.BYZANTIUM }
-});
-
-// Make state change
-frame.storage.set(1n, 123n);
+// REVERT only marks the frame. The code that started the call must undo its
+// state changes.
+const frame = Frame({ stack: [0n, 0n] });
 
 handler_0xfd_REVERT(frame);
-
-// State changes reverted by EVM executor
-// storage[1] not persisted
+console.log(frame.reverted); // true
 ```
 
 ## Common Usage
@@ -402,49 +404,53 @@ import { readMemory } from "../Frame/readMemory.js";
  * @returns Error if operation fails
  */
 export function handler_0xfd_REVERT(frame: FrameType): EvmError | null {
+  if (frame.hardfork && !isAtLeast(frame.hardfork, BYZANTIUM)) {
+    return { type: "InvalidOpcode" };
+  }
+
   const offsetResult = popStack(frame);
   if (offsetResult.error) return offsetResult.error;
-  const offset = offsetResult.value;
-
   const lengthResult = popStack(frame);
   if (lengthResult.error) return lengthResult.error;
+
+  const offset = offsetResult.value;
   const length = lengthResult.value;
 
-  // Check if offset + length fits in u32
+  if (length === 0n) {
+    frame.output = new Uint8Array(0);
+    frame.reverted = true;
+    return null;
+  }
+
   if (offset > 0xffffffffn || length > 0xffffffffn) {
     return { type: "OutOfBounds" };
   }
 
   const off = Number(offset);
   const len = Number(length);
+  const endBytes = off + len;
+  if (endBytes > 0xffffffff) {
+    return { type: "OutOfBounds" };
+  }
 
-  if (length > 0n) {
-    // Charge memory expansion
-    const endBytes = off + len;
-    const memCost = memoryExpansionCost(frame, endBytes);
-    const gasErr = consumeGas(frame, memCost);
-    if (gasErr) return gasErr;
+  // Charge memory expansion
+  const memCost = memoryExpansionCost(frame, endBytes);
+  const gasErr = consumeGas(frame, memCost);
+  if (gasErr) return gasErr;
 
-    const alignedSize = wordAlignedSize(endBytes);
-    if (alignedSize > frame.memorySize) {
-      frame.memorySize = alignedSize;
-    }
+  const alignedSize = wordAlignedSize(endBytes);
+  if (alignedSize > frame.memorySize) {
+    frame.memorySize = alignedSize;
+  }
 
-    // Copy memory to output
-    frame.output = new Uint8Array(len);
-    for (let idx = 0; idx < len; idx++) {
-      const addr = off + idx;
-      frame.output[idx] = readMemory(frame, addr);
-    }
+  // Copy memory to output
+  frame.output = new Uint8Array(len);
+  for (let idx = 0; idx < len; idx++) {
+    frame.output[idx] = readMemory(frame, off + idx);
   }
 
   frame.reverted = true;
   return null;
-}
-
-function wordAlignedSize(bytes: number): number {
-  const words = Math.ceil(bytes / 32);
-  return words * 32;
 }
 ```
 </Tab>
@@ -469,7 +475,7 @@ describe('REVERT (0xfd)', () => {
       stack: [2n, 0n],
       memory,
       gasRemaining: 1000n,
-      evm: { hardfork: Hardfork.BYZANTIUM },
+      hardfork: Hardfork.BYZANTIUM,
     });
 
     const err = handler_0xfd_REVERT(frame);
@@ -483,7 +489,7 @@ describe('REVERT (0xfd)', () => {
     const frame = createFrame({
       stack: [0n, 0n],
       gasRemaining: 1000n,
-      evm: { hardfork: Hardfork.BYZANTIUM },
+      hardfork: Hardfork.BYZANTIUM,
     });
 
     handler_0xfd_REVERT(frame);
@@ -496,7 +502,7 @@ describe('REVERT (0xfd)', () => {
     const frame = createFrame({
       stack: [0n, 0n],
       gasRemaining: 10000n,
-      evm: { hardfork: Hardfork.BYZANTIUM },
+      hardfork: Hardfork.BYZANTIUM,
     });
 
     handler_0xfd_REVERT(frame);
@@ -507,7 +513,7 @@ describe('REVERT (0xfd)', () => {
   it('rejects pre-Byzantium', () => {
     const frame = createFrame({
       stack: [0n, 0n],
-      evm: { hardfork: Hardfork.HOMESTEAD },
+      hardfork: Hardfork.HOMESTEAD,
     });
 
     expect(handler_0xfd_REVERT(frame)).toEqual({ type: 'InvalidOpcode' });
@@ -518,7 +524,7 @@ describe('REVERT (0xfd)', () => {
       stack: [1024n, 0n],
       memorySize: 0,
       gasRemaining: 1000n,
-      evm: { hardfork: Hardfork.BYZANTIUM },
+      hardfork: Hardfork.BYZANTIUM,
     });
 
     handler_0xfd_REVERT(frame);
