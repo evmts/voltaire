@@ -141,6 +141,15 @@ pub fn build(b: *std.Build) void {
     });
     provider_mod.addImport("primitives", primitives_mod);
 
+    // Block module: block fetching and streaming over a provider
+    const block_mod = b.addModule("block", .{
+        .root_source_file = b.path("packages/voltaire-zig/src/block/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    block_mod.addImport("primitives", primitives_mod);
+    block_mod.addImport("provider", provider_mod);
+
     // State manager tests
     const state_manager_tests = b.addTest(.{
         .name = "state-manager-tests",
@@ -166,6 +175,16 @@ pub fn build(b: *std.Build) void {
     provider_tests.root_module.linkLibrary(blst_lib);
     linkOptionalRustCrypto(b, provider_tests, target, rust_crypto);
     provider_tests.root_module.link_libc = true;
+
+    // Block stream tests
+    const block_tests = b.addTest(.{
+        .name = "block-tests",
+        .root_module = block_mod,
+    });
+    block_tests.root_module.linkLibrary(c_kzg_lib);
+    block_tests.root_module.linkLibrary(blst_lib);
+    linkOptionalRustCrypto(b, block_tests, target, rust_crypto);
+    block_tests.root_module.link_libc = true;
 
     // Primitives tests
     const primitives_tests = b.addTest(.{
@@ -209,7 +228,7 @@ pub fn build(b: *std.Build) void {
     const run_crypto_tests = b.addRunArtifact(crypto_tests);
     const run_precompiles_tests = b.addRunArtifact(precompiles_tests);
 
-    const test_step = b.step("test", "Run all tests (primitives + crypto + precompiles + state-manager + blockchain + provider)");
+    const test_step = b.step("test", "Run all tests (primitives + crypto + precompiles + state-manager + blockchain + provider + block)");
     test_step.dependOn(&run_primitives_tests.step);
     test_step.dependOn(&run_crypto_tests.step);
     test_step.dependOn(&run_precompiles_tests.step);
@@ -226,6 +245,11 @@ pub fn build(b: *std.Build) void {
     const provider_test_step = b.step("test-provider", "Run JSON-RPC provider tests");
     provider_test_step.dependOn(&run_provider_tests.step);
     test_step.dependOn(&run_provider_tests.step);
+
+    const run_block_tests = b.addRunArtifact(block_tests);
+    const block_test_step = b.step("test-block", "Run block stream tests");
+    block_test_step.dependOn(&run_block_tests.step);
+    test_step.dependOn(&run_block_tests.step);
 
     // Extra primitives boundary tests (separate test runner that imports primitives)
     const primitives_extra_mod = b.createModule(.{

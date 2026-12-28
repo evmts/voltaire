@@ -72,7 +72,7 @@ Ethereum primitives + crypto. Multi-language: Zig + TypeScript (+ C ABI for exte
 
 **Packages**: `packages/voltaire-zig` (Zig core + C ABI, package `@tevm/zig`), `packages/voltaire-ts` (`@tevm/voltaire`), `apps/playground`. Other languages bind via C FFI recipes in `docs/C_FFI_RECIPES.md`.
 
-**Modules** (`packages/voltaire-zig/src/`, mirrored by name in `packages/voltaire-ts/src/`): primitives/ (Address, Hex, Uint, Hash, RLP, ABI, SSZ, Transaction, FrameTransaction, Log, GasConstants, Hardfork), crypto/ (Keccak, secp256k1, BLS12-381, BN254, KZG, SHA256, RIPEMD160, Blake2, P256, Ed25519, X25519, AES-GCM, ChaCha20-Poly1305, ML-DSA, ML-KEM, LeanSphincs), precompiles/ (EVM precompile impls), evm/, state-manager/, blockchain/, jsonrpc/. Formal proofs live in `formal/` (`VoltaireFormal.lean`, 43 Lean 4 theorems, 0 `sorry`). TS-only: wasm-loader/ (WASM infra), native-loader/ (Bun FFI / Node-API).
+**Modules** (`packages/voltaire-zig/src/`, mirrored by name in `packages/voltaire-ts/src/`): primitives/ (Address, Hex, Uint, Hash, RLP, ABI, SSZ, Transaction, FrameTransaction, Log, GasConstants, Hardfork), crypto/ (Keccak, secp256k1, BLS12-381, BN254, KZG, SHA256, RIPEMD160, Blake2, P256, Ed25519, X25519, AES-GCM, ChaCha20-Poly1305, ML-DSA, ML-KEM, LeanSphincs), precompiles/ (EVM precompile impls), evm/, state-manager/, blockchain/, jsonrpc/, provider/ (HTTP and WebSocket JSON-RPC clients), block/ (block fetching, streaming, reorg detection). Formal proofs live in `formal/` (`VoltaireFormal.lean`, 43 Lean 4 theorems, 0 `sorry`). TS-only: wasm-loader/ (WASM infra), native-loader/ (Bun FFI / Node-API).
 
 **Docs**: Mintlify site in `packages/voltaire-ts/docs` and C FFI recipes in `docs/C_FFI_RECIPES.md`.
 
@@ -87,7 +87,7 @@ Run from the repo root. `zig build -l` lists every step.
 ```bash
 # Core
 zig build                     # Zig libraries (default install step, zero Rust required)
-zig build test                # All Zig tests (primitives + crypto + precompiles + state-manager + blockchain)
+zig build test                # All Zig tests (primitives + crypto + precompiles + state-manager + blockchain + provider + block)
 zig build fuzz                # Zig std.testing.fuzz corpora (add --fuzz on Linux for coverage-guided fuzzing)
 zig build -Doptimize=ReleaseFast # Release build
 # No test-filter option exists in build.zig; run the full suite.
