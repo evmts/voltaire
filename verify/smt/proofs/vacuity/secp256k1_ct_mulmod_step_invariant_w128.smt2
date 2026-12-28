@@ -18,7 +18,7 @@
 ;; This file asserts ONLY the hypotheses. Expected `sat`: the hypotheses
 ;; are consistent, so the companion `unsat` proof is not vacuous.
 ;; Modelled production source (pinned in verify/smt/model_pins.json):
-;; --- [zig] packages/voltaire-zig/src/crypto/secp256k1.zig:481 (ctMulmod)
+;; --- [zig] packages/voltaire-zig/src/crypto/secp256k1.zig:986 (ctMulmod)
 ;;   | fn ctMulmod(a: u256, b: u256, m: u256) u256 {
 ;;   |     const a_mod = a % m;
 ;;   |     const b_mod = b % m;
@@ -54,7 +54,7 @@
 ;;   | 
 ;;   |     return result;
 ;;   | }
-;; --- [zig] packages/voltaire-zig/src/crypto/secp256k1.zig:426 (addmod)
+;; --- [zig] packages/voltaire-zig/src/crypto/secp256k1.zig:931 (addmod)
 ;;   | pub fn addmod(a: u256, b: u256, m: u256) u256 {
 ;;   |     if (m == 0) return 0;
 ;;   | 

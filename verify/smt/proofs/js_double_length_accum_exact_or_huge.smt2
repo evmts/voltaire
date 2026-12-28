@@ -13,7 +13,7 @@
 ;; Method  : assert hypotheses and NOT(claim). Expected `unsat`: no
 ;;           counterexample exists over the whole input space.
 ;; Modelled production source (pinned in verify/smt/model_pins.json):
-;; --- [ts] packages/voltaire-ts/src/primitives/Rlp/isCanonical.js:34 (isCanonical)
+;; --- [ts] packages/voltaire-ts/src/primitives/Rlp/isCanonical.js:36 (isCanonical)
 ;;   | export function isCanonical(bytes, depth = 0) {
 ;;   | 	if (bytes.length === 0) {
 ;;   | 		return false;
@@ -175,7 +175,7 @@
 ;;   | 
 ;;   | 	return false;
 ;;   | }
-;; --- [ts] packages/voltaire-ts/src/primitives/Rlp/isCanonical.js:203 (getItemLength)
+;; --- [ts] packages/voltaire-ts/src/primitives/Rlp/isCanonical.js:205 (getItemLength)
 ;;   | function getItemLength(bytes) {
 ;;   | 	if (bytes.length === 0) {
 ;;   | 		return 0;

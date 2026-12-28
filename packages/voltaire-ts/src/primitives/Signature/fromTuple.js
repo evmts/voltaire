@@ -4,9 +4,12 @@ import { fromSecp256k1 } from "./fromSecp256k1.js";
 /**
  * Create Signature from tuple format [yParity, r, s]
  *
+ * @see https://voltaire.tevm.sh/primitives/signature for Signature documentation
  * @param {[number, Uint8Array, Uint8Array]} tuple - Tuple [yParity, r, s]
  * @param {number} [chainId] - Optional chain ID for EIP-155 v encoding
  * @returns {import('./SignatureType.js').SignatureType} Signature
+ * @throws {InvalidSignatureFormatError} If tuple is not a 3-element array, yParity is not an integer, or chainId is not a non-negative integer
+ * @throws {InvalidSignatureLengthError} If r or s is not a 32-byte Uint8Array
  *
  * @example
  * ```javascript

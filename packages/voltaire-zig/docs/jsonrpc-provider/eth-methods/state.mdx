@@ -4,7 +4,7 @@ description: Query Ethereum state with eth_getBalance, eth_getCode, eth_getStora
 ---
 
 <Warning>
-TypeScript-first: In Zig, build these JSON-RPC payloads with `std.json` and POST via `std.http.Client`. Quantities are hex strings.
+TypeScript-first: In Zig, use `getBalance` and `getCode` on a client from the `provider` module, and `request` for the other methods. `provider.quantity` parses hex quantities.
 </Warning>
 
 State methods query account balances, contract bytecode, storage, and Merkle proofs at specific block heights.

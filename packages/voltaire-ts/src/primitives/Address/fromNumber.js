@@ -4,9 +4,10 @@ import { InvalidValueError } from "./errors.js";
 /**
  * Create Address from number value (takes lower 160 bits) (standard form)
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param {bigint | number} value - Number or bigint value
  * @returns {import('./AddressType.js').AddressType} Address from lower 160 bits
- * @throws {InvalidValueError} If value is negative
+ * @throws {InvalidValueError} If value is negative, is a non-integer number, or is not a number or bigint
  *
  * @example
  * ```typescript

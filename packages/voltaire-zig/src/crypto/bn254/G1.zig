@@ -15,6 +15,14 @@ z: FpMont,
 pub const INFINITY = curve_parameters.G1_INFINITY;
 pub const GENERATOR = curve_parameters.G1_GENERATOR;
 
+const CUBE_ROOT_MONT: FpMont = FpMont.init(curve_parameters.G1_SCALAR.cube_root);
+const THREE_MONT: FpMont = FpMont.init(3);
+
+pub const Affine = struct {
+    x: FpMont,
+    y: FpMont,
+};
+
 pub fn isInfinity(self: *const G1) bool {
     return self.z.value == 0;
 }
@@ -33,16 +41,51 @@ pub fn init(x: *const FpMont, y: *const FpMont, z: *const FpMont) !G1 {
     return point;
 }
 
+/// Fast curve check for affine points (Z == 1): y^2 == x^3 + 3 (1M + 2S).
+pub inline fn isOnCurveAffine(x: *const FpMont, y: *const FpMont) bool {
+    const y_sq = y.square();
+    const x_cu = x.square().mul(x);
+    const rhs = x_cu.add(&THREE_MONT);
+    return y_sq.equal(&rhs);
+}
+
+/// Direct affine chord-and-tangent addition for two non-infinity affine points.
+/// Uses 2M + 2S + 1 inv instead of 20 field ops + 1 inv through Jacobian coordinates.
+pub fn addAffine(x1: FpMont, y1: FpMont, x2: FpMont, y2: FpMont) G1 {
+    if (x1.equal(&x2)) {
+        if (!y1.equal(&y2) or y1.value == 0) {
+            return INFINITY;
+        }
+        // Doubling: lambda = 3*x1^2 / (2*y1)
+        const num = x1.square().mulBySmallInt(3);
+        const den_inv = y1.double().inv() catch return INFINITY;
+        const lambda = num.mul(&den_inv);
+        const x3 = lambda.square().sub(&x1.double());
+        const y3 = lambda.mul(&x1.sub(&x3)).sub(&y1);
+        return .{ .x = x3, .y = y3, .z = FpMont.ONE };
+    }
+    const dx = x2.sub(&x1);
+    const dy = y2.sub(&y1);
+    const dx_inv = dx.inv() catch return INFINITY;
+    const lambda = dy.mul(&dx_inv);
+    const x3 = lambda.square().sub(&x1).sub(&x2);
+    const y3 = lambda.mul(&x1.sub(&x3)).sub(&y1);
+    return .{ .x = x3, .y = y3, .z = FpMont.ONE };
+}
+
 pub fn toAffine(self: *const G1) G1 {
     if (self.isInfinity()) {
         return INFINITY;
+    }
+    if (self.z.equal(&FpMont.ONE)) {
+        return self.*;
     }
     // z cannot be zero here since we checked isInfinity above
     // If inv() fails, it means z is zero which violates the invariant
     const z_inv = self.z.inv() catch |err| {
         std.debug.panic("G2.toAffine: z inversion failed (z should not be zero): {}", .{err});
     };
-    const z_inv_sq = z_inv.mul(&z_inv);
+    const z_inv_sq = z_inv.square();
     const z_inv_cubed = z_inv_sq.mul(&z_inv);
 
     return G1{
@@ -54,12 +97,13 @@ pub fn toAffine(self: *const G1) G1 {
 
 pub fn isOnCurve(self: *const G1) bool {
     if (self.isInfinity()) return true;
+    if (self.z.equal(&FpMont.ONE)) return isOnCurveAffine(&self.x, &self.y);
 
     // BN254 Jacobian equation: Y² = X³ + 3Z⁶
-    const y_squared = self.y.mul(&self.y);
-    const x_cubed = self.x.mul(&self.x).mul(&self.x);
-    const z_squared = self.z.mul(&self.z);
-    const z_sixth = z_squared.mul(&z_squared).mul(&z_squared);
+    const y_squared = self.y.square();
+    const x_cubed = self.x.square().mul(&self.x);
+    const z_squared = self.z.square();
+    const z_sixth = z_squared.square().mul(&z_squared);
     const rhs = x_cubed.add(&z_sixth.mulBySmallInt(3));
 
     return y_squared.equal(&rhs);
@@ -113,10 +157,13 @@ pub fn subAssign(self: *G1, other: *const G1) void {
 }
 
 pub fn double(self: *const G1) G1 {
-    // Compute intermediate values
-    const X_squared = self.x.mul(&self.x); // X²
-    const Y_squared = self.y.mul(&self.y); // Y²
-    const Y_fourth = Y_squared.mul(&Y_squared); // Y⁴
+    if (self.isInfinity() or self.y.value == 0) {
+        return INFINITY;
+    }
+    // Compute intermediate values (3M + 4S for a = 0 curve y^2 = x^3 + 3)
+    const X_squared = self.x.square(); // X²
+    const Y_squared = self.y.square(); // Y²
+    const Y_fourth = Y_squared.square(); // Y⁴
 
     // S = 4XY²
     const S = self.x.mul(&Y_squared).mulBySmallInt(4);
@@ -125,26 +172,46 @@ pub fn double(self: *const G1) G1 {
     const M = X_squared.mulBySmallInt(3);
 
     // X' = M² - 2S
-    const M_squared = M.mul(&M);
-    const two_S = S.mulBySmallInt(2);
+    const M_squared = M.square();
+    const two_S = S.double();
     const x_result = M_squared.sub(&two_S);
 
     // Y' = M(S - X') - 8Y⁴
     const S_minus_X = S.sub(&x_result);
-
-    //const eight_Y_fourth = Y_fourth.mul(&Fp.init(8));
     const eight_Y_fourth = Y_fourth.mulBySmallInt(8);
-
     const y_result = M.mul(&S_minus_X).sub(&eight_Y_fourth);
 
     // Z' = 2YZ
-    const z_result = self.y.mul(&self.z).mulBySmallInt(2);
+    const z_result = self.y.mul(&self.z).double();
 
     return G1{ .x = x_result, .y = y_result, .z = z_result };
 }
 
 pub fn doubleAssign(self: *G1) void {
     self.* = self.double();
+}
+
+/// Mixed Jacobian + Affine addition (7M + 4S vs 12M + 4S for full Jacobian add).
+pub fn addMixed(self: *const G1, ax: *const FpMont, ay: *const FpMont) G1 {
+    if (self.isInfinity()) {
+        return .{ .x = ax.*, .y = ay.*, .z = FpMont.ONE };
+    }
+    const z1z1 = self.z.square();
+    const u_2 = ax.mul(&z1z1);
+    const s_2 = ay.mul(&self.z).mul(&z1z1);
+    const h = u_2.sub(&self.x);
+    const r = s_2.sub(&self.y);
+    if (h.value == 0) {
+        if (r.value == 0) return self.double();
+        return INFINITY;
+    }
+    const hh = h.square();
+    const hhh = h.mul(&hh);
+    const v = self.x.mul(&hh);
+    const x3 = r.square().sub(&hhh).sub(&v.double());
+    const y3 = r.mul(&v.sub(&x3)).sub(&self.y.mul(&hhh));
+    const z3 = self.z.mul(&h);
+    return .{ .x = x3, .y = y3, .z = z3 };
 }
 
 pub fn add(self: *const G1, other: *const G1) G1 {
@@ -204,9 +271,8 @@ pub fn addAssign(self: *G1, other: *const G1) void {
 
 // This is a easy to compute morphism, G -> λG, where λ is a fixed field element, it can be found in curve_parameters.zig
 pub fn glsEndomorphism(self: *const G1) G1 {
-    const cube_root = FpMont.init(curve_parameters.G1_SCALAR.cube_root);
     return G1{
-        .x = self.x.mul(&cube_root),
+        .x = self.x.mul(&CUBE_ROOT_MONT),
         .y = self.y,
         .z = self.z,
     };
@@ -254,11 +320,41 @@ pub fn createTable(self: *const G1, size: comptime_int) [size]G1 {
     return result;
 }
 
-// This uses GLS in NAF: k ≡ s1*k1 - λ*(s2*k2) (mod FR_MOD) with s1, s2 in {-1, +1}.
-// We then use Shamir's trick to reduce the number of doublings.
+/// Batch-normalize `size` Jacobian table points into affine coordinates using
+/// Montgomery's trick (1 field inversion + 3*(size-1) muls).
+fn batchNormalizeTable(comptime size: usize, pts: *const [size]G1) [size]Affine {
+    var prods: [size]FpMont = undefined;
+    var acc = FpMont.ONE;
+    for (0..size) |i| {
+        const z = if (pts[i].z.value == 0) FpMont.ONE else pts[i].z;
+        acc = acc.mul(&z);
+        prods[i] = acc;
+    }
+    var inv_acc = acc.inv() catch FpMont.ONE;
+    var out: [size]Affine = undefined;
+    var i: usize = size;
+    while (i > 0) {
+        i -= 1;
+        const z_inv = if (i == 0) inv_acc else inv_acc.mul(&prods[i - 1]);
+        const z = if (pts[i].z.value == 0) FpMont.ONE else pts[i].z;
+        inv_acc = inv_acc.mul(&z);
+        const z_inv_sq = z_inv.square();
+        const z_inv_cu = z_inv_sq.mul(&z_inv);
+        out[i] = .{
+            .x = pts[i].x.mul(&z_inv_sq),
+            .y = pts[i].y.mul(&z_inv_cu),
+        };
+    }
+    return out;
+}
+
+// This uses GLS in wNAF with batch-normalized affine tables and mixed additions:
+// k ≡ s1*k1 - λ*(s2*k2) (mod FR_MOD) with s1, s2 in {-1, +1}. Shamir's trick
+// shares the doublings between both halves.
 pub fn mulByInt(self: *const G1, scalar: u256, window_size: comptime_int) G1 {
-    const reduced = scalar % curve_parameters.FR_MOD;
+    const reduced = if (scalar >= curve_parameters.FR_MOD) scalar % curve_parameters.FR_MOD else scalar;
     if (self.isInfinity() or reduced == 0) return INFINITY;
+    if (reduced == 1) return self.*;
 
     const decomposition = decomposeScalar(reduced);
     const wnaf_k1 = wnaf(window_size, u128, decomposition.k1);
@@ -266,36 +362,45 @@ pub fn mulByInt(self: *const G1, scalar: u256, window_size: comptime_int) G1 {
 
     const table_size = 1 << (window_size - 2);
     const p_base = if (decomposition.k1_neg) self.neg() else self.*;
-    const endo = self.glsEndomorphism();
-    const q_base = if (decomposition.k2_neg) endo else endo.neg();
-    const PTable = p_base.createTable(table_size);
-    const QTable = q_base.createTable(table_size);
+    const p_jac = p_base.createTable(table_size);
+    const p_aff = batchNormalizeTable(table_size, &p_jac);
+
+    // Derive the affine table of -s2*phi(P) from the table of s1*P: one
+    // multiplication per entry and no point additions.
+    const flip_y = decomposition.k1_neg == decomposition.k2_neg;
+    var q_aff: [table_size]Affine = undefined;
+    for (&q_aff, &p_aff) |*q, *p| {
+        q.* = .{ .x = p.x.mul(&CUBE_ROOT_MONT), .y = if (flip_y) p.y.neg() else p.y };
+    }
 
     var result = INFINITY;
+    var started = false;
 
     // wnaf(w, u128, k) has 129 digits (indices 0..128) for carry-out.
     var i: usize = wnaf_k1.len;
     while (i > 0) {
         i -= 1;
-        result.doubleAssign();
-
         const k1_bit = wnaf_k1[i];
         const k2_bit = wnaf_k2[i];
+        if (started) {
+            result = result.double();
+        } else if (k1_bit == 0 and k2_bit == 0) {
+            continue;
+        }
+
         if (k1_bit != 0) {
             const index = @abs(k1_bit) >> 1;
-            if (k1_bit < 0) {
-                result.addAssign(&PTable[index].neg());
-            } else {
-                result.addAssign(&PTable[index]);
-            }
+            const pt = p_aff[index];
+            const y = if (k1_bit < 0) pt.y.neg() else pt.y;
+            result = result.addMixed(&pt.x, &y);
+            started = true;
         }
         if (k2_bit != 0) {
             const index = @abs(k2_bit) >> 1;
-            if (k2_bit < 0) {
-                result.addAssign(&QTable[index].neg());
-            } else {
-                result.addAssign(&QTable[index]);
-            }
+            const pt = q_aff[index];
+            const y = if (k2_bit < 0) pt.y.neg() else pt.y;
+            result = result.addMixed(&pt.x, &y);
+            started = true;
         }
     }
     return result;
@@ -569,5 +674,36 @@ test "G1.mulByInt handles negative-k2 GLS scalars and unreduced scalars" {
         const got = gen.mulByInt(s, curve_parameters.G1_SCALAR.window_size);
         const expected = naiveDoubleAndAdd(&gen, s);
         try std.testing.expect(got.equal(&expected));
+    }
+}
+
+test "G1 affine and mixed addition match the general formula" {
+    const generator = curve_parameters.G1_GENERATOR;
+    var points: [6]G1 = undefined;
+    for (&points, [_]u256{ 1, 2, 3, 7, curve_parameters.FR_MOD - 1, 0xdeadbeefcafebabe }) |*point, scalar| {
+        point.* = naiveDoubleAndAdd(&generator, scalar).toAffine();
+    }
+    for (&points) |*a| for (&points) |*b| {
+        // The pairs include a == b and a == -b.
+        const expected = a.add(b);
+        try std.testing.expect(addAffine(a.x, a.y, b.x, b.y).equal(&expected));
+        try std.testing.expect(a.addMixed(&b.x, &b.y).equal(&expected));
+        // The left operand need not be affine.
+        const jacobian = a.double().add(a);
+        try std.testing.expect(jacobian.addMixed(&b.x, &b.y).equal(&jacobian.add(b)));
+        try std.testing.expect(INFINITY.addMixed(&b.x, &b.y).equal(b));
+    };
+}
+
+test "G1.mulByInt matches double-and-add for random points, scalars, and windows" {
+    var prng = std.Random.DefaultPrng.init(0x6715);
+    const rand = prng.random();
+    for (0..32) |_| {
+        const point = naiveDoubleAndAdd(&curve_parameters.G1_GENERATOR, rand.int(u256));
+        const scalar = rand.int(u256);
+        const expected = naiveDoubleAndAdd(&point, scalar);
+        inline for (.{ 2, 3, 4, 5, 6 }) |window| {
+            try std.testing.expect(point.mulByInt(scalar, window).equal(&expected));
+        }
     }
 }

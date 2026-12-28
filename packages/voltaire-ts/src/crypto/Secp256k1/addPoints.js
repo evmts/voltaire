@@ -14,8 +14,16 @@ import { InvalidPublicKeyError, Secp256k1Error } from "./errors.js";
  * @param {import('./Secp256k1PublicKeyType.js').Secp256k1PublicKeyType} pubKey1 - First 64-byte uncompressed public key
  * @param {import('./Secp256k1PublicKeyType.js').Secp256k1PublicKeyType} pubKey2 - Second 64-byte uncompressed public key
  * @returns {import('./Secp256k1PublicKeyType.js').Secp256k1PublicKeyType} Result 64-byte uncompressed public key
- * @throws {InvalidPublicKeyError} If either public key is invalid
- * @throws {Secp256k1Error} If point addition fails
+ * @throws {InvalidPublicKeyError} If either public key is not 64 bytes
+ * @throws {Secp256k1Error} If either public key is not on the curve, or point addition fails
+ * @example
+ * ```javascript
+ * import * as Secp256k1 from './crypto/Secp256k1/index.js';
+ * const a = Secp256k1.createKeyPair();
+ * const b = Secp256k1.createKeyPair();
+ * const sum = Secp256k1.addPoints(a.publicKey, b.publicKey);
+ * console.log(sum.length); // 64
+ * ```
  */
 export function addPoints(pubKey1, pubKey2) {
 	if (pubKey1.length !== PUBLIC_KEY_SIZE) {

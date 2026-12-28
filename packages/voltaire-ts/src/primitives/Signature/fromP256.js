@@ -4,9 +4,11 @@ import { InvalidSignatureLengthError } from "./errors.js";
 /**
  * Create Signature from P-256 ECDSA signature
  *
+ * @see https://voltaire.tevm.sh/primitives/signature for Signature documentation
  * @param {Uint8Array} r - r component (32 bytes)
  * @param {Uint8Array} s - s component (32 bytes)
  * @returns {import('./SignatureType.js').SignatureType} Signature
+ * @throws {InvalidSignatureLengthError} If r or s is not a 32-byte Uint8Array
  *
  * @example
  * ```typescript

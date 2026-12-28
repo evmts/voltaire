@@ -1,6 +1,7 @@
 .env
 .vercel
 dist/
+/dist-native/
 /types/
 
 .smithers/data/

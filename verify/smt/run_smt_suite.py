@@ -1848,6 +1848,51 @@ typed-array lengths L <= 2^53 - 1: TS RLP isCanonical's `bytes.length < 1 + leng
 # 7. ABI head/tail bounds (Zig primitives/Abi/abi_encoding.zig)
 # ===========================================================================
 
+# Caller-owned buffers in the ERC bindings. Widen before multiplying to
+# distinguish the mathematical length from a wrapped machine calculation.
+ERC_ABI = Z + "primitives/Standards/abi.zig"
+for W in (64, 32):
+    theorem(
+        Theorem(
+            name=f"erc_dynamic_tail_capacity_u{W}",
+            claim=f"""For {W}-bit byte counts with end <= out.len, the guard for one
+dynamic tail accepts exactly when a length word and tailWords payload words
+fit. In that case the updated end is representable and equals the exact end.""",
+            logic="QF_BV",
+            decls=f"""(declare-const end (_ BitVec {W}))
+(declare-const capacity (_ BitVec {W}))
+(declare-const words (_ BitVec {W}))
+(define-fun wide ((x (_ BitVec {W}))) (_ BitVec {W + 6}) ((_ zero_extend 6) x))
+(define-fun fits () Bool (bvult words (bvudiv (bvsub capacity end) {bv(32, W)})))
+(define-fun next () (_ BitVec {W}) (bvadd end (bvmul {bv(32, W)} (bvadd words {bv(1, W)}))))
+(define-fun exact () (_ BitVec {W + 6}) (bvadd (wide end) (bvmul {bv(32, W+6)} (bvadd (wide words) {bv(1, W+6)}))))""",
+            hyps=[("The head and preceding tails fit.", "(bvule end capacity)")],
+            goal=conj(["(= fits (bvule exact (wide capacity)))", "(=> fits (= (wide next) exact))"]),
+            sources=src(ERC_ABI, "call"),
+        )
+    )
+    theorem(
+        Theorem(
+            name=f"erc_batch_result_length_u{W}",
+            claim=f"""For a {W}-bit tail length of at least 32 bytes, a uint256 count
+passes readNumbers exactly when its length word and all elements fit.
+An accepted count survives narrowing and multiplying by 32 in usize.""",
+            logic="QF_BV",
+            decls=f"""(declare-const len (_ BitVec {W}))
+(declare-const count (_ BitVec 256))
+(define-fun slots () (_ BitVec {W}) (bvudiv (bvsub len {bv(32, W)}) {bv(32, W)}))
+(define-fun fits () Bool (bvule count ((_ zero_extend {256-W}) slots)))
+(define-fun payload () (_ BitVec 262) (bvmul {bv(32, 262)} ((_ zero_extend 6) count)))
+(define-fun narrow () (_ BitVec {W}) (bvmul {bv(32, W)} ((_ extract {W-1} 0) count)))""",
+            hyps=[("The length word is available.", f"(bvuge len {bv(32, W)})")],
+            goal=conj([
+                f"(= fits (bvule (bvadd payload {bv(32, 262)}) ((_ zero_extend {262-W}) len)))",
+                f"(=> fits (= ((_ zero_extend {262-W}) narrow) payload))",
+            ]),
+            sources=src(ERC_ABI, "readNumbers"),
+        )
+    )
+
 ABI_CONSTS = [ConstPin(ABI, r"^pub const MAX_ABI_LENGTH: usize = ([0-9_ *]+);", MAX_ABI_LENGTH)]
 
 for W in (64, 32):

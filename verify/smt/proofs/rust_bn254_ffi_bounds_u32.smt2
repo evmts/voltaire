@@ -21,7 +21,7 @@
 ;;   |     }
 ;;   |     Some(std::slice::from_raw_parts(ptr, len as usize))
 ;;   | }
-;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:126 (bn254_ecmul)
+;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:135 (bn254_ecmul)
 ;;   | pub unsafe extern "C" fn bn254_ecmul(
 ;;   |     input: *const c_uchar,
 ;;   |     input_len: c_uint,
@@ -54,13 +54,13 @@
 ;;   |     let output_slice = std::slice::from_raw_parts_mut(output, 64);
 ;;   |     output_slice.fill(0);
 ;;   |     if let Some((x, y)) = result.xy() {
-;;   |         output_slice[0..32].copy_from_slice(&x.into_bigint().to_bytes_be());
-;;   |         output_slice[32..64].copy_from_slice(&y.into_bigint().to_bytes_be());
+;;   |         write_be_limbs::<4>(&x.into_bigint().0, &mut output_slice[0..32]);
+;;   |         write_be_limbs::<4>(&y.into_bigint().0, &mut output_slice[32..64]);
 ;;   |     }
 ;;   | 
 ;;   |     Bn254Result::Success as c_int
 ;;   | }
-;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:187 (bn254_ecpairing)
+;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:196 (bn254_ecpairing)
 ;;   | pub unsafe extern "C" fn bn254_ecpairing(
 ;;   |     input: *const c_uchar,
 ;;   |     input_len: c_uint,
@@ -108,7 +108,7 @@
 ;;   | 
 ;;   |     Bn254Result::Success as c_int
 ;;   | }
-;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:262 (bn254_ecpairing_validate_input)
+;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:271 (bn254_ecpairing_validate_input)
 ;;   | pub extern "C" fn bn254_ecpairing_validate_input(
 ;;   |     input: *const c_uchar,
 ;;   |     input_len: c_uint,
@@ -123,7 +123,7 @@
 ;;   | 
 ;;   |     Bn254Result::Success as c_int
 ;;   | }
-;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:59 (bn254_g1)
+;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:68 (bn254_g1)
 ;;   | fn bn254_g1(bytes: &[u8]) -> Option<G1Affine> {
 ;;   |     let x = bn254_fq(&bytes[0..32])?;
 ;;   |     let y = bn254_fq(&bytes[32..64])?;
@@ -137,7 +137,7 @@
 ;;   |         None
 ;;   |     }
 ;;   | }
-;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:76 (bn254_g2)
+;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:85 (bn254_g2)
 ;;   | fn bn254_g2(bytes: &[u8]) -> Option<G2Affine> {
 ;;   |     let x_imag = bn254_fq(&bytes[0..32])?;
 ;;   |     let x_real = bn254_fq(&bytes[32..64])?;

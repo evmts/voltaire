@@ -62,19 +62,36 @@ pub fn from(
     body: *const BlockBody.BlockBody,
     allocator: std.mem.Allocator,
 ) !Block {
-    const header_encoded = try BlockHeader.rlpEncode(header, allocator);
-    defer allocator.free(header_encoded);
-    const encoded = try BlockBody.rlpEncodeWithHeader(body, allocator, header_encoded);
-    defer allocator.free(encoded);
+    var stack_header: [1024]u8 = undefined;
+    const maybe_stack = try BlockHeader.rlpEncodeInto(header, &stack_header);
+    const heap_header: ?[]u8 = if (maybe_stack == null) try BlockHeader.rlpEncode(header, allocator) else null;
+    defer if (heap_header) |h| allocator.free(h);
+    const header_encoded: []const u8 = maybe_stack orelse heap_header.?;
 
-    var block_hash: Hash.Hash = undefined;
-    crypto.Keccak256.hash(header_encoded, &block_hash, .{});
+    const block_hash = Hash.keccak256(header_encoded);
+
+    // Fast path for empty block body: avoid allocating full RLP copy just to measure length.
+    const size: u64 = if (body.transactions.len == 0 and body.ommers.len == 0 and
+        (body.withdrawals == null or body.withdrawals.?.len == 0))
+    blk: {
+        const empty_lists_len: usize = if (body.withdrawals != null) 3 else 2;
+        const payload_len = header_encoded.len + empty_lists_len;
+        const prefix_len: usize = if (payload_len < 56)
+            1
+        else
+            1 + ((@bitSizeOf(usize) - @clz(payload_len) + 7) / 8);
+        break :blk @as(u64, prefix_len + payload_len);
+    } else blk: {
+        const encoded = try BlockBody.rlpEncodeWithHeader(body, allocator, header_encoded);
+        defer allocator.free(encoded);
+        break :blk encoded.len;
+    };
 
     return Block{
         .header = header.*,
         .body = body.*,
         .hash = block_hash,
-        .size = encoded.len,
+        .size = size,
     };
 }
 
@@ -696,4 +713,29 @@ test "real block - cancun with blobs" {
     try std.testing.expect(hasWithdrawals(&block));
     try std.testing.expect(hasEip4844(&block));
     try std.testing.expectEqual(@as(?u256, 30000000000), baseFeePerGas(&block));
+}
+
+test "from - size equals the encoded length for empty and oversized blocks" {
+    const allocator = std.testing.allocator;
+    var header = BlockHeader.init();
+    header.base_fee_per_gas = 7;
+    header.withdrawals_root = @splat(1);
+    // 2,000 bytes of extra data do not fit the stack buffer.
+    const extra = @as([2_000]u8, @splat(0xee));
+    for ([_][]const u8{ "", &extra }) |extra_data| {
+        header.extra_data = extra_data;
+        for ([_]BlockBody.BlockBody{
+            .{ .transactions = &.{}, .ommers = &.{}, .withdrawals = null },
+            .{ .transactions = &.{}, .ommers = &.{}, .withdrawals = &.{} },
+            .{ .transactions = &.{.{ .raw = &.{ 0x02, 0xc0 } }}, .ommers = &.{}, .withdrawals = &.{} },
+        }) |body| {
+            const block = try from(&header, &body, allocator);
+            const encoded_header = try BlockHeader.rlpEncode(&header, allocator);
+            defer allocator.free(encoded_header);
+            const encoded = try BlockBody.rlpEncodeWithHeader(&body, allocator, encoded_header);
+            defer allocator.free(encoded);
+            try std.testing.expectEqual(@as(u64, encoded.len), block.size);
+            try std.testing.expectEqual(try BlockHeader.hash(&header, allocator), block.hash);
+        }
+    }
 }

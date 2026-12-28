@@ -45,8 +45,11 @@ const _concat = Concat({ keccak256: keccak256Impl });
  * Creates a Hash instance from a string or Uint8Array.
  * Canonical constructor for the Hash Class API.
  *
- * @param {string | Uint8Array} value
- * @returns {HashType}
+ * @see https://voltaire.tevm.sh/primitives/hash for Hash documentation
+ * @param {string | Uint8Array} value - Hex string with optional 0x prefix, or 32 bytes
+ * @returns {HashType} New 32-byte hash. A Uint8Array input is copied
+ * @throws {import('../errors/index.js').InvalidFormatError} If value is not a string or Uint8Array, or the string has a non-hex character
+ * @throws {import('../errors/index.js').InvalidLengthError} If value is not 64 hex digits or 32 bytes
  * @example
  * ```typescript
  * // Using constructor (recommended)

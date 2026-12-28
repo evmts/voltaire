@@ -1,8 +1,10 @@
 /**
  * Check if value is a valid address (accepts string, Uint8Array, or Address instance)
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param {string | Uint8Array} value - Value to validate
  * @returns {boolean} True if valid address format
+ * @throws {never}
  *
  * @example
  * ```typescript

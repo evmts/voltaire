@@ -3,8 +3,10 @@ import { from } from "./from.js";
 /**
  * Create a deep copy of an Address
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param {import('./AddressType.js').AddressType} address - Address to clone
  * @returns {import('./AddressType.js').AddressType} Deep copy
+ * @throws {InvalidAddressLengthError} If address does not have 20 bytes
  *
  * @example
  * ```typescript

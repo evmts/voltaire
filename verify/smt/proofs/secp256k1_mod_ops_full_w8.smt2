@@ -14,7 +14,7 @@
 ;; Method  : assert hypotheses and NOT(claim). Expected `unsat`: no
 ;;           counterexample exists over the whole input space.
 ;; Modelled production source (pinned in verify/smt/model_pins.json):
-;; --- [zig] packages/voltaire-zig/src/crypto/secp256k1.zig:426 (addmod)
+;; --- [zig] packages/voltaire-zig/src/crypto/secp256k1.zig:931 (addmod)
 ;;   | pub fn addmod(a: u256, b: u256, m: u256) u256 {
 ;;   |     if (m == 0) return 0;
 ;;   | 
@@ -31,7 +31,7 @@
 ;;   |     const summed = a_mod +% b_mod;
 ;;   |     return constant_time.constantTimeSelectU256(overflow, reduced, summed);
 ;;   | }
-;; --- [zig] packages/voltaire-zig/src/crypto/secp256k1.zig:444 (submod)
+;; --- [zig] packages/voltaire-zig/src/crypto/secp256k1.zig:949 (submod)
 ;;   | pub fn submod(a: u256, b: u256, m: u256) u256 {
 ;;   |     // Same contract as addmod/mulmod: modulus 0 yields 0, never `% 0`.
 ;;   |     if (m == 0) return 0;

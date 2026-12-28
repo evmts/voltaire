@@ -14,7 +14,7 @@
 ;; Method  : assert hypotheses and NOT(claim). Expected `unsat`: no
 ;;           counterexample exists over the whole input space.
 ;; Modelled production source (pinned in verify/smt/model_pins.json):
-;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:401 (bls12_381_g1_add)
+;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:410 (bls12_381_g1_add)
 ;;   | pub unsafe extern "C" fn bls12_381_g1_add(
 ;;   |     input: *const c_uchar,
 ;;   |     input_len: c_uint,
@@ -43,7 +43,7 @@
 ;;   | 
 ;;   |     Bls12381Result::Success as c_int
 ;;   | }
-;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:446 (bls12_381_g1_mul)
+;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:455 (bls12_381_g1_mul)
 ;;   | pub unsafe extern "C" fn bls12_381_g1_mul(
 ;;   |     input: *const c_uchar,
 ;;   |     input_len: c_uint,
@@ -55,7 +55,7 @@
 ;;   |     }
 ;;   |     bls12_381_g1_multiexp(input, input_len, output, output_len)
 ;;   | }
-;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:476 (bls12_381_g1_multiexp)
+;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:485 (bls12_381_g1_multiexp)
 ;;   | pub unsafe extern "C" fn bls12_381_g1_multiexp(
 ;;   |     input: *const c_uchar,
 ;;   |     input_len: c_uint,
@@ -94,7 +94,7 @@
 ;;   | 
 ;;   |     Bls12381Result::Success as c_int
 ;;   | }
-;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:606 (bls12_381_g2_add)
+;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:615 (bls12_381_g2_add)
 ;;   | pub unsafe extern "C" fn bls12_381_g2_add(
 ;;   |     input: *const c_uchar,
 ;;   |     input_len: c_uint,
@@ -123,7 +123,7 @@
 ;;   | 
 ;;   |     Bls12381Result::Success as c_int
 ;;   | }
-;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:651 (bls12_381_g2_mul)
+;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:660 (bls12_381_g2_mul)
 ;;   | pub unsafe extern "C" fn bls12_381_g2_mul(
 ;;   |     input: *const c_uchar,
 ;;   |     input_len: c_uint,
@@ -135,7 +135,7 @@
 ;;   |     }
 ;;   |     bls12_381_g2_multiexp(input, input_len, output, output_len)
 ;;   | }
-;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:681 (bls12_381_g2_multiexp)
+;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:690 (bls12_381_g2_multiexp)
 ;;   | pub unsafe extern "C" fn bls12_381_g2_multiexp(
 ;;   |     input: *const c_uchar,
 ;;   |     input_len: c_uint,
@@ -174,7 +174,7 @@
 ;;   | 
 ;;   |     Bls12381Result::Success as c_int
 ;;   | }
-;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:533 (bls12_381_pairing)
+;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:542 (bls12_381_pairing)
 ;;   | pub unsafe extern "C" fn bls12_381_pairing(
 ;;   |     input: *const c_uchar,
 ;;   |     input_len: c_uint,
@@ -218,7 +218,7 @@
 ;;   | 
 ;;   |     Bls12381Result::Success as c_int
 ;;   | }
-;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:303 (bls_fp)
+;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:312 (bls_fp)
 ;;   | fn bls_fp(bytes: &[u8]) -> Option<ark_bls12_381::Fq> {
 ;;   |     if bytes[..16].iter().any(|&b| b != 0) {
 ;;   |         return None;
@@ -226,7 +226,7 @@
 ;;   |     // from_bigint returns None for a value >= MODULUS.
 ;;   |     ark_bls12_381::Fq::from_bigint(BigInt::<6>::new(limbs_from_be::<6>(&bytes[16..64])))
 ;;   | }
-;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:40 (limbs_from_be)
+;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:49 (limbs_from_be)
 ;;   | fn limbs_from_be<const N: usize>(bytes: &[u8]) -> [u64; N] {
 ;;   |     debug_assert_eq!(bytes.len(), N * 8);
 ;;   |     let mut limbs = [0u64; N];
@@ -237,7 +237,7 @@
 ;;   |     }
 ;;   |     limbs
 ;;   | }
-;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:53 (bn254_fq)
+;; --- [rust] packages/voltaire-zig/src/crypto/bn254_wrapper.rs:62 (bn254_fq)
 ;;   | fn bn254_fq(bytes: &[u8]) -> Option<ark_bn254::Fq> {
 ;;   |     // from_bigint returns None for a value >= MODULUS.
 ;;   |     ark_bn254::Fq::from_bigint(BigInt::<4>::new(limbs_from_be::<4>(bytes)))

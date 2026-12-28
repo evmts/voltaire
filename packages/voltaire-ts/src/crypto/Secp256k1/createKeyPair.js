@@ -4,7 +4,9 @@ import { randomPrivateKey } from "./randomPrivateKey.js";
 /**
  * Generate a new secp256k1 key pair
  *
- * @returns {{ privateKey: Uint8Array, publicKey: Uint8Array }} Key pair with 32-byte private key and 65-byte uncompressed public key
+ * @see https://voltaire.tevm.sh/crypto/secp256k1 for Secp256k1 documentation
+ * @returns {{ privateKey: Uint8Array, publicKey: Uint8Array }} Key pair with 32-byte private key and 64-byte uncompressed public key (no 0x04 prefix)
+ * @throws {Secp256k1Error} If crypto.getRandomValues is not available or private key generation fails
  *
  * @example
  * ```javascript

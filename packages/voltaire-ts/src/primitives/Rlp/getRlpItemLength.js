@@ -146,9 +146,16 @@ function validateItem(bytes, offset, end, depth) {
  * overruns its parent list, and nesting deeper than MAX_DEPTH.
  *
  * @internal
- * @param {Uint8Array} bytes
- * @returns {number}
- * @throws {RlpDecodingError} If the item is truncated, non-canonical, or too deep
+ * @see https://voltaire.tevm.sh/primitives/rlp for RLP documentation
+ * @param {Uint8Array} bytes - RLP-encoded data. Bytes after the first item are ignored
+ * @returns {number} Length of the first item in bytes, including its prefix
+ * @throws {RlpDecodingError} If the input is empty, or the item is truncated, non-canonical, or too deep
+ * @example
+ * ```javascript
+ * import { getRlpItemLength } from './primitives/Rlp/getRlpItemLength.js';
+ * getRlpItemLength(new Uint8Array([0x83, 1, 2, 3])); // => 4
+ * getRlpItemLength(new Uint8Array([0x01, 0x02])); // => 1
+ * ```
  */
 export function getRlpItemLength(bytes) {
 	if (bytes.length === 0) {

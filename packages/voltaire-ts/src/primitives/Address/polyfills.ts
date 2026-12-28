@@ -11,6 +11,16 @@ import {
 
 /**
  * Convert Uint8Array to hex string with 0x prefix
+ *
+ * @see https://voltaire.tevm.sh/primitives/address/uint8array-methods for Uint8Array method documentation
+ * @param this - Uint8Array to convert
+ * @returns Lowercase hex string with 0x prefix
+ * @throws {never}
+ * @example
+ * ```typescript
+ * import { toHexPolyfill } from './primitives/Address/polyfills.js';
+ * toHexPolyfill.call(new Uint8Array([0x12, 0x34])); // "0x1234"
+ * ```
  */
 export function toHexPolyfill(this: Uint8Array): string {
 	let hex = "0x";
@@ -22,9 +32,20 @@ export function toHexPolyfill(this: Uint8Array): string {
 
 /**
  * Set Uint8Array from hex string (with or without 0x prefix)
+ *
+ * @see https://voltaire.tevm.sh/primitives/address/uint8array-methods for Uint8Array method documentation
+ * @param this - Uint8Array to write into
+ * @param hex - Hex string to decode
+ * @returns Nothing. The decoded bytes are written to the start of the array
  * @throws {InvalidHexFormatError} If hex string has odd length
  * @throws {InvalidAddressLengthError} If hex data exceeds output array
- * @throws {InvalidHexStringError} If hex string contains invalid characters
+ * @throws {InvalidHexStringError} If `Number.parseInt` reads no hex value from a character pair, such as "zz". A pair such as "1z" is read as 1 and does not throw
+ * @example
+ * ```typescript
+ * import { setFromHexPolyfill } from './primitives/Address/polyfills.js';
+ * const bytes = new Uint8Array(2);
+ * setFromHexPolyfill.call(bytes, '0x1234'); // bytes = [0x12, 0x34]
+ * ```
  */
 export function setFromHexPolyfill(this: Uint8Array, hex: string): void {
 	const str = hex.startsWith("0x") ? hex.slice(2) : hex;
@@ -58,6 +79,16 @@ export function setFromHexPolyfill(this: Uint8Array, hex: string): void {
 
 /**
  * Convert Uint8Array to base64 string
+ *
+ * @see https://voltaire.tevm.sh/primitives/address/uint8array-methods for Uint8Array method documentation
+ * @param this - Uint8Array to convert
+ * @returns Standard base64 string with padding
+ * @throws {never}
+ * @example
+ * ```typescript
+ * import { toBase64Polyfill } from './primitives/Address/polyfills.js';
+ * toBase64Polyfill.call(new Uint8Array([72, 101, 108, 108, 111])); // "SGVsbG8="
+ * ```
  */
 export function toBase64Polyfill(this: Uint8Array): string {
 	return Base64.encode(this) as unknown as string;
@@ -65,8 +96,19 @@ export function toBase64Polyfill(this: Uint8Array): string {
 
 /**
  * Set Uint8Array from base64 string
+ *
+ * @see https://voltaire.tevm.sh/primitives/address/uint8array-methods for Uint8Array method documentation
+ * @param this - Uint8Array to write into
+ * @param b64 - Standard base64 string with padding
+ * @returns Nothing. The decoded bytes are written to the start of the array
  * @throws {InvalidHexFormatError} If base64 string format is invalid
  * @throws {InvalidAddressLengthError} If decoded data exceeds output array
+ * @example
+ * ```typescript
+ * import { setFromBase64Polyfill } from './primitives/Address/polyfills.js';
+ * const bytes = new Uint8Array(5);
+ * setFromBase64Polyfill.call(bytes, 'SGVsbG8='); // bytes = [72, 101, 108, 108, 111]
+ * ```
  */
 export function setFromBase64Polyfill(this: Uint8Array, b64: string): void {
 	// Validate base64 string

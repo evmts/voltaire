@@ -3,6 +3,7 @@
  *
  * Solves y² = x³ + 7 mod p and chooses y based on prefix parity
  *
+ * @see https://voltaire.tevm.sh/primitives/public-key for PublicKey documentation
  * @param {Uint8Array} compressed - Compressed public key (33 bytes with 0x02/0x03 prefix)
  * @returns {import('./PublicKeyType.js').PublicKeyType} Uncompressed public key (64 bytes)
  * @throws {Error} If compressed format is invalid

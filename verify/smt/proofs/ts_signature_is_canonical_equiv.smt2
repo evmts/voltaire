@@ -16,7 +16,7 @@
 ;; Method  : assert hypotheses and NOT(claim). Expected `unsat`: no
 ;;           counterexample exists over the whole input space.
 ;; Modelled production source (pinned in verify/smt/model_pins.json):
-;; --- [ts] packages/voltaire-ts/src/primitives/Signature/isCanonical.js:19 (isCanonical)
+;; --- [ts] packages/voltaire-ts/src/primitives/Signature/isCanonical.js:21 (isCanonical)
 ;;   | export function isCanonical(signature) {
 ;;   | 	// Ed25519 signatures are always canonical
 ;;   | 	if (signature.algorithm === "ed25519") {
@@ -53,7 +53,7 @@
 ;;   | 
 ;;   | 	return true; // Equal to threshold is also canonical
 ;;   | }
-;; --- [zig] packages/voltaire-zig/src/crypto/secp256k1.zig:158 (validateSignature)
+;; --- [zig] packages/voltaire-zig/src/crypto/secp256k1.zig:159 (validateSignature)
 ;;   | fn validateSignature(r: u256, s: u256, enforce_low_s: bool) bool {
 ;;   |     // r and s must be in [1, n-1]
 ;;   |     const r_is_zero = constant_time.constantTimeIsZeroU256(r);

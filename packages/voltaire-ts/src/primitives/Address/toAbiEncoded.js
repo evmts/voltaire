@@ -3,8 +3,10 @@
  *
  * Ethereum ABI encoding pads addresses to 32 bytes by prepending 12 zero bytes.
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param {import('./AddressType.js').AddressType} address - Address to encode
  * @returns {Uint8Array} 32-byte ABI-encoded Uint8Array
+ * @throws {RangeError} If address is longer than 20 bytes, which a valid Address never is
  *
  * @example
  * ```typescript

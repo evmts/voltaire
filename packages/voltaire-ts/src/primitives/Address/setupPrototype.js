@@ -8,7 +8,22 @@ import {
 /**
  * Sets up prototype methods on Address constructor
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param {Function} Address - Address constructor function
+ * @returns {void}
+ * @throws {TypeError} If `Address.prototype` is not an object, for example when Address is an arrow function
+ * @example
+ * ```javascript
+ * import * as BrandedAddress from './primitives/Address/internal-index.js';
+ * import { setupPrototype } from './primitives/Address/setupPrototype.js';
+ *
+ * function Address(value) {
+ *   const result = BrandedAddress.from(value);
+ *   Object.setPrototypeOf(result, Address.prototype);
+ *   return result;
+ * }
+ * setupPrototype(Address);
+ * ```
  */
 export function setupPrototype(Address) {
 	// Set up Address.prototype to inherit from Uint8Array.prototype
@@ -77,11 +92,11 @@ export function setupPrototype(Address) {
 	 * @this {import('./AddressType.js').AddressType}
 	 * @param {bigint} nonce - Account nonce at deployment
 	 * @returns {import('./AddressType.js').AddressType} Computed contract address
-	 * @throws {never} Never throws
+	 * @throws {InvalidValueError} If nonce is negative
 	 * @example
 	 * ```javascript
 	 * import { Address } from './primitives/Address/Address.js';
-	 * const deployer = Address.fromHex('0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb');
+	 * const deployer = Address.fromHex('0x742d35Cc6634C0532925a3b844Bc9e7595f251e3');
 	 * const contractAddr = deployer.calculateCreateAddress(42n);
 	 * ```
 	 */
@@ -102,11 +117,11 @@ export function setupPrototype(Address) {
 	 * @param {bigint | Uint8Array} salt - 32-byte salt value
 	 * @param {Uint8Array} initCode - Contract initialization code
 	 * @returns {import('./AddressType.js').AddressType} Computed contract address
-	 * @throws {never} Never throws
+	 * @throws {InvalidLengthError} If salt is not a 32-byte array. A bigint salt always throws
 	 * @example
 	 * ```javascript
 	 * import { Address } from './primitives/Address/Address.js';
-	 * const deployer = Address.fromHex('0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb');
+	 * const deployer = Address.fromHex('0x742d35Cc6634C0532925a3b844Bc9e7595f251e3');
 	 * const salt = new Uint8Array(32);
 	 * const initCode = new Uint8Array([0x60, 0x80]);
 	 * const contractAddr = deployer.calculateCreate2Address(salt, initCode);
@@ -135,8 +150,8 @@ export function setupPrototype(Address) {
 	 * @example
 	 * ```javascript
 	 * import { Address } from './primitives/Address/Address.js';
-	 * const addr = Address.fromHex('0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb');
-	 * console.log(addr); // Address(0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb)
+	 * const addr = Address.fromHex('0x742d35Cc6634C0532925a3b844Bc9e7595f251e3');
+	 * console.log(addr); // Address(0x742d35Cc6634c0532925a3b844bc9e7595F251E3)
 	 * ```
 	 */
 	Address.prototype[Symbol.for("nodejs.util.inspect.custom")] = function (
@@ -159,8 +174,8 @@ export function setupPrototype(Address) {
 	 * @example
 	 * ```javascript
 	 * import { Address } from './primitives/Address/Address.js';
-	 * const addr = Address.fromHex('0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb');
-	 * console.log(addr.toString()); // Address(0x742d35cc6634c0532925a3b844bc9e7595f0beb)
+	 * const addr = Address.fromHex('0x742d35Cc6634C0532925a3b844Bc9e7595f251e3');
+	 * console.log(addr.toString()); // Address(0x742d35cc6634c0532925a3b844bc9e7595f251e3)
 	 * ```
 	 */
 	Address.prototype.toString = function () {

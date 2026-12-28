@@ -9,7 +9,7 @@
 ;; Method  : assert hypotheses and NOT(claim). Expected `unsat`: no
 ;;           counterexample exists over the whole input space.
 ;; Modelled production source (pinned in verify/smt/model_pins.json):
-;; --- [zig] packages/voltaire-zig/src/crypto/secp256k1.zig:196 (recoverPubkeyWithOptions)
+;; --- [zig] packages/voltaire-zig/src/crypto/secp256k1.zig:197 (recoverPubkeyWithOptions)
 ;;   | fn recoverPubkeyWithOptions(
 ;;   |     hash: []const u8,
 ;;   |     r: []const u8,
