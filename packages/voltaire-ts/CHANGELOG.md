@@ -1,5 +1,9 @@
 # @tevm/voltaire
 
+## Unreleased
+
+- The JSON-RPC HTTP server returns an internal error (`-32603`) with the original request ID when a result or error payload cannot be encoded. Other replies in the batch are preserved.
+
 ## 0.7.0
 
 ### Minor Changes
