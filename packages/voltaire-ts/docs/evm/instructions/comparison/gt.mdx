@@ -359,7 +359,7 @@ describe('GT (0x11)', () => {
   });
 
   it('preserves stack below compared values', () => {
-    const frame = createFrame([20n, 30n, 200n, 100n]);
+    const frame = createFrame([100n, 200n, 20n, 30n]);
     expect(GT(frame)).toBeNull();
     expect(frame.stack).toEqual([100n, 200n, 1n]);
   });
