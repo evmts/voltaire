@@ -459,7 +459,19 @@ pub const JournaledState = struct {
     /// nonce, zero balance, and no code is reported as `absent`.
     pub fn accountPresence(self: *JournaledState, address: Address) !AccountPresence {
         const overlay_code = self.contract_cache.get(address);
-        if (self.account_cache.get(address)) |account| {
+        if (self.account_cache.get(address)) |overlay| {
+            var account = overlay;
+            if (comptime state_backend_enabled) {
+                // A zero code hash is unset, not cleared: `getCode` still reads the backend's code.
+                if (overlay_code == null and account.nonce == 0 and account.balance == 0 and
+                    std.mem.eql(u8, &account.code_hash, &primitives.Hash.ZERO) and
+                    !self.deleted_accounts.contains(address))
+                {
+                    if (self.backend) |backend| {
+                        if (try self.backendAccount(backend, address)) |stored| account.code_hash = stored.code_hash;
+                    }
+                }
+            }
             return existingAccountPresence(account, overlay_code);
         }
         if (overlay_code) |code| {
@@ -1580,6 +1592,36 @@ test "JournaledState backend - accountPresence distinguishes absent, empty, and 
     try std.testing.expectEqual(AccountPresence.non_empty, try state.accountPresence(disk_nonce));
     try std.testing.expectEqual(AccountPresence.non_empty, try state.accountPresence(disk_balance));
     try std.testing.expectEqual(AccountPresence.non_empty, try state.accountPresence(disk_code));
+}
+
+test "JournaledState backend - accountPresence sees backend code behind an unset overlay code hash" {
+    if (comptime !state_backend_enabled) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+
+    var memory = MemoryBackend.init(allocator);
+    defer memory.deinit();
+    const code = [_]u8{ 0x60, 0x00 };
+    const contract = backendTestAddress(0xc6);
+    try memory.putAccount(contract, backendTestAccount(0, 0, try memory.putCode(&code)));
+
+    var state = try JournaledState.init(allocator, null);
+    defer state.deinit();
+    state.attachBackend(memory.backend());
+
+    // The write leaves the code hash unset, so the code still reads back.
+    try state.putAccount(contract, StateCache.AccountState.init());
+    try std.testing.expectEqualSlices(u8, &code, try state.getCode(contract));
+    try std.testing.expectEqual(AccountPresence.non_empty, try state.accountPresence(contract));
+
+    // Clearing the code, or deleting and recreating the account, does remove it.
+    try state.checkpoint();
+    try state.putCode(contract, &.{});
+    try std.testing.expectEqual(AccountPresence.empty, try state.accountPresence(contract));
+    state.revert();
+    try state.deleteAccount(contract);
+    try state.putAccount(contract, StateCache.AccountState.init());
+    try std.testing.expectEqual(@as(usize, 0), (try state.getCode(contract)).len);
+    try std.testing.expectEqual(AccountPresence.empty, try state.accountPresence(contract));
 }
 
 test "JournaledState backend - hasStorage covers overlay, backend, cleared storage, and tombstones" {
