@@ -694,3 +694,141 @@ test "trietest - branch-value-update" {
     const expected = try Hex.hexToBytesFixed(32, "0x7a320748f780ad9ad5b0837302075ce0eeba6c26e3d8562c67ccc0f1b273298a");
     try testing.expectEqualSlices(u8, &expected, &root);
 }
+
+/// A direct transcription of the Yellow Paper's trie definition: nibble lists,
+/// a scan per level, and one allocation per node. Shares no code with the
+/// single-pass encoder.
+const ReferenceTrie = struct {
+    arena: Allocator,
+
+    const Entry = struct { nibbles: []const u8, value: []const u8 };
+
+    fn string(self: ReferenceTrie, bytes: []const u8) ![]u8 {
+        if (bytes.len == 1 and bytes[0] < 0x80) return self.arena.dupe(u8, bytes);
+        return self.withHeader(0x80, bytes);
+    }
+
+    fn withHeader(self: ReferenceTrie, base: u8, payload: []const u8) ![]u8 {
+        var out = std.ArrayList(u8).empty;
+        if (payload.len < 56) {
+            try out.append(self.arena, base + @as(u8, @intCast(payload.len)));
+        } else {
+            var size: [8]u8 = undefined;
+            std.mem.writeInt(u64, &size, payload.len, .big);
+            const digits = std.mem.trimStart(u8, &size, &.{0});
+            try out.append(self.arena, base + 55 + @as(u8, @intCast(digits.len)));
+            try out.appendSlice(self.arena, digits);
+        }
+        try out.appendSlice(self.arena, payload);
+        return out.items;
+    }
+
+    fn path(self: ReferenceTrie, nibbles: []const u8, leaf: bool) ![]u8 {
+        var flagged = std.ArrayList(u8).empty;
+        const flag: u8 = if (leaf) 2 else 0;
+        if (nibbles.len % 2 == 1) {
+            try flagged.append(self.arena, flag + 1);
+        } else {
+            try flagged.appendSlice(self.arena, &.{ flag, 0 });
+        }
+        try flagged.appendSlice(self.arena, nibbles);
+        const out = try self.arena.alloc(u8, flagged.items.len / 2);
+        for (out, 0..) |*byte, i| byte.* = flagged.items[2 * i] * 16 + flagged.items[2 * i + 1];
+        return self.string(out);
+    }
+
+    fn reference(self: ReferenceTrie, rlp: []const u8) ![]const u8 {
+        if (rlp.len < 32) return rlp;
+        const digest = DefaultHash.keccak256(rlp);
+        return self.string(&digest);
+    }
+
+    fn node(self: ReferenceTrie, entries: []const Entry) ![]const u8 {
+        if (entries.len == 0) return self.string("");
+        if (entries.len == 1) {
+            const encoded_path = try self.path(entries[0].nibbles, true);
+            const value = try self.string(entries[0].value);
+            return self.withHeader(0xc0, try std.mem.concat(self.arena, u8, &.{ encoded_path, value }));
+        }
+        var shared: usize = entries[0].nibbles.len;
+        for (entries[1..]) |entry| {
+            shared = @min(shared, std.mem.findDiff(u8, entries[0].nibbles, entry.nibbles) orelse shared);
+        }
+        if (shared > 0) {
+            const rest = try self.arena.alloc(Entry, entries.len);
+            for (rest, entries) |*out, entry| out.* = .{ .nibbles = entry.nibbles[shared..], .value = entry.value };
+            const encoded_path = try self.path(entries[0].nibbles[0..shared], false);
+            const child = try self.reference(try self.node(rest));
+            return self.withHeader(0xc0, try std.mem.concat(self.arena, u8, &.{ encoded_path, child }));
+        }
+        var payload = std.ArrayList(u8).empty;
+        for (0..16) |nibble| {
+            var below = std.ArrayList(Entry).empty;
+            for (entries) |entry| {
+                if (entry.nibbles.len > 0 and entry.nibbles[0] == nibble)
+                    try below.append(self.arena, .{ .nibbles = entry.nibbles[1..], .value = entry.value });
+            }
+            try payload.appendSlice(self.arena, try self.reference(try self.node(below.items)));
+        }
+        var own: []const u8 = "";
+        for (entries) |entry| {
+            if (entry.nibbles.len == 0) own = entry.value;
+        }
+        try payload.appendSlice(self.arena, try self.string(own));
+        return self.withHeader(0xc0, payload.items);
+    }
+
+    /// The last value of a repeated key wins, as in a dictionary.
+    fn root(self: ReferenceTrie, keys: []const []const u8, values: []const []const u8) !Hash32 {
+        var entries = std.ArrayList(Entry).empty;
+        for (keys, values, 0..) |key, value, i| {
+            const replaced = for (keys[i + 1 ..]) |later| {
+                if (std.mem.eql(u8, key, later)) break true;
+            } else false;
+            if (replaced) continue;
+            const nibbles = try self.arena.alloc(u8, key.len * 2);
+            for (key, 0..) |byte, j| {
+                nibbles[2 * j] = byte / 16;
+                nibbles[2 * j + 1] = byte % 16;
+            }
+            try entries.append(self.arena, .{ .nibbles = nibbles, .value = value });
+        }
+        return DefaultHash.keccak256(try self.node(entries.items));
+    }
+};
+
+test "trie_root matches the definition for random keys, prefixes, duplicates, and value sizes" {
+    var prng = std.Random.DefaultPrng.init(0x7219_0017);
+    const rand = prng.random();
+    // Around every size switch: 1-byte strings, 32-byte inlining, 55-byte
+    // headers, one- and two-byte lengths, and the encoder's stack buffer.
+    const sizes = [_]usize{ 1, 2, 28, 29, 30, 31, 32, 33, 54, 55, 56, 57, 254, 255, 256, 600, 640, 641, 70_000 };
+    for (0..400) |round| {
+        var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        // 257 and 300 keys leave the stack order buffer.
+        const count = switch (round) {
+            0 => STACK_KEY_CAP,
+            1 => STACK_KEY_CAP + 1,
+            2 => 300,
+            else => 1 + rand.uintLessThan(usize, 24),
+        };
+        const keys = try arena.alloc([]const u8, count);
+        const values = try arena.alloc([]const u8, count);
+        for (keys, values) |*key, *value| {
+            // A small alphabet and short keys give shared paths, keys that are
+            // prefixes of other keys, duplicates, and the empty key.
+            const bytes = try arena.alloc(u8, if (round % 4 == 0) 32 else rand.uintLessThan(usize, 5));
+            for (bytes) |*byte| byte.* = if (round % 3 == 0) rand.int(u8) else ([_]u8{ 0x00, 0x01, 0x10, 0x11, 0xff })[rand.uintLessThan(usize, 5)];
+            key.* = bytes;
+            const size = if (round % 2 == 0) 1 + rand.uintLessThan(usize, 40) else sizes[rand.uintLessThan(usize, sizes.len)];
+            const data = try arena.alloc(u8, size);
+            rand.bytes(data);
+            value.* = data;
+        }
+        const expected = try (ReferenceTrie{ .arena = arena }).root(keys, values);
+        const actual = try trie_root(testing.allocator, keys, values);
+        try testing.expectEqualSlices(u8, &expected, &actual);
+    }
+}
