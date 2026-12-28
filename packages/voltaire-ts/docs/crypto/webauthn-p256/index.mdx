@@ -1,0 +1,105 @@
+---
+title: WebAuthnP256
+description: Register passkeys, sign challenges with them, and verify WebAuthn P-256 signatures.
+---
+
+`WebAuthnP256` registers P-256 passkeys and security keys, asks them to sign, and verifies the result. Smart accounts use it to approve transactions with a fingerprint or face scan.
+
+## Quick Start
+
+Register a credential, then store its `id` and `publicKey`. Later signatures do not repeat the public key.
+
+```typescript
+import { WebAuthnP256 } from '@tevm/voltaire';
+
+const credential = await WebAuthnP256.createCredential({
+  rp: { id: 'example.com', name: 'Example' },
+  user: { name: 'alice@example.com' },
+});
+```
+
+Sign a challenge, such as a user operation hash:
+
+```typescript
+const challenge = '0xdeadbeef';
+const { metadata, signature } = await WebAuthnP256.sign({
+  challenge,
+  credentialId: credential.id,
+  rpId: 'example.com',
+});
+```
+
+Verify it:
+
+```typescript
+const valid = WebAuthnP256.verify({
+  challenge,
+  metadata,
+  origin: 'https://example.com',
+  publicKey: credential.publicKey,
+  rpId: 'example.com',
+  signature,
+});
+```
+
+## What the authenticator signs
+
+The authenticator does not sign the challenge directly. It signs `authenticatorData || SHA-256(clientDataJSON)`, and `clientDataJSON` contains the challenge.
+
+```mermaid
+flowchart LR
+    C["challenge"] --> J["clientDataJSON\n(type, challenge, origin)"]
+    J -->|SHA-256| H["32 bytes"]
+    A["authenticatorData\n(rpId hash, flags, counter)"] --> P["payload"]
+    H --> P
+    P -->|"ECDSA with SHA-256"| S["signature { r, s }"]
+```
+
+A verifier therefore needs `metadata` as well as the signature. `P256.verify` over the challenge returns `false`.
+
+## API Reference
+
+Import the functions from `@tevm/voltaire/WebAuthnP256`, or the `WebAuthnP256` namespace from `@tevm/voltaire`.
+
+| Function | Returns | Use |
+|----------|---------|-----|
+| `createCredential` | `Promise<{ id, publicKey, raw }>` | Register a credential |
+| `sign` | `Promise<{ id, metadata, signature, raw }>` | Sign a challenge; the signature is always low-s |
+| `verify` | `boolean` | Check a signature and its metadata |
+| `getCredentialCreationOptions` | `CredentialCreationRequest` | Call `navigator.credentials.create` yourself |
+| `getCredentialRequestOptions` | `CredentialAssertionRequest` | Call `navigator.credentials.get` yourself |
+| `getSignPayload` | `{ metadata, payload }` | Produce a signature without an authenticator, for tests |
+| `getAuthenticatorData` | hex | Build authenticator data for tests |
+| `getClientDataJSON` | `string` | Build client data for tests |
+
+`createCredential` accepts `createFn`, and `sign` accepts `getFn`. They replace the browser calls on platforms without `navigator.credentials`, such as React Native.
+
+## Security Notes
+
+- **Pass `origin` and `rpId` to `verify` when you authenticate users.** Without them, `verify` accepts an assertion the user made for another site.
+- **Issue the challenge on the verifier.** Use each challenge once, so a captured assertion cannot be replayed.
+- **User verification is required by default.** `verify` rejects an assertion without a biometric or PIN check. Set `userVerification: 'preferred'` to accept a touch alone.
+- **`createCredential` does not verify the attestation.** A server that relies on registration must check `raw.response` itself.
+- **The signature counter is not tracked.** Compare it yourself if you need to detect cloned authenticators. Synced passkeys always report zero.
+- **Cross-origin iframes are accepted.** Check `crossOrigin` in `clientDataJSON` if your site must not be embedded.
+- **`verify` accepts high-s signatures**, as WebAuthn does. Some onchain verifiers reject them. `sign` always returns low-s signatures.
+
+## Error Handling
+
+`createCredential` throws `CreateCredentialError`, and `sign` throws `SignCredentialError`. The `cause` holds the platform error. Browsers raise `NotAllowedError` both when the user cancels and when the request times out.
+
+```typescript
+try {
+  await WebAuthnP256.sign({ challenge, rpId: 'example.com' });
+} catch (error) {
+  if (error.cause?.name === 'NotAllowedError') {
+    // The user cancelled or the request timed out.
+  }
+}
+```
+
+## Related
+
+- [P256](/crypto/p256)
+- [WebCryptoP256](/crypto/webcrypto-p256)
+- [P256VERIFY precompile](/evm/precompiles/p256verify)

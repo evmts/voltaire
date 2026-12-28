@@ -179,6 +179,8 @@ Ethereum Name Service: offline normalization and hashing in the `Ens` primitive,
 
 - [Ed25519](/crypto/ed25519): EdDSA signature scheme
 - [P256](/crypto/p256): NIST P-256 curve
+- [WebCryptoP256](/crypto/webcrypto-p256): P-256 keys held by the Web Crypto API
+- [WebAuthnP256](/crypto/webauthn-p256): Passkey registration, signing and verification
 - [X25519](/crypto/x25519): Curve25519 key exchange
 
 ### KZG Commitments

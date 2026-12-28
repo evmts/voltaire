@@ -185,6 +185,8 @@ const pureJsEntries = [
 	"src/crypto/Keystore/index.ts",
 	"src/crypto/ModExp/index.ts",
 	"src/crypto/X25519/index.ts",
+	"src/crypto/WebAuthnP256/index.ts",
+	"src/crypto/WebCryptoP256/index.ts",
 	"src/crypto/signers/index.ts",
 ];
 
