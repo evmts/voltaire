@@ -970,6 +970,45 @@ describe("Blockchain fork mode async RPC continuations & error paths", () => {
 		chain.destroy();
 	});
 
+	it("answers a failed read from a retry that joins the same drain", async () => {
+		const blockAt = (number: bigint) => {
+			const raw = serializeRawBlockJson(
+				makeBlock({
+					hash: makeHash(number.toString()),
+					parentHash: makeHash("76"),
+					number,
+				}),
+			);
+			return JSON.parse(new TextDecoder().decode(raw));
+		};
+		let finishSlowCall: (block: unknown) => void = () => {};
+		const request = vi
+			.fn()
+			.mockRejectedValueOnce(new Error("rate limited"))
+			.mockReturnValueOnce(
+				new Promise((resolve) => {
+					finishSlowCall = resolve;
+				}),
+			)
+			.mockResolvedValue(blockAt(50n));
+		const chain = new Blockchain({
+			ffi: createBlockchainFFISimulator().ffi,
+			rpcClient: { request } as unknown as Provider,
+			forkBlockNumber: 50n,
+		});
+
+		const first = chain.getBlockByNumber(50n);
+		const slow = chain.getBlockByNumber(49n);
+		await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+		const retry = chain.getBlockByNumber(50n);
+		finishSlowCall(blockAt(49n));
+
+		const blocks = await Promise.all([first, slow, retry]);
+		expect(blocks.map((block) => block?.number)).toEqual([50n, 49n, 50n]);
+		expect(request).toHaveBeenCalledTimes(3);
+		chain.destroy();
+	});
+
 	it("rejects every call after destroy instead of passing a freed handle", async () => {
 		const { ffi } = createBlockchainFFISimulator();
 		const chain = new Blockchain({ ffi });

@@ -1170,6 +1170,61 @@ describe("StateManager fork mode async continuation", () => {
 		manager.destroy();
 	});
 
+	it("answers a failed read from a retry that joins the same drain", async () => {
+		const account = {
+			nonce: 1n,
+			balance: 5n,
+			codeHash: `0x${"00".repeat(32)}` as Hex,
+			storageRoot: `0x${"00".repeat(32)}` as Hex,
+			storageProof: [],
+		};
+		let finishSlowCall: (proof: typeof account) => void = () => {};
+		const getProof = vi
+			.fn()
+			.mockRejectedValueOnce(new Error("rate limited"))
+			.mockReturnValueOnce(
+				new Promise((resolve) => {
+					finishSlowCall = resolve;
+				}),
+			)
+			.mockResolvedValue(account);
+		const manager = new StateManager({
+			ffi: createStateManagerFFISimulator().ffi,
+			rpcClient: { getProof, getCode: vi.fn() },
+		});
+
+		const first = manager.getBalance(ALICE);
+		const slow = manager.getBalance(CONTRACT);
+		await vi.waitFor(() => expect(getProof).toHaveBeenCalledTimes(2));
+		const retry = manager.getBalance(ALICE);
+		finishSlowCall({ ...account, balance: 6n });
+
+		expect(await Promise.all([first, slow, retry])).toEqual([5n, 6n, 5n]);
+		expect(getProof).toHaveBeenCalledTimes(3);
+		manager.destroy();
+	});
+
+	it("rejects a write with the error from its failed account load", async () => {
+		const { ffi } = createStateManagerFFISimulator();
+		const write = ffi.state_manager_set_balance;
+		ffi.state_manager_set_balance = (handle, address, balance) =>
+			ffi.state_manager_get_balance_sync(
+				handle,
+				address,
+				new Uint8Array(67),
+				67,
+			) || write(handle, address, balance);
+		const getProof = vi.fn().mockRejectedValue(new Error("rate limited"));
+		const manager = new StateManager({
+			ffi,
+			rpcClient: { getProof, getCode: vi.fn() },
+		});
+
+		await expect(manager.setBalance(ALICE, 1n)).rejects.toThrow("rate limited");
+		expect(getProof).toHaveBeenCalledTimes(1);
+		manager.destroy();
+	});
+
 	it("rejects a storage read by its slot value, however the slot is written", async () => {
 		const { ffi } = createStateManagerFFISimulator();
 		const read = ffi.state_manager_get_storage_sync;
