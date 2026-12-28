@@ -1089,3 +1089,45 @@ test "StateManager - presence, hasStorage, dirty iterators, and resetOverlay wor
     try std.testing.expect(!try manager.hasStorage(addr));
     try std.testing.expectEqual(@as(u256, 0), try manager.getBalance(addr));
 }
+
+test "StateManager backend - clearing code alone overrides the backend code hash until revert" {
+    if (comptime !state_backend_enabled) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    var memory = StateBackendMod.MemoryBackend.init(allocator);
+    defer memory.deinit();
+    const bytecode = [_]u8{ 0x60, 0x01 };
+    const code_hash = try memory.putCode(&bytecode);
+    var manager = try StateManager.init(allocator, null);
+    defer manager.deinit();
+    manager.attachBackend(memory.backend());
+
+    const addresses = [_]Address{
+        .{ .bytes = @splat(0x17) },
+        .{ .bytes = @splat(0x18) },
+        .{ .bytes = @splat(0x19) },
+    };
+    for (addresses, 0..) |addr, i| {
+        try memory.putAccount(addr, .{
+            .nonce = @intFromBool(i == 1),
+            .balance = @intFromBool(i == 2),
+            .code_hash = code_hash,
+            .storage_root = primitives.Hash.ZERO,
+        });
+        try std.testing.expectEqual(AccountPresence.non_empty, try manager.accountPresence(addr));
+    }
+
+    try manager.checkpoint();
+    for (addresses, 0..) |addr, i| {
+        try manager.setCode(addr, &.{});
+        try std.testing.expectEqualSlices(u8, &.{}, try manager.getCode(addr));
+        const expected: AccountPresence = if (i == 0) .empty else .non_empty;
+        try std.testing.expectEqual(expected, try manager.accountPresence(addr));
+    }
+    var accounts = manager.dirtyAccounts();
+    try std.testing.expect(accounts.next() == null);
+    manager.revert();
+    for (addresses) |addr| {
+        try std.testing.expectEqual(AccountPresence.non_empty, try manager.accountPresence(addr));
+        try std.testing.expectEqualSlices(u8, &bytecode, try manager.getCode(addr));
+    }
+}

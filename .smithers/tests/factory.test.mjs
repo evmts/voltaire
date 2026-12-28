@@ -144,12 +144,15 @@ describe("One-time / short-lived sandbox token minting & Cloud MCP", () => {
 });
 
 describe("Factory projection, QuickJS CI realm contracts, and switchover policy", () => {
-  it("projects apiVersion 1, push/land switchover, protectedPaths, and person-only approvals", () => {
+  it("routes changes through GitHub PRs while preserving protected paths and native permissions", () => {
     const factory = JSON.parse(readFileSync(join(root, ".smithers/factory.json"), "utf8"));
     assert.equal(factory.apiVersion, 1);
-    assert.equal(factory.github.mirror, "push");
+    assert.equal(factory.github.mirror, "pull");
     assert.equal(factory.github.issues, "two-way");
-    assert.equal(factory.github.changes, "land");
+    assert.equal(factory.github.changes, "send-upstream");
+    assert.equal(JSON.parse(readFileSync(join(root, ".smithers/merge.json"), "utf8")).flow, "github");
+    assert.equal(existsSync(join(root, ".github/workflows/claude-code-review.yml")), false);
+    assert.equal(existsSync(join(root, ".github/workflows/claude.yml")), true);
     assert.deepEqual(factory.github.maintainers, ["roninjin10"]);
     assert.deepEqual(factory.policy.approvals, { approve: "person", merge: "person" });
 

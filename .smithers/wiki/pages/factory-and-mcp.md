@@ -7,7 +7,7 @@ owner: evmts
 
 # Smithers Cloud Factory and MCP Server
 
-Maintainers test, cache, audit, and maintain Voltaire using **[Smithers](https://smithers.sh)** (`https://smithers.sh/evmts/voltaire`) with GitHub mirroring (`mirror: "push"`, `issues: "two-way"`, `changes: "land"`). Smithers is maintainer engineering/CI infrastructure only and is never required to install or run `@tevm/voltaire` or `@tevm/zig`.
+Maintainers test, cache, audit, and maintain Voltaire using **[Smithers](https://smithers.sh)** (`https://smithers.sh/evmts/voltaire`) with GitHub as the source of main (`mirror: "pull"`, `issues: "two-way"`, `changes: "send-upstream"`). Smithers is maintainer engineering/CI infrastructure only and is never required to install or run `@tevm/voltaire` or `@tevm/zig`.
 
 ## Public Cloud MCP Server
 
@@ -15,7 +15,7 @@ Every coding agent (Claude Code, Codex, Antigravity, Cursor) connects to Voltair
 
 - **Endpoint:** `https://smithers.sh/evmts/voltaire/mcp`
 - **OAuth 2.1 Discovery:** `https://smithers.sh/.well-known/oauth-protected-resource` (PKCE S256, scopes `mcp:read`, `mcp:write`)
-- **Attribution & Guardrails:** Every agent write is attributed as `<login> (agent)` under the caller's live repository role. Person-only actions (merging, final triage, committing TODOs, secrets) are enforced server-side and never granted to agents.
+- **Attribution & Guardrails:** Every agent write is attributed as `<login> (agent)` under the caller's live repository role. Smithers-native decisions and secret access retain their existing restrictions. Repository changes land through GitHub PRs. Authorized agents may merge after independent review and required checks without a human approval.
 
 ## One-Time-Use Sandbox & Agent Auth
 

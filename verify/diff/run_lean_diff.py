@@ -6,7 +6,7 @@ Run from the repository root after building the three oracles:
     (cd verify/lean && lake build)                 # verify/lean/.lake/build/bin/voltaire-lean-ref
     zig build lean-diff-oracle                     # zig-out/bin/voltaire-oracle-zig
     pnpm install --frozen-lockfile                 # TS oracle imports packages/voltaire-ts/src
-    python3 verify/diff/run_lean_diff.py --seed 1 --count 20000
+    python3 verify/diff/run_lean_diff.py --seed 1 --count 20000 --report differential.json
     python3 verify/diff/run_lean_diff.py --self-test
 
 Every generated request is a line of the protocol documented in `verify/lean/VoltaireSpec/Main.lean`.
@@ -14,17 +14,23 @@ The same line goes to every oracle that implements the op; responses must match 
 The run fails (exit 1) on any mismatch, any oracle crash or short read, any `ERR bad-request`
 (the generator only emits well-formed requests), any `NA` outside (zig, RLP_ENC), or any wrong
 answer to the fixed known-answer anchors. Stdlib only; deterministic for a given --seed.
+
+--report records the shortest failing line observed, with all participating responses.
+Equal lengths keep the first failure. The console limit never truncates the saved example.
+The self-test report excludes intentional corruption.
 """
 
 from __future__ import annotations
 
 import argparse
 import collections
+import json
 import os
 import random
 import shlex
 import subprocess
 import sys
+from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -358,6 +364,30 @@ def generate(seed: int, count: int, ops: Optional[List[str]]) -> List[str]:
 # --------------------------------------------------------------------------- comparison
 
 
+class Report:
+    """Keep one complete example, independent of the diagnostic print limit."""
+
+    def __init__(self, args: argparse.Namespace) -> None:
+        self.args = args
+        self.shortest = None
+
+    def observe(self, phase: str, index: int, req: str, resp: Dict[str, str],
+                reason: str, expected: Optional[str] = None) -> None:
+        if self.shortest is None or len(req) < len(self.shortest["request"]):
+            self.shortest = dict(phase=phase, index=index, request=req, responses=resp,
+                                 reason=reason, expected=expected)
+            # Preserve evidence even if a later request crashes an oracle.
+            self.write(incomplete=True)
+
+    def write(self, *, incomplete: bool = False, **results) -> None:
+        if self.args.report is None:
+            return
+        data = dict(seed=self.args.seed, revision=os.getenv("GITHUB_SHA"), incomplete=incomplete,
+                    self_test=self.args.self_test, shortest_mismatch=self.shortest, **results)
+        self.args.report.parent.mkdir(parents=True, exist_ok=True)
+        self.args.report.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
 def participants(op: str) -> List[str]:
     return [o for o in ORACLES if not (o == "ts" and op in TS_UNSUPPORTED)]
 
@@ -386,7 +416,8 @@ def outcome_class(out: str) -> str:
 
 
 def run(oracles: Dict[str, Oracle], requests: List[str], max_print: int,
-        corrupt_index: Optional[int] = None) -> Tuple[int, collections.Counter, collections.Counter]:
+        corrupt_index: Optional[int] = None,
+        report: Optional[Report] = None) -> Tuple[int, collections.Counter, collections.Counter]:
     per_op: collections.Counter = collections.Counter()
     classes: collections.Counter = collections.Counter()
     mismatches = 0
@@ -402,6 +433,8 @@ def run(oracles: Dict[str, Oracle], requests: List[str], max_print: int,
         classes[op + ":" + outcome_class(resp["lean"])] += 1
         if failure:
             mismatches += 1
+            if report is not None:
+                report.observe("generated", i, req, resp, failure)
             if mismatches <= max_print:
                 print(f"MISMATCH #{i} ({failure}): {req[:400]}", file=sys.stderr)
                 for name, out in resp.items():
@@ -409,16 +442,16 @@ def run(oracles: Dict[str, Oracle], requests: List[str], max_print: int,
     return mismatches, per_op, classes
 
 
-def check_anchors(oracles: Dict[str, Oracle]) -> int:
+def check_anchors(oracles: Dict[str, Oracle], report: Report) -> int:
     bad = 0
-    for req, want in ANCHORS:
+    for index, (req, want) in enumerate(ANCHORS):
         op = req.split(" ", 1)[0]
-        for name in participants(op):
-            if name in oracles:
-                got = oracles[name].ask(req)
-                if got != want:
-                    bad += 1
-                    print(f"ANCHOR FAIL {name}: {req} -> {got!r} (want {want!r})", file=sys.stderr)
+        resp = {name: oracles[name].ask(req) for name in participants(op) if name in oracles}
+        for name, got in resp.items():
+            if got != want:
+                bad += 1
+                report.observe("anchor", index, req, resp, "wrong known answer", want)
+                print(f"ANCHOR FAIL {name}: {req} -> {got!r} (want {want!r})", file=sys.stderr)
     return bad
 
 
@@ -427,22 +460,22 @@ def start_oracles(args: argparse.Namespace) -> Dict[str, Oracle]:
     return {name: Oracle(name, shlex.split(cmds[name])) for name in ORACLES if name not in args.skip}
 
 
-def self_test(args: argparse.Namespace) -> int:
+def self_test(args: argparse.Namespace, report: Report) -> int:
     """Prove the comparison is real: corrupted responses and illegal NA must be detected."""
     oracles = start_oracles(args)
     try:
         reqs = generate(args.seed, 300, None)
-        clean, _, _ = run(oracles, reqs, 0)
+        clean, _, _ = run(oracles, reqs, 0, report=report)
         corrupted, _, _ = run(oracles, reqs, 0, corrupt_index=137)
         fail_na, _ = compare("KECCAK -", {"lean": "x", "zig": "NA", "ts": "x"})
         fail_diff, _ = compare("ADDMOD 1 2 3", {"lean": "0", "zig": "3", "ts": "0"})
         fail_bad, _ = compare("PING", {"lean": "PONG", "zig": "ERR bad-request", "ts": "PONG"})
         ok_na, na = compare("RLP_ENC [01,[]]", {"lean": "c301c0", "zig": "NA", "ts": "c301c0"})
-        anchors = check_anchors(oracles)
+        anchors = check_anchors(oracles, report)
     finally:
-        for o in oracles.values():
-            o.close()
+        codes = {name: o.close() for name, o in oracles.items()}
     checks = {
+        "oracle processes exited successfully": all(code == 0 for code in codes.values()),
         "clean 300 vectors agree": clean == 0,
         "corrupted response detected": corrupted == clean + 1,
         "illegal NA detected": fail_na is not None,
@@ -451,6 +484,8 @@ def self_test(args: argparse.Namespace) -> int:
         "allowed zig NA accepted and counted": ok_na is None and na,
         "known-answer anchors pass": anchors == 0,
     }
+    report.write(vectors=len(reqs), mismatches=clean, anchors_failed=anchors,
+                 exit_codes=codes, checks=checks)
     for name, ok in checks.items():
         print(f"self-test: {'PASS' if ok else 'FAIL'}: {name}")
     return 0 if all(checks.values()) else 1
@@ -465,25 +500,40 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--zig", default="zig-out/bin/voltaire-oracle-zig")
     ap.add_argument("--ts", default="bun verify/diff/ts_oracle.ts")
     ap.add_argument("--skip", default="", help="comma-separated oracles to leave out (lean is required)")
+    ap.add_argument("--report", type=Path, help="save run counts and the shortest observed mismatch as JSON")
     ap.add_argument("--max-print", type=int, default=20)
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args(argv)
     args.skip = {s for s in args.skip.split(",") if s}
     if "lean" in args.skip:
         ap.error("the Lean oracle cannot be skipped")
+    if args.skip.difference(ORACLES):
+        ap.error("unknown oracle in --skip")
+    if len(ORACLES) - len(args.skip) < 2:
+        ap.error("at least two oracles are required")
+    if args.count <= 0:
+        ap.error("--count must be positive")
+    ops = args.ops.split(",") if args.ops is not None else None
+    if ops is not None and set(ops).difference(GENERATORS):
+        ap.error("unknown operation in --ops")
+    report = Report(args)
+    # Invalidate a previous result before attempting to launch any oracle.
+    report.write(incomplete=True)
     if args.self_test:
-        return self_test(args)
-    ops = args.ops.split(",") if args.ops else None
+        return self_test(args, report)
     requests = generate(args.seed, args.count, ops)
     oracles = start_oracles(args)
     try:
-        anchors = check_anchors(oracles)
-        mismatches, per_op, classes = run(oracles, requests, args.max_print)
+        anchors = check_anchors(oracles, report)
+        mismatches, per_op, classes = run(oracles, requests, args.max_print, report=report)
     except OracleError as e:
+        report.write(incomplete=True, error=str(e))
         print(f"lean-diff: FAILED: {e}", file=sys.stderr)
         return 1
     finally:
         codes = {name: o.close() for name, o in oracles.items()}
+    report.write(vectors=sum(per_op.values()), mismatches=mismatches, anchors_failed=anchors,
+                 exit_codes=codes, per_op=dict(per_op))
     for op in sorted(per_op):
         detail = " ".join(f"{k.split(':', 1)[1]}={v}" for k, v in sorted(classes.items())
                           if k.startswith(op + ":"))

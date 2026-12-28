@@ -453,9 +453,7 @@ pub const JournaledState = struct {
     pub fn accountPresence(self: *JournaledState, address: Address) !AccountPresence {
         const overlay_code = self.contract_cache.get(address);
         if (self.account_cache.get(address)) |account| {
-            if (account.nonce != 0 or account.balance != 0) return .non_empty;
-            if (overlay_code) |code| return if (code.len != 0) .non_empty else .empty;
-            return if (hasCodeHash(account)) .non_empty else .empty;
+            return existingAccountPresence(account, overlay_code);
         }
         if (overlay_code) |code| {
             if (code.len != 0) return .non_empty;
@@ -465,18 +463,27 @@ pub const JournaledState = struct {
             if (self.deleted_accounts.contains(address)) return .absent;
             if (self.backend) |backend| {
                 if (try self.backendAccount(backend, address)) |account| {
-                    if (account.nonce != 0 or account.balance != 0 or hasCodeHash(account)) return .non_empty;
-                    return .empty;
+                    return existingAccountPresence(account, overlay_code);
                 }
             }
         }
 
         if (self.fork_backend) |fork| {
             const account = try fork.fetchAccount(address);
-            if (account.nonce != 0 or account.balance != 0 or hasCodeHash(account)) return .non_empty;
+            if (account.nonce != 0 or account.balance != 0 or hasCodeHash(account)) {
+                return existingAccountPresence(account, overlay_code);
+            }
         }
 
         return .absent;
+    }
+
+    // An explicit code write, including a clear, overrides the stored hash
+    // even if the account itself was never written to the overlay.
+    fn existingAccountPresence(account: StateCache.AccountState, overlay_code: ?[]const u8) AccountPresence {
+        if (account.nonce != 0 or account.balance != 0) return .non_empty;
+        if (overlay_code) |code| return if (code.len != 0) .non_empty else .empty;
+        return if (hasCodeHash(account)) .non_empty else .empty;
     }
 
     fn hasCodeHash(account: StateCache.AccountState) bool {
@@ -2069,4 +2076,22 @@ test "JournaledState backend - an unused backend build leaves default behavior u
     try std.testing.expectEqual(@as(usize, 0), state.account_cache.checkpoints.items.len);
     try std.testing.expectEqual(@as(usize, 0), state.storage_cache.undo_log.items.len);
     try std.testing.expectEqual(AccountPresence.absent, try state.accountPresence(addr));
+}
+
+test "JournaledState - clearing code alone overrides a fork account code hash" {
+    const allocator = std.testing.allocator;
+    var fork = try ForkBackend.ForkBackend.init(allocator, "latest", .{});
+    defer fork.deinit();
+    var state = try JournaledState.init(allocator, &fork);
+    defer state.deinit();
+    const addr = Address{ .bytes = @splat(0x4a) };
+
+    try std.testing.expectError(error.RpcPending, state.accountPresence(addr));
+    const req = fork.nextRequest() orelse return error.TestUnexpectedResult;
+    try fork.continueRequest(req.id,
+        \\{"nonce":"0x0","balance":"0x0","codeHash":"0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"}
+    );
+    try std.testing.expectEqual(AccountPresence.non_empty, try state.accountPresence(addr));
+    try state.putCode(addr, &.{});
+    try std.testing.expectEqual(AccountPresence.empty, try state.accountPresence(addr));
 }

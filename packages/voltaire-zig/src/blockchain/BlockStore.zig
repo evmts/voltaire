@@ -37,6 +37,42 @@ const primitives = @import("primitives");
 const Block = primitives.Block;
 const Hash = primitives.Hash;
 
+/// Keep the head cache coherent even when callers edit the index directly.
+/// Use put/remove for writes. A count cannot distinguish e.g. {0, 1} from
+/// {1, 2}, and the backing map cannot notify the store about mutations.
+const CanonicalChain = struct {
+    const Map = std.AutoHashMap(u64, Hash.Hash);
+    entries: Map,
+    head_dirty: bool = false,
+
+    pub fn put(self: *CanonicalChain, number: u64, hash: Hash.Hash) !void {
+        try self.entries.put(number, hash);
+        self.head_dirty = true;
+    }
+
+    pub fn remove(self: *CanonicalChain, number: u64) bool {
+        if (!self.entries.remove(number)) return false;
+        self.head_dirty = true;
+        return true;
+    }
+
+    pub fn get(self: *const CanonicalChain, number: u64) ?Hash.Hash {
+        return self.entries.get(number);
+    }
+
+    pub fn contains(self: *const CanonicalChain, number: u64) bool {
+        return self.entries.contains(number);
+    }
+
+    pub fn count(self: *const CanonicalChain) Map.Size {
+        return self.entries.count();
+    }
+
+    pub fn keyIterator(self: *const CanonicalChain) Map.KeyIterator {
+        return self.entries.keyIterator();
+    }
+};
+
 /// BlockStore - Local block storage with canonical chain tracking
 pub const BlockStore = struct {
     allocator: std.mem.Allocator,
@@ -45,20 +81,19 @@ pub const BlockStore = struct {
     blocks: std.AutoHashMap(Hash.Hash, Block.Block),
 
     /// Canonical chain (block number -> hash)
-    canonical_chain: std.AutoHashMap(u64, Hash.Hash),
+    canonical_chain: CanonicalChain,
 
     /// Orphan blocks (no known parent)
     orphans: std.AutoHashMap(Hash.Hash, void),
 
     /// Cached canonical head block number for O(1) lookup
     head_number: ?u64,
-    cached_head_count: usize = 0,
 
     pub fn init(allocator: std.mem.Allocator) !BlockStore {
         return .{
             .allocator = allocator,
             .blocks = std.AutoHashMap(Hash.Hash, Block.Block).init(allocator),
-            .canonical_chain = std.AutoHashMap(u64, Hash.Hash).init(allocator),
+            .canonical_chain = .{ .entries = CanonicalChain.Map.init(allocator) },
             .orphans = std.AutoHashMap(Hash.Hash, void).init(allocator),
             .head_number = null,
         };
@@ -67,7 +102,7 @@ pub const BlockStore = struct {
     pub fn deinit(self: *BlockStore) void {
         // BlockBody uses const slices, no need to free
         self.blocks.deinit();
-        self.canonical_chain.deinit();
+        self.canonical_chain.entries.deinit();
         self.orphans.deinit();
     }
 
@@ -200,18 +235,13 @@ pub const BlockStore = struct {
         }
 
         self.head_number = new_head_number;
-        self.cached_head_count = self.canonical_chain.count();
+        self.canonical_chain.head_dirty = false;
     }
 
-    /// Get current head block number in O(1)
+    /// O(1) after setCanonicalHead or a read. Direct index writes require
+    /// one scan to recover the head, including for a sparse chain.
     pub fn getHeadBlockNumber(self: *BlockStore) ?u64 {
-        const count = self.canonical_chain.count();
-        if (count == 0) return null;
-        if (self.head_number) |h| {
-            if (self.cached_head_count == count and self.canonical_chain.contains(h)) {
-                return h;
-            }
-        }
+        if (!self.canonical_chain.head_dirty) return self.head_number;
         var max_number: ?u64 = null;
         var it = self.canonical_chain.keyIterator();
         while (it.next()) |number| {
@@ -220,7 +250,7 @@ pub const BlockStore = struct {
             }
         }
         self.head_number = max_number;
-        self.cached_head_count = count;
+        self.canonical_chain.head_dirty = false;
         return max_number;
     }
 
@@ -505,4 +535,35 @@ test "BlockStore - canonical head cache follows external index changes" {
     try std.testing.expectEqual(@as(?u64, 0), store.getHeadBlockNumber());
     try std.testing.expect(store.canonical_chain.remove(0));
     try std.testing.expectEqual(@as(?u64, null), store.getHeadBlockNumber());
+}
+
+test "BlockStore - equal-size canonical index changes affect head reads and pruning" {
+    const allocator = std.testing.allocator;
+    var store = try BlockStore.init(allocator);
+    defer store.deinit();
+    const genesis = try Block.genesis(1, allocator);
+    try store.putBlock(genesis);
+    const body = primitives.BlockBody.init();
+    var header = primitives.BlockHeader.init();
+    header.number = 1;
+    header.parent_hash = genesis.hash;
+    const first = try Block.from(&header, &body, allocator);
+    try store.putBlock(first);
+    header.number = 2;
+    header.parent_hash = first.hash;
+    const second = try Block.from(&header, &body, allocator);
+    try store.putBlock(second);
+
+    // Exercise both an explicit read and a reorg with no intervening read.
+    for ([_]bool{ true, false }) |read_first| {
+        try store.setCanonicalHead(genesis.hash);
+        try store.setCanonicalHead(first.hash);
+        try std.testing.expectEqual(@as(?u64, 1), store.getHeadBlockNumber());
+        try std.testing.expect(store.canonical_chain.remove(0));
+        try store.canonical_chain.put(2, second.hash);
+        if (read_first) try std.testing.expectEqual(@as(?u64, 2), store.getHeadBlockNumber());
+        try store.setCanonicalHead(first.hash);
+        try std.testing.expectEqual(@as(?u64, 1), store.getHeadBlockNumber());
+        try std.testing.expect(store.getCanonicalHash(2) == null);
+    }
 }
