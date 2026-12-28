@@ -580,3 +580,38 @@ test "blockchain C API - largest consensus-valid block fits the output buffer" {
     defer std.testing.allocator.free(json);
     try std.testing.expect(json.len < MAX_BLOCK_JSON);
 }
+
+test "blockchain C API - typed RpcClient withdrawals round trip as RLP" {
+    for ([_][]const u8{
+        "0x", // absent
+        "0xc0", // present, empty
+        "0xd9d8010294aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa7f",
+        "0xe1e0808890abcdef0123456794bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb80",
+    }) |encoded| {
+        const cache = fork_block_cache_create(0, 0, 0, 1000) orelse return error.TestUnexpectedResult;
+        defer fork_block_cache_destroy(cache);
+        const chain = blockchain_create_with_fork(cache) orelse return error.TestUnexpectedResult;
+        defer blockchain_destroy(chain);
+
+        var out: [MAX_BLOCK_JSON]u8 = undefined;
+        try std.testing.expectEqual(BLOCKCHAIN_ERROR_RPC_PENDING, blockchain_get_block_by_number(chain, 7, &out));
+        var request_id: u64 = 0;
+        var method: [64]u8 = undefined;
+        var method_len: usize = 0;
+        var params: [256]u8 = undefined;
+        var params_len: usize = 0;
+        try std.testing.expectEqual(BLOCKCHAIN_SUCCESS, fork_block_cache_next_request(cache, &request_id, &method, method.len, &method_len, &params, params.len, &params_len));
+
+        const response = try std.fmt.allocPrint(std.testing.allocator,
+            \\{{"hash":"0x1111111111111111111111111111111111111111111111111111111111111111","number":"0x7","withdrawals":"{s}"}}
+        , .{encoded});
+        defer std.testing.allocator.free(response);
+        try std.testing.expectEqual(BLOCKCHAIN_SUCCESS, fork_block_cache_continue(cache, request_id, response.ptr, response.len));
+        try std.testing.expectEqual(BLOCKCHAIN_SUCCESS, blockchain_get_block_by_number(chain, 7, &out));
+        const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, std.mem.sliceTo(&out, 0), .{});
+        defer parsed.deinit();
+        const withdrawals = parsed.value.object.get("withdrawals") orelse return error.TestUnexpectedResult;
+        if (withdrawals != .string) return error.TestUnexpectedResult;
+        try std.testing.expectEqualStrings(encoded, withdrawals.string);
+    }
+}

@@ -108,6 +108,16 @@ body {
 	color: var(--text-primary);
 }
 
+.editor-tab-label,
+.editor-tab-actions {
+	background: none;
+	border: none;
+	padding: 0;
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+}
+
 .editor-tab-label {
 	display: flex;
 	align-items: center;
@@ -137,8 +147,15 @@ body {
 	transition: opacity 0.1s;
 }
 
-.editor-tab:hover .editor-tab-close {
+.editor-tab:hover .editor-tab-close,
+.editor-tab:focus-within .editor-tab-close {
 	opacity: 1;
+}
+
+@media (hover: none) {
+	.editor-tab-close {
+		opacity: 1;
+	}
 }
 
 .editor-tab-close:hover {
@@ -159,6 +176,11 @@ body {
 }
 
 .tab-context-menu-item {
+	display: block;
+	width: 100%;
+	text-align: left;
+	background: none;
+	border: none;
 	padding: 8px 12px;
 	font-size: 13px;
 	color: var(--text-primary);
@@ -166,11 +188,11 @@ body {
 	user-select: none;
 }
 
-.tab-context-menu-item:hover:not(.disabled) {
+.tab-context-menu-item:hover:enabled {
 	background-color: var(--accent);
 }
 
-.tab-context-menu-item.disabled {
+.tab-context-menu-item:disabled {
 	color: var(--text-secondary);
 	cursor: not-allowed;
 	opacity: 0.5;
@@ -2073,7 +2095,8 @@ body {
 	background-color: #f7a41d;
 }
 
-:is(#file-tree, #editor-controls, #console-header) button:focus-visible {
+:is(#file-tree, #editor-controls, #console-header, #editor-tabs) button:focus-visible,
+.tab-context-menu-item:focus-visible {
 	outline: 2px solid var(--focus);
 	outline-offset: -2px;
 }
@@ -2085,7 +2108,7 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-	:is(#editor-controls, #file-tree, #console-header) button {
+	:is(#editor-controls, #file-tree, #console-header, #editor-tabs) button {
 		transition: none;
 	}
 }

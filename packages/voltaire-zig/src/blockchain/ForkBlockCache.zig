@@ -20,6 +20,7 @@ const BlockHeader = primitives.BlockHeader;
 const Address = primitives.Address;
 const Hash = primitives.Hash;
 const Hex = primitives.Hex;
+const Rlp = primitives.Rlp;
 const json = std.json;
 
 /// Max cache size (10k blocks)
@@ -315,10 +316,15 @@ pub const ForkBlockCache = struct {
         try self.putCache(request.kind, block);
     }
 
-    /// Parse the EIP-4895 `withdrawals` array. Null when the block has none (pre-Shanghai).
+    /// Providers return an EIP-4895 array. Typed RpcClient blocks carry its RLP encoding.
     fn parseWithdrawals(self: *ForkBlockCache, obj: json.ObjectMap) !?[]const BlockBody.Withdrawal {
         const value = obj.get("withdrawals") orelse return null;
-        if (value != .array) return null;
+        if (value == .null) return null;
+        if (value == .string) {
+            if (std.mem.eql(u8, value.string, "0x")) return null;
+            return try self.decodeWithdrawals(value.string);
+        }
+        if (value != .array) return error.InvalidResponse;
 
         const items = value.array.items;
         const withdrawals = try self.allocator.alloc(BlockBody.Withdrawal, items.len);
@@ -334,6 +340,45 @@ pub const ForkBlockCache = struct {
             };
         }
         return withdrawals;
+    }
+
+    fn decodeWithdrawals(self: *ForkBlockCache, hex: []const u8) ![]const BlockBody.Withdrawal {
+        const bytes = Hex.hexToBytes(self.allocator, hex) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return error.InvalidResponse,
+        };
+        defer self.allocator.free(bytes);
+        const decoded = Rlp.decode(self.allocator, bytes, false) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return error.InvalidResponse,
+        };
+        defer decoded.data.deinit(self.allocator);
+        if (decoded.data != .List) return error.InvalidResponse;
+
+        const items = decoded.data.List;
+        const withdrawals = try self.allocator.alloc(BlockBody.Withdrawal, items.len);
+        errdefer self.allocator.free(withdrawals);
+        for (items, withdrawals) |item, *withdrawal| {
+            if (item != .List or item.List.len != 4) return error.InvalidResponse;
+            const fields = item.List;
+            if (fields[2] != .String or fields[2].String.len != 20) return error.InvalidResponse;
+            withdrawal.* = .{
+                .index = try withdrawalU64(fields[0]),
+                .validator_index = try withdrawalU64(fields[1]),
+                .address = .{ .bytes = fields[2].String[0..20].* },
+                .amount = try withdrawalU64(fields[3]),
+            };
+        }
+        return withdrawals;
+    }
+
+    fn withdrawalU64(field: Rlp.Data) !u64 {
+        if (field != .String or field.String.len > 8) return error.InvalidResponse;
+        // Canonical RLP integers use the empty string for zero and no leading zeroes.
+        if (field.String.len != 0 and field.String[0] == 0) return error.InvalidResponse;
+        var value: u64 = 0;
+        for (field.String) |byte| value = (value << 8) | byte;
+        return value;
     }
 
     fn markMissing(self: *ForkBlockCache, request: PendingRequest) !void {
@@ -612,7 +657,9 @@ fn forkCacheDuplicateResponses(allocator: std.mem.Allocator) !void {
     const response = "{\"hash\":\"" ++ test_hash_11 ++ "\",\"number\":\"0x7\",\"extraData\":\"0xabcd\"," ++
         "\"withdrawals\":[{\"index\":\"0x1\",\"validatorIndex\":\"0x2\",\"address\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"amount\":\"0x7f\"}]}";
     try cache.continueRequest(by_number.id, response);
-    try cache.continueRequest(by_hash.id, response);
+    const typed_response = "{\"hash\":\"" ++ test_hash_11 ++ "\",\"number\":\"0x7\",\"extraData\":\"0xabcd\"," ++
+        "\"withdrawals\":\"0xd9d8010294aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa7f\"}";
+    try cache.continueRequest(by_hash.id, typed_response);
 
     try std.testing.expectEqual(@as(usize, 1), cache.cacheSize());
     const block = (try cache.getBlockByHash(hash)) orelse return error.TestUnexpectedResult;
@@ -632,4 +679,31 @@ test "ForkBlockCache - parseHexU256 rejects >64 hex digit overflow" {
     try std.testing.expectError(error.Overflow, parseHexU256(too_long));
     const max_u256_hex = "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
     try std.testing.expectEqual(std.math.maxInt(u256), try parseHexU256(max_u256_hex));
+}
+
+test "ForkBlockCache - rejects malformed typed withdrawals without caching a block" {
+    var cache = try ForkBlockCache.init(std.testing.allocator, 1000);
+    defer cache.deinit();
+
+    for ([_][]const u8{
+        "false",
+        "\"0xc\"",
+        "\"0xgg\"",
+        "\"0x80\"", // string instead of list
+        "\"0xc000\"", // trailing bytes
+        "\"0xc1c0\"", // missing fields
+        "\"0xc5c40102807f\"", // address length
+        "\"0xd9d8000294aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa7f\"", // non-canonical zero
+        "\"0xd9d8c00294aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa7f\"", // list instead of index
+        "\"0xe2e1890102030405060708090294aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa7f\"", // overflows u64
+    }) |value| {
+        try std.testing.expectError(error.RpcPending, cache.getBlockByNumber(7));
+        const request = cache.nextRequest() orelse return error.TestUnexpectedResult;
+        const response = try std.fmt.allocPrint(std.testing.allocator,
+            \\{{"hash":"{s}","extraData":"0x0102","withdrawals":{s}}}
+        , .{ test_hash_11, value });
+        defer std.testing.allocator.free(response);
+        try std.testing.expectError(error.InvalidResponse, cache.continueRequest(request.id, response));
+        try std.testing.expectEqual(@as(usize, 0), cache.cacheSize());
+    }
 }

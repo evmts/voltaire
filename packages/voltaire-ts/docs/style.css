@@ -51,13 +51,27 @@
   line-height: 1.6;
 }
 
-/* Tab indicator base styles */
-#tab-indicator {
+/* Keep each installation option intact as the list wraps to another row. */
+.voltaire-provider-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  justify-content: center;
+  margin-bottom: 1rem;
+}
+
+.voltaire-provider-tabs [role="tab"] {
+  white-space: nowrap;
+}
+
+/* Anchor the underline to its button so it follows reflow and font changes. */
+.voltaire-provider-tabs [aria-selected="true"]::after {
+  content: "";
   position: absolute;
-  bottom: -8px;
+  inset-inline: 0;
+  bottom: 0;
   height: 2px;
   background: linear-gradient(90deg, #E6A23C 0%, #A0522D 100%);
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   border-radius: 2px;
 }
 
@@ -154,7 +168,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #tab-indicator, .voltaire-feature-card, .voltaire-btn-primary, .voltaire-btn-secondary {
+  .voltaire-feature-card, .voltaire-btn-primary, .voltaire-btn-secondary {
     transition: none;
   }
 
