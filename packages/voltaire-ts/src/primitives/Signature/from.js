@@ -8,10 +8,11 @@ import { fromSecp256k1 } from "./fromSecp256k1.js";
 /**
  * Create Signature from various input types (universal constructor)
  *
+ * @see https://voltaire.tevm.sh/primitives/signature for Signature documentation
  * @param {Uint8Array | { r: Uint8Array; s: Uint8Array; v?: number; algorithm?: import('./SignatureType.js').SignatureAlgorithm } | { signature: Uint8Array; algorithm: 'ed25519' }} value - Signature data
  * @returns {import('./SignatureType.js').SignatureType} Signature
- * @throws {InvalidSignatureFormatError} If value format is unsupported or invalid
- * @throws {InvalidSignatureLengthError} If signature length is invalid
+ * @throws {InvalidSignatureFormatError} If value format is unsupported or invalid, or raw bytes are not 64 bytes
+ * @throws {InvalidSignatureLengthError} If r or s is not a 32-byte Uint8Array, or an Ed25519 signature is not a 64-byte Uint8Array
  *
  * @example
  * ```typescript

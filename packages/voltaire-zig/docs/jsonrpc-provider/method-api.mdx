@@ -6,7 +6,7 @@ description: Request builders for type-safe JSON-RPC calls with branded primitiv
 Request builders create type-safe JSON-RPC requests with branded primitive parameters.
 
 <Warning>
-This section is TypeScript-oriented. Zig does not include an EIP-1193 provider; construct JSON-RPC payloads with `std.json` and send with `std.http.Client`, using `primitives.AbiEncoding` to build calldata.
+This section is TypeScript-oriented. In Zig, call `request` on a client from the `provider` module with the method name and parameters, and use `primitives.AbiEncoding` to build calldata.
 </Warning>
 
 ## Request Builders

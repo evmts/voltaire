@@ -1,30 +1,15 @@
 import type * as Monaco from "monaco-editor";
 import { init } from "modern-monaco";
 import type { DisplaySettings } from "../features/DisplaySettings.js";
-import { registerImportCompletion } from "../features/ImportCompletion.js";
 import { InlineSuggestions } from "../features/InlineSuggestions.js";
 import { registerNavigationProviders } from "../features/Navigation.js";
 import { registerQuickFixes } from "../features/QuickFixes.js";
 import { registerVoltaireSnippets } from "../features/Snippets.js";
-import { getAllSpecifiers } from "../runtime/ModuleRegistry.js";
-
-// Get available Voltaire modules dynamically from registry
-const VOLTAIRE_MODULES = getAllSpecifiers();
 
 /** Disposable resource with cleanup method */
 interface Disposable {
 	dispose(): void;
 }
-
-type MonacoWithTsDefaults = typeof Monaco & {
-	languages?: typeof Monaco.languages & {
-		typescript?: {
-			typescriptDefaults?: {
-				addExtraLib(content: string, filePath: string): void;
-			};
-		};
-	};
-};
 
 export class Editor {
 	private editor: Monaco.editor.IStandaloneCodeEditor | null = null;
@@ -40,49 +25,14 @@ export class Editor {
 	}
 
 	async init(): Promise<void> {
-		// Fetch type definitions from server (actual source files)
-		const baseUrl = new URL(import.meta.env.BASE_URL, window.location.href)
-			.href;
-		const typeDefinitions: Record<string, string> = {};
-
-		// Fetch actual type definitions from server
-		await Promise.all(
-			VOLTAIRE_MODULES.map(async (modulePath) => {
-				try {
-					const res = await fetch(`${baseUrl}${modulePath}.d.ts`);
-					if (res.ok) {
-						typeDefinitions[modulePath] = await res.text();
-					}
-				} catch {
-					// Module not available
-				}
-			}),
-		);
-
-		// Build importMap for TypeScript LSP
-		const imports: Record<string, string> = {};
-		for (const modulePath of VOLTAIRE_MODULES) {
-			imports[modulePath] = `${baseUrl}${modulePath}.d.ts`;
-		}
-
-		// Load monaco with TypeScript LSP support
-		const importMapConfig = {
-			// $baseURL must match the origin of files being edited
-			// Without this, importMap resolution fails due to origin mismatch
-			$baseURL: baseUrl,
-			imports,
-			scopes: {},
-		} as NonNullable<
-			NonNullable<Parameters<typeof init>[0]>["lsp"]
-		>["typescript"] extends { importMap?: infer T }
-			? T
-			: never;
-
+		// The worker loads one declaration graph for both supported import prefixes.
+		const baseUrl = new URL(import.meta.env.BASE_URL, window.location.href);
 		const monacoApi = (await init({
 			theme: "vitesse-dark",
 			lsp: {
 				typescript: {
 					compilerOptions: {
+						types: [new URL("voltaire.d.ts", baseUrl).href],
 						target: 99, // ESNext
 						module: 99, // ESNext
 						lib: ["ESNext", "DOM"],
@@ -93,29 +43,10 @@ export class Editor {
 						skipLibCheck: true,
 						resolveJsonModule: true,
 					},
-					importMap: importMapConfig,
 				},
 			},
-		})) as unknown as MonacoWithTsDefaults;
+		})) as unknown as typeof Monaco;
 		this.monaco = monacoApi;
-
-		// Add fetched type definitions to Monaco
-		// Note: modern-monaco doesn't expose typescriptDefaults.addExtraLib
-		// Types are provided via importMap in the init config above
-		if (monacoApi.languages?.typescript?.typescriptDefaults) {
-			for (const [modulePath, typeDef] of Object.entries(typeDefinitions)) {
-				monacoApi.languages.typescript.typescriptDefaults.addExtraLib(
-					typeDef,
-					`file:///node_modules/${modulePath}/index.d.ts`,
-				);
-			}
-		}
-
-		// Register import completion providers
-		this.completionDisposables = registerImportCompletion(
-			typeDefinitions,
-			monacoApi,
-		);
 
 		// Register Voltaire code snippets
 		registerVoltaireSnippets(monacoApi);

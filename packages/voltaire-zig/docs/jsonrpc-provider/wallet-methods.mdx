@@ -6,7 +6,7 @@ description: "EIP-3326 and EIP-747 wallet interaction methods for chain switchin
 Voltaire implements standard wallet RPC methods defined in [EIP-3326](https://eips.ethereum.org/EIPS/eip-3326) (wallet_switchEthereumChain, wallet_addEthereumChain) and [EIP-747](https://eips.ethereum.org/EIPS/eip-747) (wallet_watchAsset) for seamless wallet integration.
 
 <Warning>
-TypeScript-oriented page. In Zig, construct these method payloads (e.g., `wallet_addEthereumChain`, `wallet_switchEthereumChain`) and send with `std.http.Client` where supported.
+TypeScript-oriented page. In Zig, call `request` on a client from the `provider` module with the method name and parameters (e.g., `wallet_addEthereumChain`, `wallet_switchEthereumChain`) where the endpoint supports them.
 </Warning>
 
 ## Chain Management

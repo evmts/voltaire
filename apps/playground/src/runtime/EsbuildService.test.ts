@@ -12,14 +12,22 @@ afterEach(() => {
 	vi.unstubAllEnvs();
 });
 
-it("retries after a failed load", async () => {
+it("shares one retry between concurrent callers after a failed load", async () => {
+	let finish!: () => void;
+	const retry = new Promise<void>((resolve) => {
+		finish = resolve;
+	});
 	initialize
 		.mockRejectedValueOnce(new Error("offline"))
-		.mockResolvedValueOnce(undefined);
+		.mockReturnValueOnce(retry);
 	const { initEsbuild, isEsbuildReady } = await import("./EsbuildService.js");
 
 	await expect(initEsbuild()).rejects.toThrow("offline");
-	await initEsbuild();
+	const callers = [initEsbuild(), initEsbuild()];
+	expect(isEsbuildReady()).toBe(false);
+	expect(initialize).toHaveBeenCalledTimes(2);
+	finish();
+	await Promise.all(callers);
 	expect(initialize).toHaveBeenCalledTimes(2);
 	expect(isEsbuildReady()).toBe(true);
 });

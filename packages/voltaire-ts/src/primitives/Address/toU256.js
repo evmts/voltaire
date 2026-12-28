@@ -3,8 +3,10 @@ import { SIZE } from "./constants.js";
 /**
  * Convert Address to uint256
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param {import('./AddressType.js').AddressType} address - Address to convert
  * @returns {bigint} Bigint representation
+ * @throws {never}
  *
  * @example
  * ```typescript

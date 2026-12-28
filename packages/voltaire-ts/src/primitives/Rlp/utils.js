@@ -4,8 +4,16 @@ import { RlpDecodingError } from "./RlpError.js";
  * Encodes a length value as big-endian bytes (no leading zeros)
  * @internal
  *
- * @param {number} length
- * @returns {Uint8Array}
+ * @see https://voltaire.tevm.sh/primitives/rlp for RLP documentation
+ * @param {number} length - Length to encode (non-negative integer)
+ * @returns {Uint8Array} Minimal big-endian bytes, empty when length is 0
+ * @throws {never}
+ * @example
+ * ```javascript
+ * import { encodeLengthValue } from './primitives/Rlp/utils.js';
+ * encodeLengthValue(1024); // => Uint8Array([0x04, 0x00])
+ * encodeLengthValue(0); // => Uint8Array([])
+ * ```
  */
 export function encodeLengthValue(length) {
 	if (length === 0) {
@@ -35,8 +43,15 @@ export function encodeLengthValue(length) {
  * Decodes a big-endian length value
  * @internal
  *
- * @param {Uint8Array} bytes
- * @returns {number}
+ * @see https://voltaire.tevm.sh/primitives/rlp for RLP documentation
+ * @param {Uint8Array} bytes - Big-endian length bytes
+ * @returns {number} Decoded length, 0 when bytes is empty
+ * @throws {RlpDecodingError} If the first byte is zero
+ * @example
+ * ```javascript
+ * import { decodeLengthValue } from './primitives/Rlp/utils.js';
+ * decodeLengthValue(new Uint8Array([0x04, 0x00])); // => 1024
+ * ```
  */
 export function decodeLengthValue(bytes) {
 	if (bytes.length === 0) {

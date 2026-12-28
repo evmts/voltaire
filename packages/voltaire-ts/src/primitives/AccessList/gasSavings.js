@@ -11,17 +11,16 @@ import {
  *
  * Compares cold access costs vs access list costs.
  *
+ * @see https://voltaire.tevm.sh/primitives/accesslist for AccessList documentation
  * @param {import('./AccessListType.js').BrandedAccessList} list - Access list to calculate savings for
- * @returns {bigint} Estimated gas savings (can be negative if not beneficial)
+ * @returns {bigint} Estimated gas savings: 200 gas per address and 200 gas per storage key (0n for an empty list)
+ * @throws {never}
  *
  * @example
  * ```typescript
- * const list = AccessList([{ address, storageKeys: [key1] }]);
- * const savings = AccessList.gasSavings(list); // Static call
- * const savings2 = list.gasSavings(); // Instance call
- * if (savings > 0n) {
- *   console.log('Access list saves gas:', savings);
- * }
+ * import { AccessList } from './primitives/AccessList/index.js';
+ * const list = AccessList.from([{ address, storageKeys: [key1] }]);
+ * const savings = AccessList.gasSavings(list); // 400n
  * ```
  */
 export function gasSavings(list) {
