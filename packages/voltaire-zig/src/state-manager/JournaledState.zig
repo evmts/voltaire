@@ -15,7 +15,8 @@
 //! - `attachBackend` plugs in a read-only disk-backed `StateBackend`
 //! - Reads are not writes: backend results live in per-block read caches
 //! - `dirtyAccounts`/`dirtyStorage`/`dirtyCode`/`clearedStorageAccounts`/
-//!   `deletedAccounts` enumerate exactly what was written
+//!   `deletedAccounts` enumerate what was written, plus anything read from an
+//!   attached fork. Do not attach both a backend and a fork to state you persist
 //! - `resetOverlay` drops the overlay and read caches after a block is persisted
 //!
 //! ## Write Flow
@@ -164,6 +165,10 @@ pub const JournaledState = struct {
     /// caches left by a previous backend, which invalidates slices returned by
     /// earlier `getCode` calls that were served from it. Overlay writes and
     /// tombstones are kept.
+    ///
+    /// Do not persist state that also has a fork backend. The overlay stores
+    /// accounts and code fetched from the fork, but storage reads return this
+    /// backend's zeros, so the database would hold a contract without storage.
     pub fn attachBackend(self: *JournaledState, backend: StateBackend) void {
         if (comptime !state_backend_enabled) @compileError("attachBackend requires -Dstate-backend=true");
         self.clearReadCaches();

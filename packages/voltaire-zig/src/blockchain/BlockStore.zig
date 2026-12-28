@@ -683,6 +683,21 @@ test "BlockStore - a head above a gap does not hide an earlier direct edit" {
     try std.testing.expectEqualSlices(u8, &a1, &store.getCanonicalHash(1).?);
 }
 
+test "BlockStore - an append after a direct removal restores the entry" {
+    const allocator = std.testing.allocator;
+    var store = try BlockStore.init(allocator);
+    defer store.deinit();
+    const genesis = try Block.genesis(1, allocator);
+    try store.putBlock(genesis);
+    const a1 = try putTestBlock(&store, 1, genesis.hash, 100);
+    const a2 = try putTestBlock(&store, 2, a1, 112);
+    const a3 = try putTestBlock(&store, 3, a2, 124);
+    try store.setCanonicalHead(a3);
+    try std.testing.expect(store.canonical_chain.remove(1));
+    try store.setCanonicalHead(try putTestBlock(&store, 4, a3, 136));
+    try std.testing.expectEqualSlices(u8, &a1, &store.getCanonicalHash(1).?);
+}
+
 test "BlockStore - setCanonicalHead retried after OOM rewrites every height" {
     var saw_failure = false;
     var budget: usize = 0;
@@ -696,6 +711,11 @@ test "BlockStore - setCanonicalHead retried after OOM rewrites every height" {
         var hashes: [40]Hash.Hash = undefined;
         hashes[0] = genesis.hash;
         for (1..hashes.len) |n| hashes[n] = try putTestBlock(&store, n, hashes[n - 1], n);
+
+        // Start from another fork, so the failed walk has a linked run to drop.
+        const a1 = try putTestBlock(&store, 1, genesis.hash, 1000);
+        const a2 = try putTestBlock(&store, 2, a1, 1012);
+        try store.setCanonicalHead(try putTestBlock(&store, 3, a2, 1024));
 
         failing.fail_index = failing.alloc_index + budget;
         const failed = if (store.setCanonicalHead(hashes[hashes.len - 1])) |_| false else |err| blk: {
