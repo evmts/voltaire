@@ -66,12 +66,9 @@ export {
  */
 
 /**
- * Factory function for creating Legacy Transaction instances
- *
- * @type {TransactionLegacyConstructor}
  * @param {Parameters<TransactionLegacyConstructor>[0]} tx
  */
-export function TransactionLegacy(tx) {
+function createTransactionLegacy(tx) {
 	return /** @type {TransactionLegacyType} */ ({
 		type: Type.Legacy,
 		nonce: tx.nonce,
@@ -85,6 +82,18 @@ export function TransactionLegacy(tx) {
 		s: tx.s,
 	});
 }
+
+/**
+ * Factory function for creating Legacy Transaction instances
+ *
+ * TypeScript 7 ignores `@type` on a function declaration, so the published
+ * constructor type is asserted on this binding instead.
+ *
+ * @type {TransactionLegacyConstructor}
+ */
+export const TransactionLegacy = /** @type {TransactionLegacyConstructor} */ (
+	/** @type {unknown} */ (createTransactionLegacy)
+);
 
 // Attach static methods (wrap to pass tx as `this`)
 TransactionLegacy.deserialize =

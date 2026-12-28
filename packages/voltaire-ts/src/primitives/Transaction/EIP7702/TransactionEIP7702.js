@@ -48,12 +48,9 @@ export {
  */
 
 /**
- * Factory function for creating EIP-7702 Transaction instances
- *
- * @type {TransactionEIP7702Constructor}
  * @param {Parameters<TransactionEIP7702Constructor>[0]} tx
  */
-export function TransactionEIP7702(tx) {
+function createTransactionEIP7702(tx) {
 	// Validate maxPriorityFeePerGas <= maxFeePerGas
 	if (tx.maxPriorityFeePerGas > tx.maxFeePerGas) {
 		throw new InvalidRangeError(
@@ -87,6 +84,18 @@ export function TransactionEIP7702(tx) {
 		s: tx.s,
 	});
 }
+
+/**
+ * Factory function for creating EIP-7702 Transaction instances
+ *
+ * TypeScript 7 ignores `@type` on a function declaration, so the published
+ * constructor type is asserted on this binding instead.
+ *
+ * @type {TransactionEIP7702Constructor}
+ */
+export const TransactionEIP7702 = /** @type {TransactionEIP7702Constructor} */ (
+	/** @type {unknown} */ (createTransactionEIP7702)
+);
 
 // Initialize prototype
 TransactionEIP7702.prototype =
