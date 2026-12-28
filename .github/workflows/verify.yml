@@ -119,6 +119,8 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+      - name: Check differential reports before building oracles
+        run: python3 -B verify/diff/test_run_lean_diff.py
       - name: Install Zig 0.17.1
         uses: goto-bus-stop/setup-zig@v2
         with:
@@ -148,6 +150,13 @@ jobs:
       - name: Build the Zig oracle
         run: zig build lean-diff-oracle
       - name: Differential harness self-test
-        run: python3 verify/diff/run_lean_diff.py --self-test
+        run: python3 verify/diff/run_lean_diff.py --self-test --report "$RUNNER_TEMP/lean-diff/self-test.json"
       - name: Three-way byte-for-byte differential (0 mismatches required)
-        run: python3 verify/diff/run_lean_diff.py --seed 1 --count 20000
+        run: python3 verify/diff/run_lean_diff.py --seed 1 --count 20000 --report "$RUNNER_TEMP/lean-diff/comparison.json"
+      - name: Preserve oracle results and shortest observed mismatch
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lean-differential-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/lean-diff/*.json
+          if-no-files-found: warn
