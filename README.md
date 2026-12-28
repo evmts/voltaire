@@ -60,6 +60,8 @@ const erc20 = Abi([
 const calldata = erc20.encode('transfer', [to.toHex(), amount]);
 ```
 
+The [quick start test](packages/voltaire-ts/docs/readme.test.ts) runs this example and checks its values and calldata.
+
 Swap backends with a single synchronous import change (no `await` boilerplate in Node/Bun; call `await initWasm()` once in browsers):
 
 ```typescript
