@@ -63,24 +63,43 @@ const calldata = erc20.encode("transfer", [recipient.toHex(), amount]);
 
 ## JSON-RPC handler metrics
 
-In Node.js, pass `onRpcComplete` to `createJsonRpcServer` to collect local counters and total handler time. With your existing RPC handler, you can aggregate calls without retaining request data.
+In Node.js, pass `onRpcComplete` to `createJsonRpcServer` to count calls and measure handler time locally. This example uses an ephemeral loopback port and records one successful call.
 
 ```typescript
+import { once } from "node:events";
 import { createJsonRpcServer } from "@tevm/voltaire/jsonrpc";
 
+const handler = { handle: async () => "ok" };
 const totals = { success: 0, error: 0, notifications: 0, durationMs: 0 };
 const rpc = createJsonRpcServer(handler, {
 	host: "127.0.0.1",
+	port: 0,
 	onRpcComplete({ notification, outcome, durationMs }) {
 		totals[outcome]++;
 		if (notification) totals.notifications++;
 		totals.durationMs += durationMs;
 	},
 });
-// At shutdown, call await rpc.close().
+try {
+	await once(rpc.server, "listening");
+	const response = await fetch(rpc.url, {
+		method: "POST",
+		body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+	});
+	await response.json();
+	if (totals.success !== 1) throw new Error("Missing completion event");
+} finally {
+	await rpc.close();
+}
 ```
 
-The optional hook runs once per completed handler call, including each dispatched batch member and failed notifications. It receives only the three fields shown. Requests rejected before dispatch produce no event. The server ignores observer errors and does not await returned promises. Keep synchronous work brief and let the host flush any exports at shutdown.
+The hook receives only the three fields shown, once per dispatched call, including each valid batch member. Requests rejected before dispatch produce no event.
+
+- For calls with an ID (including `null`), `outcome` reflects the encoded reply. A thrown error or an unencodable result counts as `"error"`.
+- Notifications have no reply. Their outcome reflects whether the handler succeeded, even when its return value cannot be encoded.
+- `durationMs` measures the handler through async settlement. It excludes subsequent batch waiting, encoding, and observer work.
+
+The server ignores observer errors and does not wait for returned promises. Keep synchronous work brief and flush any exports at shutdown. Omit the hook to disable measurement.
 
 ## Tevm Ecosystem
 

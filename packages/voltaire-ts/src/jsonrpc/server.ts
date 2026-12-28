@@ -20,19 +20,30 @@ interface RpcCompletion {
 	durationMs: number;
 }
 
+type RpcObserver = (event: RpcCompletion) => void | Promise<void>;
+
 export interface JsonRpcServerConfig {
 	port?: number;
 	host?: string;
 	maxRequestSize?: number; // bytes
 	onError?: (error: Error) => void;
-	/** Called once per completed handler invocation, including notifications. */
-	onRpcComplete?: (event: RpcCompletion) => void | Promise<void>;
+	/** Reports handler time once per dispatch. Reply encoding failures count as errors. */
+	onRpcComplete?: RpcObserver;
 }
 
 interface Dispatch {
 	handler: RpcHandler;
-	onRpcComplete: JsonRpcServerConfig["onRpcComplete"];
+	onRpcComplete: RpcObserver | undefined;
 }
+
+// Keep telemetry outside the JSON-RPC payload. Unobserved replies need no wrapper.
+interface ObservedReply {
+	response: JsonRpcResponse;
+	observe: RpcObserver;
+	durationMs: number;
+}
+
+type Reply = JsonRpcResponse | ObservedReply;
 
 class PayloadTooLargeError extends Error {
 	constructor(maxSize: number) {
@@ -41,13 +52,58 @@ class PayloadTooLargeError extends Error {
 	}
 }
 
+const internalError = {
+	code: JsonRpcErrorCode.INTERNAL_ERROR,
+	message: "Internal error",
+};
+
+// Encode once per reply so a bad handler value cannot invalidate its batch.
+function encodeResponse(reply: Reply): string {
+	const response = "response" in reply ? reply.response : reply;
+	let outcome: RpcCompletion["outcome"] = "error";
+	try {
+		const body = JSON.stringify(
+			response,
+			function (this: unknown, key, value: unknown) {
+				// The replacer sees the value after toJSON. Optional nested properties
+				// can be omitted, but a successful reply must have its own result.
+				if (
+					this === response &&
+					key === "result" &&
+					(value === undefined ||
+						typeof value === "function" ||
+						typeof value === "symbol")
+				) {
+					throw new TypeError("Missing JSON-RPC result");
+				}
+				return value;
+			},
+		);
+		if (!response.error) outcome = "success";
+		return body;
+	} catch {
+		return JSON.stringify(createErrorResponse(response.id, internalError));
+	} finally {
+		if ("response" in reply) {
+			void reportCompletion(reply.observe, {
+				notification: false,
+				outcome,
+				durationMs: reply.durationMs,
+			});
+		}
+	}
+}
+
 function writeJson(
 	res: ServerResponse,
 	status: number,
-	payload: unknown,
+	payload: Reply | Reply[],
 ): void {
+	const body = Array.isArray(payload)
+		? `[${payload.map(encodeResponse).join(",")}]`
+		: encodeResponse(payload);
 	res.writeHead(status, { "Content-Type": "application/json" });
-	res.end(JSON.stringify(payload));
+	res.end(body);
 }
 
 async function handleHttpRequest(
@@ -77,27 +133,19 @@ async function handleHttpRequest(
 		return;
 	}
 
+	let body: string;
 	try {
-		const body = await readBody(req, maxRequestSize);
-		const response = await handleRequest(body, dispatch);
-		if (response === null) {
-			res.writeHead(204).end();
-			return;
-		}
-		writeJson(res, 200, response);
+		body = await readBody(req, maxRequestSize);
 	} catch (error) {
 		if (error instanceof PayloadTooLargeError) {
-			res.writeHead(413, {
-				"Content-Type": "application/json",
-				Connection: "close",
-			});
-			res.end(
-				JSON.stringify(
-					createErrorResponse(null, {
-						code: JsonRpcErrorCode.INVALID_REQUEST,
-						message: error.message,
-					}),
-				),
+			res.setHeader("Connection", "close");
+			writeJson(
+				res,
+				413,
+				createErrorResponse(null, {
+					code: JsonRpcErrorCode.INVALID_REQUEST,
+					message: error.message,
+				}),
 			);
 			return;
 		}
@@ -109,7 +157,15 @@ async function handleHttpRequest(
 				message: error instanceof Error ? error.message : "Parse error",
 			}),
 		);
+		return;
 	}
+
+	const response = await handleRequest(body, dispatch);
+	if (response === null) {
+		res.writeHead(204).end();
+		return;
+	}
+	writeJson(res, 200, response);
 }
 
 /**
@@ -240,7 +296,7 @@ function toJsonRpcError(error: unknown): JsonRpcError {
 }
 
 async function reportCompletion(
-	observe: NonNullable<JsonRpcServerConfig["onRpcComplete"]>,
+	observe: RpcObserver,
 	event: RpcCompletion,
 ): Promise<void> {
 	try {
@@ -253,7 +309,7 @@ async function reportCompletion(
 async function handleSingleRequest(
 	request: unknown,
 	{ handler, onRpcComplete }: Dispatch,
-): Promise<JsonRpcResponse | null> {
+): Promise<Reply | null> {
 	if (!isValidRequest(request)) {
 		return createErrorResponse(extractSafeId(request), {
 			code: JsonRpcErrorCode.INVALID_REQUEST,
@@ -261,27 +317,42 @@ async function handleSingleRequest(
 		});
 	}
 
-	const isNotification = !("id" in request) || request.id === undefined;
+	let value: unknown;
+	let outcome: RpcCompletion["outcome"] = "success";
 	const start = onRpcComplete ? performance.now() : 0;
-	let outcome: RpcCompletion["outcome"] = "error";
-
 	try {
-		const result = await handler.handle(request.method, request.params ?? []);
-		outcome = "success";
-		if (isNotification) return null;
-		return createSuccessResponse(request.id ?? null, result);
+		value = await handler.handle(request.method, request.params ?? []);
 	} catch (error) {
-		if (isNotification) return null;
-		return createErrorResponse(request.id ?? null, toJsonRpcError(error));
-	} finally {
+		value = error;
+		outcome = "error";
+	}
+	// Stop timing before normalization, waiting for batch peers, or encoding.
+	const durationMs = onRpcComplete ? Math.max(0, performance.now() - start) : 0;
+	if (request.id === undefined) {
 		if (onRpcComplete) {
 			void reportCompletion(onRpcComplete, {
-				notification: isNotification,
+				notification: true,
 				outcome,
-				durationMs: Math.max(0, performance.now() - start),
+				durationMs,
 			});
 		}
+		return null;
 	}
+
+	let response: JsonRpcResponse;
+	if (outcome === "success") {
+		response = createSuccessResponse(request.id, value);
+	} else {
+		// A handler may throw an object whose properties are themselves getters.
+		try {
+			response = createErrorResponse(request.id, toJsonRpcError(value));
+		} catch {
+			response = createErrorResponse(request.id, internalError);
+		}
+	}
+	return onRpcComplete
+		? { response, observe: onRpcComplete, durationMs }
+		: response;
 }
 
 /**
@@ -290,7 +361,7 @@ async function handleSingleRequest(
 async function handleRequest(
 	body: string,
 	dispatch: Dispatch,
-): Promise<JsonRpcResponse | JsonRpcResponse[] | null> {
+): Promise<Reply | Reply[] | null> {
 	let parsed: unknown;
 
 	try {
@@ -313,7 +384,7 @@ async function handleRequest(
 			await Promise.all(
 				parsed.map((item) => handleSingleRequest(item, dispatch)),
 			)
-		).filter((r): r is JsonRpcResponse => r !== null);
+		).filter((r): r is Reply => r !== null);
 		return responses.length === 0 ? null : responses;
 	}
 

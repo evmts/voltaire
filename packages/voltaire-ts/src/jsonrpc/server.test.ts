@@ -154,6 +154,69 @@ describe("createJsonRpcServer", () => {
 		]);
 	});
 
+	it("isolates unencodable results and error data by request ID", async () => {
+		const cyclic: Record<string, unknown> = {};
+		cyclic.self = cyclic;
+		const { url } = await startServer({
+			async handle(method) {
+				if (method === "cycle") return cyclic;
+				if (method === "empty") return undefined;
+				if (method === "omitted") return { toJSON: () => undefined };
+				if (method === "lazy") {
+					throw {
+						code: -32000,
+						message: "failure",
+						get data() {
+							throw new Error("cannot read data");
+						},
+					};
+				}
+				if (method === "fail") {
+					throw { code: -32000, message: "failure", data: cyclic };
+				}
+				return "ok";
+			},
+		});
+		const send = async (request: unknown) => {
+			const res = await fetch(url, {
+				method: "POST",
+				body: JSON.stringify(request),
+			});
+			expect(res.status).toBe(200);
+			expect(res.headers.get("content-type")).toContain("application/json");
+			return res.json();
+		};
+		const cycle = { jsonrpc: "2.0", id: "bad", method: "cycle" };
+		const valid = { jsonrpc: "2.0", id: 1, method: "echo" };
+		const error = {
+			code: JsonRpcErrorCode.INTERNAL_ERROR,
+			message: "Internal error",
+		};
+		const failure = { jsonrpc: "2.0", id: "bad", error };
+		const success = { jsonrpc: "2.0", id: 1, result: "ok" };
+
+		expect(await send(cycle)).toEqual(failure);
+		expect(
+			await send([
+				cycle,
+				valid,
+				{ jsonrpc: "2.0", id: 0, method: "fail" },
+				{ jsonrpc: "2.0", id: 2, method: "lazy" },
+				{ jsonrpc: "2.0", id: 3, method: "empty" },
+				{ jsonrpc: "2.0", id: 4, method: "omitted" },
+				{ jsonrpc: "2.0", method: "cycle" },
+			]),
+		).toEqual([
+			failure,
+			success,
+			{ jsonrpc: "2.0", id: 0, error },
+			{ jsonrpc: "2.0", id: 2, error },
+			{ jsonrpc: "2.0", id: 3, error },
+			{ jsonrpc: "2.0", id: 4, error },
+		]);
+		expect(await send(valid)).toEqual(success);
+	});
+
 	it("reports only bounded outcomes and timing per dispatched batch member", async () => {
 		const onRpcComplete = vi.fn<RpcObserver>();
 		const error = { code: -32001, message: "private", data: ["detail"] };
@@ -202,6 +265,89 @@ describe("createJsonRpcServer", () => {
 				[{ notification: true, outcome: "error", durationMs }],
 			]),
 		);
+	});
+
+	it("counts only the final outcome when encoding a mixed batch", async () => {
+		const onRpcComplete = vi.fn<RpcObserver>();
+		const toJSON = vi.fn(() => undefined);
+		const data: Record<string, unknown> = {};
+		data.self = data;
+		const { url } = await startServer(
+			{
+				async handle(method) {
+					if (method === "good") return "ok";
+					if (method === "fail") {
+						throw { code: -32000, message: "private", data };
+					}
+					return { toJSON };
+				},
+			},
+			{ onRpcComplete },
+		);
+		const call = { jsonrpc: "2.0", method: "omitted" };
+		const response = await fetch(url, {
+			method: "POST",
+			body: JSON.stringify([
+				{ ...call, id: 0 },
+				{ ...call, id: 1, method: "good" },
+				{ ...call, id: 2, method: "fail" },
+				call,
+				{ ...call, method: "fail" },
+			]),
+		});
+		const error = { code: -32603, message: "Internal error" };
+		expect(await response.json()).toEqual([
+			{ jsonrpc: "2.0", id: 0, error },
+			{ jsonrpc: "2.0", id: 1, result: "ok" },
+			{ jsonrpc: "2.0", id: 2, error },
+		]);
+		expect(toJSON).toHaveBeenCalledTimes(1);
+		const events = onRpcComplete.mock.calls.map(([event]) => event);
+		const outcomes = (notification: boolean) =>
+			events
+				.filter((event) => event.notification === notification)
+				.map((event) => event.outcome)
+				.sort();
+		expect(outcomes(false)).toEqual(["error", "error", "success"]);
+		expect(outcomes(true)).toEqual(["error", "success"]);
+	});
+
+	it("reports one error for an unencodable reply and excludes encoding time", async () => {
+		let now = 0;
+		const onRpcComplete = vi.fn<RpcObserver>();
+		const toJSON = vi.fn(() => {
+			now += 100;
+			throw new Error("private");
+		});
+		const { url } = await startServer(
+			{
+				async handle() {
+					now += 2;
+					return { toJSON };
+				},
+			},
+			{ onRpcComplete },
+		);
+		const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+		try {
+			const response = await fetch(url, {
+				method: "POST",
+				body: JSON.stringify({ jsonrpc: "2.0", method: "bad", id: null }),
+			});
+			expect(await response.json()).toEqual({
+				jsonrpc: "2.0",
+				id: null,
+				error: { code: -32603, message: "Internal error" },
+			});
+			expect(toJSON).toHaveBeenCalledTimes(1);
+			expect(onRpcComplete).toHaveBeenCalledExactlyOnceWith({
+				notification: false,
+				outcome: "error",
+				durationMs: 2,
+			});
+		} finally {
+			clock.mockRestore();
+		}
 	});
 
 	it("measures handler time through async settlement, excluding observer work", async () => {
