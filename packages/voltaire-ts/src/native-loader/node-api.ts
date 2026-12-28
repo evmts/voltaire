@@ -523,7 +523,7 @@ export interface NativeModule {
 	state_manager_commit(handle: number): void;
 	state_manager_snapshot(handle: number, outSnapshotId: Uint8Array): number;
 	state_manager_revert_to_snapshot(handle: number, snapshotId: number): number;
-	state_manager_clear_caches(handle: number): void;
+	state_manager_clear_caches(handle: number): number;
 	state_manager_clear_fork_cache(handle: number): void;
 
 	// ForkBackend operations

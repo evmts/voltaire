@@ -36,7 +36,15 @@ storage, tombstones, and the backend.
 
 To persist a block, apply `deletedAccounts()`, `clearedStorageAccounts()`,
 `dirtyAccounts()`, `dirtyStorage()`, and `dirtyCode()` to the database in that
-order, then call `resetOverlay()`. These iterators yield only what was written.
+order, then call `resetOverlay()`. Without a fork backend these iterators yield
+only what was written. With one, they also yield accounts, slots, and code that
+were read from the fork. A backend answers every storage read, so a contract that
+exists only on the fork would be persisted with its code and without its storage.
+Do not attach both to a state you persist.
+
+`setCode` does not change the account's `code_hash`, so hash each `dirtyCode()`
+entry and store that hash with its account. Otherwise the code is unreachable
+after the reset.
 
 Build with `-Dstate-backend=false` to compile the backend out: the backend
 fields become `void`, every backend branch is comptime-dead, and

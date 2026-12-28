@@ -122,19 +122,45 @@ pub const AccountCache = struct {
         return self.cache.contains(address);
     }
 
-    pub fn delete(self: *AccountCache, address: Address) bool {
+    /// Reserve undo space so the next `deleteAssumeCapacity` cannot fail.
+    pub fn ensureDeleteCapacity(self: *AccountCache) !void {
+        if (self.checkpoints.items.len > 0) try self.undo_log.ensureUnusedCapacity(self.allocator, 1);
+    }
+
+    /// Atomic: on `error.OutOfMemory` the cache is unchanged.
+    pub fn delete(self: *AccountCache, address: Address) !bool {
+        if (!self.cache.contains(address)) return false;
+        try self.ensureDeleteCapacity();
+        return self.deleteAssumeCapacity(address);
+    }
+
+    /// `delete` for callers that already called `ensureDeleteCapacity`.
+    pub fn deleteAssumeCapacity(self: *AccountCache, address: Address) bool {
         if (self.checkpoints.items.len > 0) {
             const existing = self.cache.get(address) orelse return false;
-            self.undo_log.append(self.allocator, .{ .address = address, .prev = existing }) catch @panic("AccountCache.delete OOM");
+            self.undo_log.appendAssumeCapacity(.{ .address = address, .prev = existing });
             _ = self.cache.remove(address);
             return true;
         }
         return self.cache.remove(address);
     }
 
-    pub fn clear(self: *AccountCache) void {
+    /// Reserve undo space so the next `clearAssumeCapacity` cannot fail.
+    pub fn ensureClearCapacity(self: *AccountCache) !void {
+        if (self.checkpoints.items.len > 0) try self.undo_log.ensureUnusedCapacity(self.allocator, self.cache.count());
+    }
+
+    /// Remove every entry, preserving undo history when checkpointed.
+    /// Atomic: on `error.OutOfMemory` the cache is unchanged.
+    pub fn clear(self: *AccountCache) !void {
+        try self.ensureClearCapacity();
+        self.clearAssumeCapacity();
+    }
+
+    /// `clear` for callers that already called `ensureClearCapacity`, or that
+    /// hold no open checkpoint.
+    pub fn clearAssumeCapacity(self: *AccountCache) void {
         if (self.checkpoints.items.len > 0) {
-            self.undo_log.ensureUnusedCapacity(self.allocator, self.cache.count()) catch @panic("AccountCache.clear OOM");
             var it = self.cache.iterator();
             while (it.next()) |entry| {
                 self.undo_log.appendAssumeCapacity(.{ .address = entry.key_ptr.*, .prev = entry.value_ptr.* });
@@ -196,6 +222,10 @@ pub const AccountCache = struct {
 };
 
 /// Optional observer notified of storage slot mutations for incremental storage tries.
+///
+/// It tracks the overlay only. A `value` of 0 in `onSlot` means the slot is
+/// zero or no longer in the overlay; a backend may still hold a value for it.
+/// Callbacks run during a write or revert, so read state only after it returns.
 pub const StorageObserver = struct {
     ctx: *anyopaque,
     onSlot: *const fn (ctx: *anyopaque, address: Address, slot: u256, value: u256) void,
@@ -262,6 +292,13 @@ pub const StorageCache = struct {
         self.cached_roots.put(address, root) catch {};
     }
 
+    /// Drop what is derived from the storage of `address`: its cached root
+    /// and the observer's view.
+    pub fn invalidateAccount(self: *StorageCache, address: Address) void {
+        _ = self.cached_roots.remove(address);
+        if (self.observer) |obs| obs.onInvalidateAddr(obs.ctx, address);
+    }
+
     pub fn get(self: *StorageCache, address: Address, slot: u256) ?u256 {
         const slots = self.cache.getPtr(address) orelse return null;
         return slots.get(slot);
@@ -303,11 +340,24 @@ pub const StorageCache = struct {
         return slots.contains(slot);
     }
 
-    pub fn delete(self: *StorageCache, address: Address, slot: u256) bool {
+    /// Reserve undo space so the next `deleteAssumeCapacity` or `deleteAccountAssumeCapacity` cannot fail.
+    pub fn ensureDeleteCapacity(self: *StorageCache) !void {
+        if (self.checkpoints.items.len > 0) try self.undo_log.ensureUnusedCapacity(self.allocator, 1);
+    }
+
+    /// Atomic: on `error.OutOfMemory` the cache is unchanged.
+    pub fn delete(self: *StorageCache, address: Address, slot: u256) !bool {
+        if (!self.has(address, slot)) return false;
+        try self.ensureDeleteCapacity();
+        return self.deleteAssumeCapacity(address, slot);
+    }
+
+    /// `delete` for callers that already called `ensureDeleteCapacity`.
+    pub fn deleteAssumeCapacity(self: *StorageCache, address: Address, slot: u256) bool {
         const slots = self.cache.getPtr(address) orelse return false;
         if (self.checkpoints.items.len > 0) {
             const prev = slots.get(slot) orelse return false;
-            self.undo_log.append(self.allocator, .{ .slot = .{ .address = address, .slot = slot, .prev = prev } }) catch @panic("StorageCache.delete OOM");
+            self.undo_log.appendAssumeCapacity(.{ .slot = .{ .address = address, .slot = slot, .prev = prev } });
             _ = slots.remove(slot);
             _ = self.cached_roots.remove(address);
             if (self.observer) |obs| obs.onSlot(obs.ctx, address, slot, 0);
@@ -322,14 +372,21 @@ pub const StorageCache = struct {
     }
 
     /// Remove all cached storage slots for `address`, preserving undo history when checkpointed.
-    pub fn deleteAccount(self: *StorageCache, address: Address) void {
+    /// Atomic: on `error.OutOfMemory` the cache is unchanged.
+    pub fn deleteAccount(self: *StorageCache, address: Address) !void {
+        if (self.cache.contains(address)) try self.ensureDeleteCapacity();
+        self.deleteAccountAssumeCapacity(address);
+    }
+
+    /// `deleteAccount` for callers that already called `ensureDeleteCapacity`.
+    pub fn deleteAccountAssumeCapacity(self: *StorageCache, address: Address) void {
         _ = self.cached_roots.remove(address);
         if (self.observer) |obs| obs.onInvalidateAddr(obs.ctx, address);
         if (self.checkpoints.items.len > 0) {
             if (self.cache.fetchRemove(address)) |entry| {
-                self.undo_log.append(self.allocator, .{
+                self.undo_log.appendAssumeCapacity(.{
                     .removed_account = .{ .address = address, .slots = entry.value },
-                }) catch @panic("StorageCache.deleteAccount OOM");
+                });
             }
             return;
         }
@@ -370,11 +427,24 @@ pub const StorageCache = struct {
         }
     }
 
-    pub fn clear(self: *StorageCache) void {
+    /// Reserve undo space so the next `clearAssumeCapacity` cannot fail.
+    pub fn ensureClearCapacity(self: *StorageCache) !void {
+        if (self.checkpoints.items.len > 0) try self.undo_log.ensureUnusedCapacity(self.allocator, self.cache.count());
+    }
+
+    /// Remove every entry, preserving undo history when checkpointed.
+    /// Atomic: on `error.OutOfMemory` the cache is unchanged.
+    pub fn clear(self: *StorageCache) !void {
+        try self.ensureClearCapacity();
+        self.clearAssumeCapacity();
+    }
+
+    /// `clear` for callers that already called `ensureClearCapacity`, or that
+    /// hold no open checkpoint.
+    pub fn clearAssumeCapacity(self: *StorageCache) void {
         self.cached_roots.clearRetainingCapacity();
         if (self.observer) |obs| obs.onInvalidateAll(obs.ctx);
         if (self.checkpoints.items.len > 0) {
-            self.undo_log.ensureUnusedCapacity(self.allocator, self.cache.count()) catch @panic("StorageCache.clear OOM");
             var it = self.cache.iterator();
             while (it.next()) |entry| {
                 self.undo_log.appendAssumeCapacity(.{
@@ -568,11 +638,24 @@ pub const ContractCache = struct {
         return self.cache.contains(address);
     }
 
-    pub fn delete(self: *ContractCache, address: Address) bool {
+    /// Reserve undo space so the next `deleteAssumeCapacity` cannot fail.
+    pub fn ensureDeleteCapacity(self: *ContractCache) !void {
+        if (self.checkpoints.items.len > 0) try self.undo_log.ensureUnusedCapacity(self.allocator, 1);
+    }
+
+    /// Atomic: on `error.OutOfMemory` the cache is unchanged.
+    pub fn delete(self: *ContractCache, address: Address) !bool {
+        if (!self.cache.contains(address)) return false;
+        try self.ensureDeleteCapacity();
+        return self.deleteAssumeCapacity(address);
+    }
+
+    /// `delete` for callers that already called `ensureDeleteCapacity`.
+    pub fn deleteAssumeCapacity(self: *ContractCache, address: Address) bool {
         _ = self.cached_code_hashes.remove(address);
         if (self.checkpoints.items.len > 0) {
             const entry = self.cache.fetchRemove(address) orelse return false;
-            self.undo_log.append(self.allocator, .{ .address = address, .prev = entry.value }) catch @panic("ContractCache.delete OOM");
+            self.undo_log.appendAssumeCapacity(.{ .address = address, .prev = entry.value });
             return true;
         }
         if (self.cache.fetchRemove(address)) |entry| {
@@ -582,10 +665,23 @@ pub const ContractCache = struct {
         return false;
     }
 
-    pub fn clear(self: *ContractCache) void {
+    /// Reserve undo space so the next `clearAssumeCapacity` cannot fail.
+    pub fn ensureClearCapacity(self: *ContractCache) !void {
+        if (self.checkpoints.items.len > 0) try self.undo_log.ensureUnusedCapacity(self.allocator, self.cache.count());
+    }
+
+    /// Remove every entry, preserving undo history when checkpointed.
+    /// Atomic: on `error.OutOfMemory` the cache is unchanged.
+    pub fn clear(self: *ContractCache) !void {
+        try self.ensureClearCapacity();
+        self.clearAssumeCapacity();
+    }
+
+    /// `clear` for callers that already called `ensureClearCapacity`, or that
+    /// hold no open checkpoint.
+    pub fn clearAssumeCapacity(self: *ContractCache) void {
         self.cached_code_hashes.clearRetainingCapacity();
         if (self.checkpoints.items.len > 0) {
-            self.undo_log.ensureUnusedCapacity(self.allocator, self.cache.count()) catch @panic("ContractCache.clear OOM");
             var it = self.cache.iterator();
             while (it.next()) |entry| {
                 self.undo_log.appendAssumeCapacity(.{ .address = entry.key_ptr.*, .prev = entry.value_ptr.* });
@@ -720,9 +816,22 @@ pub const ClearedStorageCache = struct {
         self.markAssumeCapacity(address);
     }
 
-    pub fn clear(self: *ClearedStorageCache) void {
+    /// Reserve undo space so the next `clearAssumeCapacity` cannot fail.
+    pub fn ensureClearCapacity(self: *ClearedStorageCache) !void {
+        if (self.checkpoints.items.len > 0) try self.undo_log.ensureUnusedCapacity(self.allocator, self.map.count());
+    }
+
+    /// Remove every entry, preserving undo history when checkpointed.
+    /// Atomic: on `error.OutOfMemory` the cache is unchanged.
+    pub fn clear(self: *ClearedStorageCache) !void {
+        try self.ensureClearCapacity();
+        self.clearAssumeCapacity();
+    }
+
+    /// `clear` for callers that already called `ensureClearCapacity`, or that
+    /// hold no open checkpoint.
+    pub fn clearAssumeCapacity(self: *ClearedStorageCache) void {
         if (self.checkpoints.items.len > 0) {
-            self.undo_log.ensureUnusedCapacity(self.allocator, self.map.count()) catch @panic("ClearedStorageCache.clear OOM");
             var it = self.map.keyIterator();
             while (it.next()) |key| {
                 self.undo_log.appendAssumeCapacity(.{ .address = key.*, .prev = true });
@@ -944,7 +1053,7 @@ test "AccountCache - retireOldestCheckpoint bounds undo_log and preserves remain
     // CP 1
     try cache.checkpoint();
     try cache.put(addr, .{ .nonce = 3, .balance = 300, .code_hash = Hash.ZERO, .storage_root = Hash.ZERO });
-    _ = cache.delete(addr2);
+    _ = try cache.delete(addr2);
 
     // CP 2
     try cache.checkpoint();
@@ -993,12 +1102,12 @@ test "StorageCache - retireOldestCheckpoint frees removed_account maps and prese
 
     // CP 0: deleteAccount creates a removed_account entry with owned HashMap
     try cache.checkpoint();
-    cache.deleteAccount(addr1);
+    try cache.deleteAccount(addr1);
     try cache.put(addr2, 2, 201);
 
     // CP 1: clear creates another removed_account entry
     try cache.checkpoint();
-    cache.clear();
+    try cache.clear();
     try cache.put(addr1, 5, 555);
 
     // CP 2
@@ -1073,7 +1182,7 @@ test "ClearedStorageCache - checkpoint, revert, commit, clear, and retireOldestC
 
     // CP 1
     try cache.checkpoint();
-    cache.clear();
+    try cache.clear();
     try std.testing.expect(!cache.contains(addr1));
     try std.testing.expect(!cache.contains(addr2));
 
@@ -1117,25 +1226,25 @@ test "StateCache - revert allocates nothing under zero-budget FailingAllocator" 
     try cleared.checkpoint();
 
     // Mix puts, deletes, zeroAccountStorage, deleteAccount, and clear
-    _ = accounts.delete(addr1);
+    _ = try accounts.delete(addr1);
     try accounts.put(addr3, .{ .nonce = 3, .balance = 300, .code_hash = Hash.ZERO, .storage_root = Hash.ZERO });
-    accounts.clear();
+    try accounts.clear();
     try accounts.put(addr2, .{ .nonce = 99, .balance = 999, .code_hash = Hash.ZERO, .storage_root = Hash.ZERO });
 
-    _ = storage.delete(addr1, 1);
+    _ = try storage.delete(addr1, 1);
     try storage.zeroAccountStorage(addr1);
-    storage.deleteAccount(addr2);
+    try storage.deleteAccount(addr2);
     try storage.put(addr3, 9, 99);
-    storage.clear();
+    try storage.clear();
     try storage.put(addr1, 1, 777);
 
-    _ = contracts.delete(addr1);
+    _ = try contracts.delete(addr1);
     try contracts.put(addr3, &.{ 0x60, 0x03 });
-    contracts.clear();
+    try contracts.clear();
     try contracts.put(addr2, &.{0xfe});
 
     try cleared.mark(addr2);
-    cleared.clear();
+    try cleared.clear();
     try cleared.mark(addr3);
 
     // Deny all further allocations: revert must succeed without allocating or panicking
@@ -1173,4 +1282,96 @@ fn contractCacheOverwriteOom(allocator: std.mem.Allocator) !void {
 
 test "ContractCache - overwrite does not UAF or leak on OutOfMemory" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, contractCacheOverwriteOom, .{});
+}
+
+test "StateCache - deletes and clears under OOM change nothing, then succeed and revert" {
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    const allocator = failing.allocator();
+    var accounts = try AccountCache.init(allocator);
+    defer accounts.deinit();
+    var storage = try StorageCache.init(allocator);
+    defer storage.deinit();
+    var contracts = try ContractCache.init(allocator);
+    defer contracts.deinit();
+    var cleared = try ClearedStorageCache.init(allocator);
+    defer cleared.deinit();
+
+    const a = Address{ .bytes = @splat(1) };
+    const b = Address{ .bytes = @splat(2) };
+    const absent = Address{ .bytes = @splat(3) };
+    const root: [32]u8 = @splat(0xaa);
+    for ([_]Address{ a, b }) |address| {
+        try accounts.put(address, .{ .nonce = 7, .balance = 9, .code_hash = Hash.ZERO, .storage_root = Hash.ZERO });
+        try contracts.put(address, &.{0xfe});
+        try cleared.mark(address);
+        for (0..20) |slot| try storage.put(address, slot, slot + 1);
+        storage.setCachedRoot(address, root);
+    }
+    // The undo logs stay empty here, so every journaled removal must allocate.
+    try accounts.checkpoint();
+    try storage.checkpoint();
+    try contracts.checkpoint();
+    try cleared.checkpoint();
+
+    failing.fail_index = failing.alloc_index;
+    failing.resize_fail_index = failing.resize_index;
+    try std.testing.expectError(error.OutOfMemory, accounts.delete(a));
+    try std.testing.expectError(error.OutOfMemory, accounts.clear());
+    try std.testing.expectError(error.OutOfMemory, storage.delete(a, 3));
+    try std.testing.expectError(error.OutOfMemory, storage.deleteAccount(a));
+    try std.testing.expectError(error.OutOfMemory, storage.clear());
+    try std.testing.expectError(error.OutOfMemory, contracts.delete(a));
+    try std.testing.expectError(error.OutOfMemory, contracts.clear());
+    try std.testing.expectError(error.OutOfMemory, cleared.clear());
+    // Removing something that is not there needs no undo entry.
+    try std.testing.expect(!try accounts.delete(absent));
+    try std.testing.expect(!try storage.delete(a, 99));
+    try storage.deleteAccount(absent);
+    try std.testing.expect(!try contracts.delete(absent));
+
+    try expectRemovalFixture(&accounts, &storage, &contracts, &cleared, &.{ a, b });
+    for ([_]Address{ a, b }) |address| {
+        try std.testing.expectEqual(@as(?[32]u8, root), storage.getCachedRoot(address));
+    }
+    try std.testing.expectEqual(@as(usize, 0), accounts.undo_log.items.len);
+    try std.testing.expectEqual(@as(usize, 0), storage.undo_log.items.len);
+    try std.testing.expectEqual(@as(usize, 0), contracts.undo_log.items.len);
+    try std.testing.expectEqual(@as(usize, 0), cleared.undo_log.items.len);
+
+    failing.fail_index = std.math.maxInt(usize);
+    failing.resize_fail_index = std.math.maxInt(usize);
+    try std.testing.expect(try accounts.delete(a));
+    try std.testing.expect(try storage.delete(a, 3));
+    try storage.deleteAccount(b);
+    try std.testing.expect(try contracts.delete(a));
+    try accounts.clear();
+    try storage.clear();
+    try contracts.clear();
+    try cleared.clear();
+    try std.testing.expectEqual(@as(usize, 0), accounts.count() + storage.count() + contracts.count() + cleared.count());
+
+    accounts.revert();
+    storage.revert();
+    contracts.revert();
+    cleared.revert();
+    try expectRemovalFixture(&accounts, &storage, &contracts, &cleared, &.{ a, b });
+}
+
+fn expectRemovalFixture(
+    accounts: *AccountCache,
+    storage: *StorageCache,
+    contracts: *ContractCache,
+    cleared: *ClearedStorageCache,
+    addresses: []const Address,
+) !void {
+    try std.testing.expectEqual(addresses.len, accounts.count());
+    try std.testing.expectEqual(addresses.len * 20, storage.count());
+    try std.testing.expectEqual(addresses.len, contracts.count());
+    try std.testing.expectEqual(addresses.len, cleared.count());
+    for (addresses) |address| {
+        try std.testing.expectEqual(@as(u64, 7), accounts.get(address).?.nonce);
+        try std.testing.expectEqualSlices(u8, &.{0xfe}, contracts.get(address).?);
+        try std.testing.expect(cleared.contains(address));
+        for (0..20) |slot| try std.testing.expectEqual(@as(?u256, slot + 1), storage.get(address, slot));
+    }
 }

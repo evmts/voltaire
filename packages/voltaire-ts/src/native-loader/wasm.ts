@@ -106,7 +106,7 @@ type WasmStateManagerExports = {
 		handle: number,
 		snapshotId: bigint,
 	) => number;
-	state_manager_clear_caches: (handle: number) => void;
+	state_manager_clear_caches: (handle: number) => number;
 	state_manager_clear_fork_cache: (handle: number) => void;
 };
 
@@ -750,7 +750,7 @@ function createStateManagerCodeAndLifecycleExports(
 		},
 		state_manager_clear_caches: (handle: bigint) => {
 			module.reset();
-			exp.state_manager_clear_caches(Number(handle));
+			return exp.state_manager_clear_caches(Number(handle));
 		},
 		state_manager_clear_fork_cache: (handle: bigint) => {
 			module.reset();

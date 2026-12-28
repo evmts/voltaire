@@ -173,9 +173,11 @@ pub fn isDaoExtraBlock(chain_id: u64, block_number: u64) bool {
 }
 
 fn addr(comptime hex: *const [40]u8) Address {
-    var bytes: [20]u8 = undefined;
-    _ = std.fmt.hexToBytes(&bytes, hex) catch unreachable;
-    return .{ .bytes = bytes };
+    comptime {
+        var bytes: [20]u8 = undefined;
+        _ = std.fmt.hexToBytes(&bytes, hex) catch @compileError("invalid DAO address: " ++ hex);
+        return .{ .bytes = bytes };
+    }
 }
 
 test "Dao - fork block, extra-data range, and extra data match go-ethereum" {

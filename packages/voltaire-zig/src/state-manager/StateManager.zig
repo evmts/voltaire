@@ -325,8 +325,9 @@ pub const StateManager = struct {
     }
 
     // Cache management
-    pub fn clearCaches(self: *StateManager) void {
-        self.journaled_state.clearCaches();
+    /// Clear all caches. See `JournaledState.clearCaches`.
+    pub fn clearCaches(self: *StateManager) !void {
+        try self.journaled_state.clearCaches();
     }
 
     pub fn clearForkCache(self: *StateManager) void {

@@ -44,15 +44,23 @@ const CanonicalChain = struct {
     const Map = std.AutoHashMap(u64, Hash.Hash);
     entries: Map,
     head_dirty: bool = false,
+    /// Lowest height of the linked run that ends at the head: from here up,
+    /// each entry is the parent of the next. Entries below it can belong to an
+    /// older chain. Null after a direct edit, until the next full walk.
+    linked_from: ?u64 = null,
+    /// The absent parent of the entry at `linked_from`. Null at genesis.
+    missing_parent: ?Hash.Hash = null,
 
     pub fn put(self: *CanonicalChain, number: u64, hash: Hash.Hash) !void {
         try self.entries.put(number, hash);
         self.head_dirty = true;
+        self.linked_from = null;
     }
 
     pub fn remove(self: *CanonicalChain, number: u64) bool {
         if (!self.entries.remove(number)) return false;
         self.head_dirty = true;
+        self.linked_from = null;
         return true;
     }
 
@@ -205,6 +213,11 @@ pub const BlockStore = struct {
 
         const new_head_number = head_block.header.number;
 
+        // An entry vouches for its ancestors only inside the linked run, and
+        // only until the parent that ended that run arrives.
+        const parent_arrived = if (self.canonical_chain.missing_parent) |parent| self.blocks.contains(parent) else false;
+        const trusted_from = if (parent_arrived) null else self.canonical_chain.linked_from;
+
         // Prune stale canonical heights > new_head_number (e.g. reorg to shorter fork)
         if (self.getHeadBlockNumber()) |old_head| {
             var height = old_head;
@@ -213,29 +226,42 @@ pub const BlockStore = struct {
             }
         }
 
-        // Stop at the first canonical ancestor so sequential appends take O(1).
+        // Stop at the first trusted canonical ancestor so sequential appends
+        // take O(1). Pruning and `put` clear `linked_from`, so a failed walk
+        // leaves it unset and the retry rewrites every height.
         var current_hash = head_hash;
         var current_number = new_head_number;
 
-        while (true) {
-            if (self.canonical_chain.get(current_number)) |existing| {
-                if (std.mem.eql(u8, &existing, &current_hash)) break;
+        const linked_from = while (true) {
+            if (trusted_from) |lowest| {
+                if (current_number >= lowest) {
+                    if (self.canonical_chain.get(current_number)) |existing| {
+                        if (std.mem.eql(u8, &existing, &current_hash)) break lowest;
+                    }
+                }
             }
-            const block = self.blocks.get(current_hash) orelse break;
+            const block = self.blocks.get(current_hash) orelse {
+                self.canonical_chain.missing_parent = current_hash;
+                break current_number + 1;
+            };
 
             // Set as canonical
             try self.canonical_chain.put(current_number, current_hash);
 
             // Stop at genesis
-            if (current_number == 0) break;
+            if (current_number == 0) {
+                self.canonical_chain.missing_parent = null;
+                break 0;
+            }
 
             // Move to parent
             current_hash = block.header.parent_hash;
             current_number -= 1;
-        }
+        };
 
         self.head_number = new_head_number;
         self.canonical_chain.head_dirty = false;
+        self.canonical_chain.linked_from = linked_from;
     }
 
     /// O(1) after setCanonicalHead or a read. Direct index writes require
@@ -565,5 +591,143 @@ test "BlockStore - equal-size canonical index changes affect head reads and prun
         try store.setCanonicalHead(first.hash);
         try std.testing.expectEqual(@as(?u64, 1), store.getHeadBlockNumber());
         try std.testing.expect(store.getCanonicalHash(2) == null);
+        try std.testing.expectEqualSlices(u8, &genesis.hash, &store.getCanonicalHash(0).?);
     }
+}
+
+/// Store block `number` on `parent_hash`. `timestamp` tells forks apart.
+fn putTestBlock(store: *BlockStore, number: u64, parent_hash: Hash.Hash, timestamp: u64) !Hash.Hash {
+    const block = try testBlock(store.allocator, number, parent_hash, timestamp);
+    try store.putBlock(block);
+    return block.hash;
+}
+
+fn testBlock(allocator: std.mem.Allocator, number: u64, parent_hash: Hash.Hash, timestamp: u64) !Block.Block {
+    var header = primitives.BlockHeader.init();
+    header.number = number;
+    header.parent_hash = parent_hash;
+    header.timestamp = timestamp;
+    const body = primitives.BlockBody.init();
+    return Block.from(&header, &body, allocator);
+}
+
+test "BlockStore - a late parent replaces the stale canonical ancestors below it" {
+    const allocator = std.testing.allocator;
+    for ([_]bool{ true, false }) |extend_head| {
+        var store = try BlockStore.init(allocator);
+        defer store.deinit();
+        const genesis = try Block.genesis(1, allocator);
+        try store.putBlock(genesis);
+        const a1 = try putTestBlock(&store, 1, genesis.hash, 100);
+        const a2 = try putTestBlock(&store, 2, a1, 112);
+        const a3 = try putTestBlock(&store, 3, a2, 124);
+        try store.setCanonicalHead(a3);
+
+        // 2B arrives before 1B. 3B is accepted as head because 2B is stored.
+        const b1 = try testBlock(allocator, 1, genesis.hash, 200);
+        const b2 = try putTestBlock(&store, 2, b1.hash, 212);
+        const b3 = try putTestBlock(&store, 3, b2, 224);
+        try store.setCanonicalHead(b3);
+        try store.putBlock(b1);
+
+        const head = if (extend_head) try putTestBlock(&store, 4, b3, 236) else b3;
+        try store.setCanonicalHead(head);
+        try std.testing.expectEqualSlices(u8, &b1.hash, &store.getCanonicalHash(1).?);
+        try std.testing.expectEqualSlices(u8, &b2, &store.getCanonicalHash(2).?);
+        try std.testing.expectEqualSlices(u8, &b3, &store.getCanonicalHash(3).?);
+        try std.testing.expectEqualSlices(u8, &genesis.hash, &store.getCanonicalHash(0).?);
+    }
+}
+
+test "BlockStore - entries below a second gap are not trusted" {
+    const allocator = std.testing.allocator;
+    var store = try BlockStore.init(allocator);
+    defer store.deinit();
+    const genesis = try Block.genesis(1, allocator);
+    try store.putBlock(genesis);
+    const a1 = try putTestBlock(&store, 1, genesis.hash, 100);
+    try store.setCanonicalHead(a1);
+
+    // Chain B lacks 1B. Chain C lacks 3C, so its entries sit above chain B's.
+    const b1 = try testBlock(allocator, 1, genesis.hash, 200);
+    const b2 = try putTestBlock(&store, 2, b1.hash, 212);
+    const b3 = try putTestBlock(&store, 3, b2, 224);
+    try store.setCanonicalHead(b3);
+    const c4 = try putTestBlock(&store, 4, @as(Hash.Hash, @splat(0x3c)), 336);
+    try store.setCanonicalHead(try putTestBlock(&store, 5, c4, 348));
+
+    // Returning to chain B must record that 1B, not 3C, is missing.
+    const b4 = try putTestBlock(&store, 4, b3, 236);
+    try store.setCanonicalHead(b4);
+    try store.putBlock(b1);
+    try store.setCanonicalHead(b4);
+    for ([_]Hash.Hash{ genesis.hash, b1.hash, b2, b3, b4 }, 0..) |hash, n|
+        try std.testing.expectEqualSlices(u8, &hash, &store.getCanonicalHash(n).?);
+}
+
+test "BlockStore - a head above a gap does not hide an earlier direct edit" {
+    const allocator = std.testing.allocator;
+    var store = try BlockStore.init(allocator);
+    defer store.deinit();
+    const genesis = try Block.genesis(1, allocator);
+    try store.putBlock(genesis);
+    const a1 = try putTestBlock(&store, 1, genesis.hash, 100);
+    const a2 = try putTestBlock(&store, 2, a1, 112);
+    const a3 = try putTestBlock(&store, 3, a2, 124);
+    try store.setCanonicalHead(a3);
+    try std.testing.expect(store.canonical_chain.remove(1));
+
+    const c4 = try putTestBlock(&store, 4, @as(Hash.Hash, @splat(0x3c)), 336);
+    try store.setCanonicalHead(try putTestBlock(&store, 5, c4, 348));
+    try store.setCanonicalHead(try putTestBlock(&store, 4, a3, 136));
+    try std.testing.expectEqualSlices(u8, &a1, &store.getCanonicalHash(1).?);
+}
+
+test "BlockStore - setCanonicalHead retried after OOM rewrites every height" {
+    var saw_failure = false;
+    var budget: usize = 0;
+    while (true) : (budget += 1) {
+        try std.testing.expect(budget < 16);
+        var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+        var store = try BlockStore.init(failing.allocator());
+        defer store.deinit();
+        const genesis = try Block.genesis(1, std.testing.allocator);
+        try store.putBlock(genesis);
+        var hashes: [40]Hash.Hash = undefined;
+        hashes[0] = genesis.hash;
+        for (1..hashes.len) |n| hashes[n] = try putTestBlock(&store, n, hashes[n - 1], n);
+
+        failing.fail_index = failing.alloc_index + budget;
+        const failed = if (store.setCanonicalHead(hashes[hashes.len - 1])) |_| false else |err| blk: {
+            try std.testing.expectEqual(error.OutOfMemory, err);
+            break :blk true;
+        };
+        failing.fail_index = std.math.maxInt(usize);
+        if (failed) {
+            saw_failure = true;
+            try store.setCanonicalHead(hashes[hashes.len - 1]);
+        }
+        for (hashes, 0..) |hash, n| try std.testing.expectEqualSlices(u8, &hash, &store.getCanonicalHash(n).?);
+        if (!failed) break;
+    }
+    try std.testing.expect(saw_failure);
+}
+
+test "BlockStore - appends above an absent ancestor write one entry each" {
+    const allocator = std.testing.allocator;
+    var store = try BlockStore.init(allocator);
+    defer store.deinit();
+    // A store that starts from a checkpoint never holds the parent of its base.
+    const base = try putTestBlock(&store, 100, @as(Hash.Hash, @splat(0x77)), 1);
+    const next = try putTestBlock(&store, 101, base, 2);
+    try store.setCanonicalHead(next);
+
+    // Plant a marker below the head without telling the index. An append that
+    // walks past its parent would overwrite it.
+    const marker: Hash.Hash = @splat(0x55);
+    try store.canonical_chain.entries.put(100, marker);
+    const tip = try putTestBlock(&store, 102, next, 3);
+    try store.setCanonicalHead(tip);
+    try std.testing.expectEqualSlices(u8, &marker, &store.getCanonicalHash(100).?);
+    try std.testing.expectEqualSlices(u8, &tip, &store.getCanonicalHash(102).?);
 }

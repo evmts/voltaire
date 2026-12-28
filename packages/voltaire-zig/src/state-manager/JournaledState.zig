@@ -160,22 +160,26 @@ pub const JournaledState = struct {
     /// that never enter the overlay or its undo logs.
     ///
     /// The caller keeps ownership of the backend and must keep it alive until
-    /// `detachBackend` or `deinit`. Drops read caches left by a previous
-    /// backend, which invalidates slices returned by earlier `getCode` calls
-    /// that were served from it. Overlay writes and tombstones are kept.
+    /// `detachBackend` or `deinit`. Drops cached storage roots and the read
+    /// caches left by a previous backend, which invalidates slices returned by
+    /// earlier `getCode` calls that were served from it. Overlay writes and
+    /// tombstones are kept.
     pub fn attachBackend(self: *JournaledState, backend: StateBackend) void {
         if (comptime !state_backend_enabled) @compileError("attachBackend requires -Dstate-backend=true");
         self.clearReadCaches();
+        self.storage_cache.cached_roots.clearRetainingCapacity();
         self.backend = backend;
     }
 
-    /// Detach the persistent backend and drop its read caches, which
-    /// invalidates slices returned by earlier `getCode` calls that were
-    /// served from it. Overlay writes and tombstones are kept.
+    /// Detach the persistent backend and drop cached storage roots and its read
+    /// caches, which invalidates slices returned by earlier `getCode` calls
+    /// that were served from it. Overlay writes and tombstones are kept.
     /// No-op when no backend is attached.
     pub fn detachBackend(self: *JournaledState) void {
         if (comptime !state_backend_enabled) return;
+        if (self.backend == null) return;
         self.clearReadCaches();
+        self.storage_cache.cached_roots.clearRetainingCapacity();
         self.backend = null;
     }
 
@@ -425,16 +429,14 @@ pub const JournaledState = struct {
     /// Atomic under OOM.
     pub fn deleteAccount(self: *JournaledState, address: Address) !void {
         if (comptime !state_backend_enabled) @compileError("deleteAccount requires -Dstate-backend=true");
-        // Reserve everything first: the cache deletes below cannot fail softly.
+        // Reserve everything first so no cache changes unless all of them can.
         try self.deleted_accounts.ensureMarkCapacity();
-        if (self.account_cache.checkpoints.items.len > 0) {
-            try self.account_cache.undo_log.ensureUnusedCapacity(self.allocator, 1);
-            try self.contract_cache.undo_log.ensureUnusedCapacity(self.allocator, 1);
-            try self.storage_cache.undo_log.ensureUnusedCapacity(self.allocator, 1);
-        }
-        _ = self.account_cache.delete(address);
-        _ = self.contract_cache.delete(address);
-        self.storage_cache.deleteAccount(address);
+        try self.account_cache.ensureDeleteCapacity();
+        try self.contract_cache.ensureDeleteCapacity();
+        try self.storage_cache.ensureDeleteCapacity();
+        _ = self.account_cache.deleteAssumeCapacity(address);
+        _ = self.contract_cache.deleteAssumeCapacity(address);
+        self.storage_cache.deleteAccountAssumeCapacity(address);
         self.deleted_accounts.markAssumeCapacity(address);
     }
 
@@ -564,13 +566,13 @@ pub const JournaledState = struct {
         while (self.storage_cache.checkpoints.items.len > 0) self.storage_cache.commit();
         while (self.contract_cache.checkpoints.items.len > 0) self.contract_cache.commit();
         while (self.cleared_storage_accounts.checkpoints.items.len > 0) self.cleared_storage_accounts.commit();
-        self.account_cache.clear();
-        self.storage_cache.clear();
-        self.contract_cache.clear();
-        self.cleared_storage_accounts.clear();
+        self.account_cache.clearAssumeCapacity();
+        self.storage_cache.clearAssumeCapacity();
+        self.contract_cache.clearAssumeCapacity();
+        self.cleared_storage_accounts.clearAssumeCapacity();
         if (comptime state_backend_enabled) {
             while (self.deleted_accounts.checkpoints.items.len > 0) self.deleted_accounts.commit();
-            self.deleted_accounts.clear();
+            self.deleted_accounts.clearAssumeCapacity();
             self.clearReadCaches();
         }
     }
@@ -597,11 +599,23 @@ pub const JournaledState = struct {
 
     /// Revert all caches
     pub fn revert(self: *JournaledState) void {
+        // Undoing a cleared mark or tombstone exposes the storage behind it,
+        // even when the overlay has no slot writes to undo.
+        self.invalidateUnmarkedAccounts(&self.cleared_storage_accounts);
+        if (comptime state_backend_enabled) self.invalidateUnmarkedAccounts(&self.deleted_accounts);
         self.account_cache.revert();
         self.storage_cache.revert();
         self.contract_cache.revert();
         self.cleared_storage_accounts.revert();
         if (comptime state_backend_enabled) self.deleted_accounts.revert();
+    }
+
+    fn invalidateUnmarkedAccounts(self: *JournaledState, marks: *const StateCache.ClearedStorageCache) void {
+        const checkpoints = marks.checkpoints.items;
+        if (checkpoints.len == 0) return;
+        for (marks.undo_log.items[checkpoints[checkpoints.len - 1]..]) |entry| {
+            self.storage_cache.invalidateAccount(entry.address);
+        }
     }
 
     /// Commit all caches
@@ -623,14 +637,23 @@ pub const JournaledState = struct {
         if (comptime state_backend_enabled) self.deleted_accounts.retireOldestCheckpoint();
     }
 
-    /// Clear all caches (including fork cache)
-    pub fn clearCaches(self: *JournaledState) void {
-        self.account_cache.clear();
-        self.storage_cache.clear();
-        self.contract_cache.clear();
-        self.cleared_storage_accounts.clear();
+    /// Clear all caches (including fork cache). `revert` of an enclosing
+    /// checkpoint restores the overlay entries dropped here.
+    ///
+    /// Atomic: on `error.OutOfMemory` every cache is unchanged.
+    pub fn clearCaches(self: *JournaledState) !void {
+        // Reserve everything first so no cache changes unless all of them can.
+        try self.account_cache.ensureClearCapacity();
+        try self.storage_cache.ensureClearCapacity();
+        try self.contract_cache.ensureClearCapacity();
+        try self.cleared_storage_accounts.ensureClearCapacity();
+        if (comptime state_backend_enabled) try self.deleted_accounts.ensureClearCapacity();
+        self.account_cache.clearAssumeCapacity();
+        self.storage_cache.clearAssumeCapacity();
+        self.contract_cache.clearAssumeCapacity();
+        self.cleared_storage_accounts.clearAssumeCapacity();
         if (comptime state_backend_enabled) {
-            self.deleted_accounts.clear();
+            self.deleted_accounts.clearAssumeCapacity();
             self.clearReadCaches();
         }
         if (self.fork_backend) |fork| {
@@ -1947,7 +1970,7 @@ test "JournaledState backend - clearCaches drops tombstones and read caches" {
     try state.deleteAccount(addr);
     try std.testing.expectEqual(@as(u256, 0), (try state.getAccount(addr)).balance);
 
-    state.clearCaches();
+    try state.clearCaches();
     try std.testing.expect(!state.isAccountDeleted(addr));
     try std.testing.expectEqual(@as(usize, 0), state.read_account_cache.count());
     try std.testing.expectEqual(@as(usize, 0), state.read_code_cache.count());
@@ -1987,6 +2010,10 @@ test "JournaledState backend - reads and deleteAccount are atomic and leak-free 
         try state.putStorage(victim, 2, 0x333);
         try state.putCode(victim, &.{ 0x01, 0x02 });
         try state.checkpoint();
+        // Drop spare undo capacity so each cache must reserve its own entry.
+        state.account_cache.undo_log.shrinkAndFree(allocator, state.account_cache.undo_log.items.len);
+        state.storage_cache.undo_log.shrinkAndFree(allocator, state.storage_cache.undo_log.items.len);
+        state.contract_cache.undo_log.shrinkAndFree(allocator, state.contract_cache.undo_log.items.len);
 
         failing.fail_index = failing.alloc_index + fail_index;
         const result = blk: {
@@ -2094,4 +2121,117 @@ test "JournaledState - clearing code alone overrides a fork account code hash" {
     try std.testing.expectEqual(AccountPresence.non_empty, try state.accountPresence(addr));
     try state.putCode(addr, &.{});
     try std.testing.expectEqual(AccountPresence.empty, try state.accountPresence(addr));
+}
+
+test "JournaledState - clearCaches is atomic under OOM and reverts" {
+    var saw_failure = false;
+    var saw_success = false;
+    var budget: usize = 0;
+    while (!saw_success) : (budget += 1) {
+        try std.testing.expect(budget < 16);
+        var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+        var state = try JournaledState.init(failing.allocator(), null);
+        defer state.deinit();
+
+        const kept = Address{ .bytes = @splat(0x41) };
+        const other = Address{ .bytes = @splat(0x42) };
+        const code = [_]u8{ 0x60, 0x2a };
+        if (comptime state_backend_enabled) try state.deleteAccount(other);
+        try state.markStorageCleared(other);
+        try state.putAccount(kept, .{ .nonce = 5, .balance = 1, .code_hash = primitives.Hash.ZERO, .storage_root = primitives.Hash.ZERO });
+        try state.putStorage(kept, 1, 100);
+        try state.putCode(kept, &code);
+        try state.checkpoint();
+
+        failing.fail_index = failing.alloc_index + budget;
+        failing.resize_fail_index = failing.resize_index;
+        if (state.clearCaches()) |_| {
+            saw_success = true;
+            try std.testing.expectEqual(@as(usize, 0), state.account_cache.count());
+            try std.testing.expectEqual(@as(usize, 0), state.storage_cache.count());
+            try std.testing.expectEqual(@as(usize, 0), state.contract_cache.count());
+            try std.testing.expect(!state.isStorageCleared(other));
+            try std.testing.expect(!state.isAccountDeleted(other));
+            state.revert();
+        } else |err| {
+            saw_failure = true;
+            try std.testing.expectEqual(error.OutOfMemory, err);
+        }
+        failing.fail_index = std.math.maxInt(usize);
+        failing.resize_fail_index = std.math.maxInt(usize);
+
+        // A failed clear and a reverted clear both leave the original state.
+        try std.testing.expectEqual(@as(u64, 5), (try state.getAccount(kept)).nonce);
+        try std.testing.expectEqual(@as(u256, 100), try state.getStorage(kept, 1));
+        try std.testing.expectEqualSlices(u8, &code, try state.getCode(kept));
+        try std.testing.expect(state.isStorageCleared(other));
+        try std.testing.expectEqual(state_backend_enabled, state.isAccountDeleted(other));
+    }
+    try std.testing.expect(saw_failure);
+}
+
+test "JournaledState - swapping backends drops cached storage roots" {
+    if (comptime !state_backend_enabled) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    const addr = Address{ .bytes = @splat(0x62) };
+    var first = MemoryBackend.init(allocator);
+    defer first.deinit();
+    var second = MemoryBackend.init(allocator);
+    defer second.deinit();
+    var state = try JournaledState.init(allocator, null);
+    defer state.deinit();
+
+    state.attachBackend(first.backend());
+    state.storage_cache.setCachedRoot(addr, @splat(0x11));
+    state.attachBackend(second.backend());
+    try std.testing.expect(state.storage_cache.getCachedRoot(addr) == null);
+
+    state.storage_cache.setCachedRoot(addr, @splat(0x22));
+    state.detachBackend();
+    try std.testing.expect(state.storage_cache.getCachedRoot(addr) == null);
+
+    // Without a backend there is nothing to detach.
+    state.storage_cache.setCachedRoot(addr, @splat(0x33));
+    state.detachBackend();
+    try std.testing.expect(state.storage_cache.getCachedRoot(addr) != null);
+}
+
+test "JournaledState - reverting a storage clear or delete drops the cached root" {
+    const allocator = std.testing.allocator;
+    const addr = Address{ .bytes = @splat(0x61) };
+    const stale: [32]u8 = @splat(0xee);
+    const Invalidations = struct {
+        count: usize = 0,
+        fn onSlot(_: *anyopaque, _: Address, _: u256, _: u256) void {}
+        fn onAddress(ctx: *anyopaque, _: Address) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.count += 1;
+        }
+        fn onAll(_: *anyopaque) void {}
+    };
+    for ([_]bool{ false, true }) |delete| {
+        if (delete and !state_backend_enabled) continue;
+        var state = try JournaledState.init(allocator, null);
+        defer state.deinit();
+        var seen = Invalidations{};
+        state.storage_cache.observer = .{
+            .ctx = &seen,
+            .onSlot = Invalidations.onSlot,
+            .onInvalidateAddr = Invalidations.onAddress,
+            .onInvalidateAll = Invalidations.onAll,
+        };
+
+        // The overlay holds no slots, so the storage undo log stays empty.
+        try state.checkpoint();
+        if (comptime state_backend_enabled) {
+            if (delete) try state.deleteAccount(addr) else try state.markStorageCleared(addr);
+        } else try state.markStorageCleared(addr);
+        try std.testing.expectEqual(@as(usize, 0), state.storage_cache.undo_log.items.len);
+        state.storage_cache.setCachedRoot(addr, stale);
+        const before = seen.count;
+
+        state.revert();
+        try std.testing.expect(state.storage_cache.getCachedRoot(addr) == null);
+        try std.testing.expect(seen.count > before);
+    }
 }
