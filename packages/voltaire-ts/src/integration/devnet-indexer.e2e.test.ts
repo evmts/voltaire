@@ -54,6 +54,9 @@ async function startNode(chain: InMemoryProvider, port = 0) {
 	return node;
 }
 
+/** Room for a slow machine. A passing wait ends within milliseconds. */
+const WAIT = { timeout: 10_000 };
+
 describe("Devnet indexer over HTTP", () => {
 	let chain: InMemoryProvider;
 	let node: Awaited<ReturnType<typeof startNode>>;
@@ -63,6 +66,8 @@ describe("Devnet indexer over HTTP", () => {
 	let stop: AbortController;
 
 	beforeEach(async () => {
+		streams = [];
+		stop = new AbortController();
 		chain = new InMemoryProvider({
 			mining: "manual",
 			accounts: [{ address: ALICE, balance: "1000" }],
@@ -70,19 +75,14 @@ describe("Devnet indexer over HTTP", () => {
 		node = await startNode(chain);
 		client = new HttpProvider({ url: node.url, retry: 1, retryDelay: 1 });
 		clock = Number((await blockAt(0n)).timestamp);
-		streams = [];
-		stop = new AbortController();
 	});
 
 	afterEach(async () => {
 		vi.restoreAllMocks();
-		// return() waits for a pending next(), so end a stalled stream first.
+		// return() waits for a pending next(), so end its poll and request first.
 		stop.abort();
-		try {
-			for (const stream of streams) await stream.return(undefined);
-		} finally {
-			await crashNode();
-		}
+		await crashNode();
+		for (const stream of streams) await stream.return(undefined);
 	});
 
 	/** Stop listening and cut live sockets, as a killed process would. */
@@ -197,11 +197,13 @@ describe("Devnet indexer over HTTP", () => {
 		const { port } = node;
 		const request = vi.spyOn(client, "request");
 		await crashNode();
-		await vi.waitFor(() =>
-			expect(request.mock.settledResults).toContainEqual({
-				type: "rejected",
-				value: expect.objectContaining({ code: 4900 }),
-			}),
+		await vi.waitFor(
+			() =>
+				expect(request.mock.settledResults).toContainEqual({
+					type: "rejected",
+					value: expect.objectContaining({ code: 4900 }),
+				}),
+			WAIT,
 		);
 		request.mockRestore();
 		await change();
@@ -219,6 +221,7 @@ describe("Devnet indexer over HTTP", () => {
 		await expectSynced(ledger, 10n, 0n);
 
 		const resumed = next(events);
+		resumed.catch(() => {}); // The outage may fail before this is awaited.
 		await duringOutage(async () => {
 			await transfer(BOB, 20n, chain);
 			await mine(1, chain);
@@ -243,6 +246,7 @@ describe("Devnet indexer over HTTP", () => {
 		await expectSynced(ledger, 30n, 0n);
 
 		const resumed = next(events);
+		resumed.catch(() => {}); // The outage may fail before this is awaited.
 		await duringOutage(async () => {
 			await rpc("evm_revert", [fork], chain);
 			await transfer(CAROL, 4n, chain);
@@ -304,11 +308,13 @@ describe("Devnet indexer over HTTP", () => {
 		// Reorg only once the tracker has read the transaction in the old block.
 		const request = vi.spyOn(client, "request");
 		const confirmed = updates.next();
-		await vi.waitFor(() =>
-			expect(request.mock.settledResults).toContainEqual({
-				type: "fulfilled",
-				value: expect.objectContaining({ blockHash: orphaned.hash }),
-			}),
+		await vi.waitFor(
+			() =>
+				expect(request.mock.settledResults).toContainEqual({
+					type: "fulfilled",
+					value: expect.objectContaining({ blockHash: orphaned.hash }),
+				}),
+			WAIT,
 		);
 		request.mockRestore();
 		await duringOutage(async () => {

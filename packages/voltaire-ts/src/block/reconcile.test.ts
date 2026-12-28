@@ -346,10 +346,15 @@ describe("reconcileBlock event replay", () => {
 	}
 
 	/** Undo, then apply one event, checking every block links to the tip. */
-	function replay(consumer: string[], event: ReturnType<typeof summarize>) {
-		for (const hash of event.removed ?? []) expect(consumer.pop()).toBe(hash);
+	function replay(
+		consumer: string[],
+		event: ReturnType<typeof summarize>,
+		at: string,
+	) {
+		for (const hash of event.removed ?? [])
+			expect(consumer.pop(), at).toBe(hash);
 		if (event.commonAncestor)
-			expect(consumer.at(-1)).toBe(event.commonAncestor);
+			expect(consumer.at(-1), at).toBe(event.commonAncestor);
 		consumer.push(...(event.added ?? event.blocks ?? []));
 	}
 
@@ -379,7 +384,7 @@ describe("reconcileBlock event replay", () => {
 				);
 				const at = `seed ${seed} step ${step}`;
 				expect(error, at).toBeUndefined();
-				for (const event of events) replay(consumer, event);
+				for (const event of events) replay(consumer, event, at);
 				reorgs += events.filter((e) => e.removed).length;
 				expect(consumer, at).toEqual(hashes(chain));
 				expect(hashes(state.unfinalizedBlocks), at).toEqual(
