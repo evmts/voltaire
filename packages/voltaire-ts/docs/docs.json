@@ -1571,6 +1571,8 @@
                   "crypto/secp256k1/index",
                   "crypto/eip712/index",
                   "crypto/p256/index",
+                  "crypto/webcrypto-p256/index",
+                  "crypto/webauthn-p256/index",
                   "crypto/ed25519/index",
                   "crypto/bls12-381/index",
                   "crypto/bn254/index",
