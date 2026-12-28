@@ -237,14 +237,13 @@ export const factory = S.Factory({
       description: "Report build graph cache health, WASM bundle deltas, and Lighthouse score trends weekly"
     }
   },
-  // Permanent Smithers Cloud switchover:
-  // Smithers Cloud lands approved Changes and pushes main to GitHub, which
-  // automatically triggers GitHub Actions npm publishing (OIDC provenance),
-  // Mintlify docs deployment, and Vercel playground deploys.
+  // GitHub owns main. Send changes as PRs so an authorized maintainer or
+  // agent can merge after independent review and required checks. Native
+  // Smithers approval permissions do not grant GitHub write access.
   github: S.Github.Policy({
-    mirror: "push",
+    mirror: "pull",
     issues: "two-way",
-    changes: "land",
+    changes: "send-upstream",
     maintainers: ["roninjin10"],
     dailyTokens: 1_000_000_000,
     protectedPaths: [
@@ -280,10 +279,6 @@ export const factory = S.Factory({
     lifecycle: {
       docs: "evergreen",
       tests: "evergreen"
-    },
-    approvals: {
-      approve: "person",
-      merge: "person"
     }
   },
   machine: {

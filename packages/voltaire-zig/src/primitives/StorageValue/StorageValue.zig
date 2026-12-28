@@ -9,16 +9,17 @@
 //!
 //! ## Usage
 //! ```zig
+//! const std = @import("std");
 //! const StorageValue = @import("primitives").StorageValue;
 //!
-//! // From hex string
-//! const val = try StorageValue.fromHex("0x0000...0123");
-//!
-//! // From bytes
-//! const val2 = StorageValue.fromBytes(&bytes);
-//!
-//! // To U256
-//! const num = StorageValue.toUint256(&val);
+//! test "storage word" {
+//!     const word = try StorageValue.fromStateOverrideHex("0x123");
+//!     const hex = try StorageValue.toHex(&word, std.testing.allocator);
+//!     defer std.testing.allocator.free(hex);
+//!     try std.testing.expectEqualStrings("0x" ++ "0000000000000000000000000000000000000000000000000000000000000" ++ "123", hex);
+//!     const decoded = try StorageValue.fromHex(hex);
+//!     try std.testing.expectEqual(@as(u256, 0x123), StorageValue.toUint256(&decoded));
+//! }
 //! ```
 
 const std = @import("std");
@@ -60,7 +61,7 @@ test "fromBytes - creates independent copy" {
     try std.testing.expectEqual(@as(u8, 42), val[0]);
 }
 
-/// Create StorageValue from hex string (with or without 0x prefix).
+/// Decode exactly 64 hex digits, optionally prefixed by `0x` or `0X`.
 /// Returns error if hex is invalid or not 32 bytes.
 pub fn fromHex(hex: []const u8) !StorageValue {
     const digits = if (hex.len >= 2 and hex[0] == '0' and (hex[1] == 'x' or hex[1] == 'X')) hex[2..] else hex;
@@ -93,6 +94,56 @@ test "fromHex - invalid length" {
 test "fromHex - invalid hex chars" {
     const hex = "0x" ++ (@as(*const [(SIZE) * 2]u8, @ptrCast(&@as([SIZE][2]u8, @splat("zz".*)))));
     try std.testing.expectError(error.InvalidHexCharacter, fromHex(hex));
+}
+
+/// Decode a Tevm state override slot or value. The lowercase `0x` prefix
+/// is required. Left-pad 1–64 mixed-case hex digits to a full storage word.
+/// Pass the result to `toHex` for canonical lowercase, fixed-width text.
+pub fn fromStateOverrideHex(hex: []const u8) !StorageValue {
+    if (!std.mem.startsWith(u8, hex, "0x")) return error.InvalidHexPrefix;
+    const digits = hex[2..];
+    if (digits.len == 0 or digits.len > SIZE * 2) return error.InvalidStorageValueLength;
+
+    var padded: [SIZE * 2]u8 = @splat('0');
+    @memcpy(padded[padded.len - digits.len ..], digits);
+    return fromHex(&padded);
+}
+
+test "fromStateOverrideHex - normalize short slots and values as in Tevm normalizeStateOverride" {
+    const cases = [_]struct { []const u8, u256 }{
+        .{ "0x0", 0 },
+        .{ "0x1", 1 },
+        .{ "0xf", 15 },
+        .{ "0xAbC", 0xabc },
+        .{ "0x00ABc", 0xabc },
+        .{ "0x" ++ "000000000000000000000000000000000000000000000000000000000000000" ++ "1", 1 },
+        .{ "0x" ++ "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", std.math.maxInt(u256) },
+    };
+    for (cases) |case| {
+        const word = try fromStateOverrideHex(case[0]);
+        try std.testing.expectEqual(case[1], toUint256(&word));
+        const hex = try toHex(&word, std.testing.allocator);
+        defer std.testing.allocator.free(hex);
+        const decoded = try fromHex(hex);
+        try std.testing.expectEqualSlices(u8, &word, &decoded);
+    }
+    const word = try fromStateOverrideHex("0xAbC");
+    const canonical = try toHex(&word, std.testing.allocator);
+    defer std.testing.allocator.free(canonical);
+    try std.testing.expectEqualStrings("0x" ++ "0000000000000000000000000000000000000000000000000000000000000" ++ "abc", canonical);
+    try std.testing.expectError(error.InvalidStorageValueLength, fromHex("0xAbC"));
+}
+
+test "fromStateOverrideHex - reject malformed or overlong words without truncation" {
+    for ([_][]const u8{ "", "0X1", "a" }) |input| {
+        try std.testing.expectError(error.InvalidHexPrefix, fromStateOverrideHex(input));
+    }
+    for ([_][]const u8{ "0x", "0x" ++ "00000000000000000000000000000000000000000000000000000000000000000" }) |input| {
+        try std.testing.expectError(error.InvalidStorageValueLength, fromStateOverrideHex(input));
+    }
+    for ([_][]const u8{ "0x_1", "0x+1", "0x-1", "0x1 ", "0xgg" }) |input| {
+        try std.testing.expectError(error.InvalidHexCharacter, fromStateOverrideHex(input));
+    }
 }
 
 /// Create StorageValue from u256 value (big-endian)
@@ -152,8 +203,8 @@ pub fn from(value: anytype) !StorageValue {
         if (value.len == SIZE) {
             return fromBytes(value);
         }
-        // Try as hex without 0x
-        if (value.len == SIZE * 2) {
+        // Full-width hex, including the uppercase prefix accepted by fromHex.
+        if (value.len == SIZE * 2 or (value.len == SIZE * 2 + 2 and std.mem.startsWith(u8, value, "0X"))) {
             return fromHex(value);
         }
         return error.InvalidStorageValueInput;
@@ -359,25 +410,24 @@ test "assert - always succeeds for StorageValue type" {
     assert(&val);
 }
 
-/// Check if a hex string is valid storage value format
+/// Return whether `fromHex` accepts this full-width storage word.
 pub fn isValidHex(hex: []const u8) bool {
-    // Must be 64 or 66 chars (with/without 0x)
-    if (hex.len != SIZE * 2 and hex.len != SIZE * 2 + 2) {
-        return false;
-    }
-
-    var start: usize = 0;
-    if (hex.len == SIZE * 2 + 2) {
-        if (hex[0] != '0' or hex[1] != 'x') return false;
-        start = 2;
-    }
-
-    // Check all chars are hex
-    for (hex[start..]) |c| {
-        if (!std.ascii.isHex(c)) return false;
-    }
-
+    _ = fromHex(hex) catch return false;
     return true;
+}
+
+test "full-width hex accepts bare digits and either prefix consistently" {
+    const digits = "aBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaB";
+    for ([_][]const u8{ digits, "0x" ++ digits, "0X" ++ digits }) |input| {
+        const word = try fromHex(input);
+        try std.testing.expect(isValidHex(input));
+        const constructed = try from(input);
+        try std.testing.expectEqualSlices(u8, &word, &constructed);
+        try std.testing.expectEqualSlices(u8, &(@as(StorageValue, @splat(0xab))), &word);
+    }
+    for ([_][]const u8{ "0Xabc", "0X" ++ "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz", "0y" ++ digits, "0x" ++ digits ++ "0" }) |input| {
+        try std.testing.expect(!isValidHex(input));
+    }
 }
 
 test "isValidHex - valid with 0x" {

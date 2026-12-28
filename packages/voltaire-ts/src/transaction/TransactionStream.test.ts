@@ -255,3 +255,79 @@ it("track yields pending -> confirmed, handles offline RPC on timeout, and check
 	expect(events.map((e) => e.type)).toEqual(["pending", "confirmed"]);
 	expect(pollStep).toBe(3);
 });
+
+it("track ignores unrelated transactions and receipts from the same block", async () => {
+	const expected = tx(10);
+	const uppercase = { ...expected, hash: expected.hash.replace("a", "A") };
+	let reads = 0;
+	let receipts = 0;
+	const provider = {
+		async request({ method }: { method: string }) {
+			if (method === "eth_blockNumber") return blockNumber;
+			if (method === "eth_getTransactionByHash") {
+				return ++reads === 1 ? tx(1) : uppercase;
+			}
+			if (method === "eth_getTransactionReceipt") {
+				return receipt(++receipts === 1 ? tx(1).hash : uppercase.hash);
+			}
+			throw new Error(method);
+		},
+	} as unknown as TypedProvider;
+	const tracked = TransactionStream({ provider }).track(expected.hash, {
+		pollingInterval: 1,
+		timeout: 500,
+	});
+	const result = await tracked.next();
+	expect(result.value?.type).toBe("confirmed");
+	expect(result.value?.transaction.transactionIndex).toBe(10);
+	expect(reads).toBe(3);
+	expect(receipts).toBe(2);
+});
+
+it("track stops after cancellation during a receipt read", async () => {
+	const controller = new AbortController();
+	const provider = mock([tx(0)], (hash) => {
+		controller.abort();
+		return receipt(hash);
+	});
+	const tracked = TransactionStream({ provider }).track(tx(0).hash, {
+		signal: controller.signal,
+	});
+	expect((await tracked.next()).done).toBe(true);
+});
+
+it("stops yielding a pending batch after cancellation", async () => {
+	const controller = new AbortController();
+	const provider = mock([tx(0), tx(1)]);
+	const pending = TransactionStream({ provider }).watchPending({
+		signal: controller.signal,
+	});
+	expect((await pending.next()).value?.type).toBe("pending");
+	controller.abort();
+	expect((await pending.next()).done).toBe(true);
+});
+
+for (const method of ["eth_blockNumber", "eth_pendingTransactions"]) {
+	it(`honors the retry budget for ${method}`, async () => {
+		for (const maxRetries of [0, 1]) {
+			let attempts = 0;
+			const provider = {
+				async request(req: { method: string }) {
+					if (req.method === method && attempts++ === 0)
+						throw new Error("offline");
+					return req.method === "eth_blockNumber" ? blockNumber : [tx(0)];
+				},
+			} as unknown as TypedProvider;
+			const pending = TransactionStream({ provider }).watchPending({
+				pollingInterval: 1,
+				retry: { ...retry, maxRetries },
+			});
+			if (maxRetries === 0) {
+				await expect(pending.next()).rejects.toThrow("offline");
+			} else {
+				expect((await pending.next()).value?.type).toBe("pending");
+			}
+			expect(attempts).toBe(maxRetries + 1);
+		}
+	});
+}

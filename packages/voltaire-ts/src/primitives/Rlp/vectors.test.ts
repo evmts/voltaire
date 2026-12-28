@@ -10,7 +10,7 @@ import { Rlp } from "./index.js";
 
 describe("RLP Ethereum Test Vectors", () => {
 	describe("Official Ethereum test vectors", () => {
-		it("encodes empty string", () => {
+		it("encodes the empty string representing integer zero", () => {
 			const input = new Uint8Array([]);
 			const encoded = Rlp.encodeBytes(input);
 			expect(encoded).toEqual(new Uint8Array([0x80]));
@@ -34,12 +34,6 @@ describe("RLP Ethereum Test Vectors", () => {
 		it("encodes empty list", () => {
 			const encoded = Rlp.encodeList([]);
 			expect(encoded).toEqual(new Uint8Array([0xc0]));
-		});
-
-		it("encodes integer 0", () => {
-			const input = new Uint8Array([]);
-			const encoded = Rlp.encodeBytes(input);
-			expect(encoded).toEqual(new Uint8Array([0x80]));
 		});
 
 		it("encodes integer 1", () => {
@@ -91,36 +85,16 @@ describe("RLP Ethereum Test Vectors", () => {
 	});
 
 	describe("Boundary values", () => {
-		it("handles 55-byte string boundary", () => {
-			const input = new Uint8Array(55).fill(0x61);
-			const encoded = Rlp.encodeBytes(input);
-			expect(encoded[0]).toBe(0x80 + 55);
-			expect(encoded.length).toBe(56);
-		});
-
-		it("handles 56-byte string boundary", () => {
-			const input = new Uint8Array(56).fill(0x61);
-			const encoded = Rlp.encodeBytes(input);
-			expect(encoded[0]).toBe(0xb8);
-			expect(encoded[1]).toBe(56);
-			expect(encoded.length).toBe(58);
-		});
-
-		it("handles 255-byte string", () => {
-			const input = new Uint8Array(255).fill(0x61);
-			const encoded = Rlp.encodeBytes(input);
-			expect(encoded[0]).toBe(0xb8);
-			expect(encoded[1]).toBe(255);
-			expect(encoded.length).toBe(257);
-		});
-
-		it("handles 256-byte string", () => {
-			const input = new Uint8Array(256).fill(0x61);
-			const encoded = Rlp.encodeBytes(input);
-			expect(encoded[0]).toBe(0xb9);
-			expect(encoded[1]).toBe(0x01);
-			expect(encoded[2]).toBe(0x00);
-			expect(encoded.length).toBe(259);
+		it.each([
+			{ length: 55, prefix: [0xb7] },
+			{ length: 56, prefix: [0xb8, 0x38] },
+			{ length: 255, prefix: [0xb8, 0xff] },
+			{ length: 256, prefix: [0xb9, 0x01, 0x00] },
+		])("encodes a $length-byte string", ({ length, prefix }) => {
+			const input = new Uint8Array(length).fill(0x61);
+			expect(Rlp.encodeBytes(input)).toEqual(
+				new Uint8Array([...prefix, ...input]),
+			);
 		});
 
 		it("handles large 10000-byte string", () => {
@@ -136,50 +110,30 @@ describe("RLP Ethereum Test Vectors", () => {
 	});
 
 	describe("List boundary values", () => {
-		it("handles short list form (< 56 bytes payload)", () => {
-			// Each single byte < 0x80 encodes as itself: 1 byte
-			// 55 items * 1 byte = 55 bytes (uses short form)
-			const items = Array.from({ length: 55 }, () => new Uint8Array([0x01]));
-			const encoded = Rlp.encodeList(items);
-			expect(encoded[0]).toBeLessThanOrEqual(0xf7);
-			expect(encoded[0]).toBe(0xc0 + 55);
-		});
+		it.each([
+			{ length: 55, prefix: [0xf7] },
+			{ length: 56, prefix: [0xf8, 0x38] },
+			{ length: 255, prefix: [0xf8, 0xff] },
+			{ length: 256, prefix: [0xf9, 0x01, 0x00] },
+		])(
+			"counts the encoded child in a $length-byte payload",
+			({ length, prefix }) => {
+				// The last item contributes two bytes even though its value is one byte.
+				const items = Array.from({ length: length - 2 }, () =>
+					Uint8Array.of(1),
+				);
+				items.push(Uint8Array.of(0x80));
+				const payload = [...new Uint8Array(length - 2).fill(1), 0x81, 0x80];
+				const expected = new Uint8Array([...prefix, ...payload]);
 
-		it("handles long list form (>= 56 bytes payload)", () => {
-			// 56 items * 1 byte = 56 bytes (uses long form)
-			const items = Array.from({ length: 56 }, () => new Uint8Array([0x01]));
-			const encoded = Rlp.encodeList(items);
-			expect(encoded[0]).toBeGreaterThanOrEqual(0xf8);
-			expect(encoded[0]).toBe(0xf8);
-			expect(encoded[1]).toBe(56);
-		});
+				expect(Rlp.encodeList(items)).toEqual(expected);
+				expect(Rlp.getEncodedLength(items)).toBe(expected.length);
+				expect(Rlp.toRaw(Rlp.decode(expected).data)).toEqual(items);
+			},
+		);
 	});
 
 	describe("Special byte values", () => {
-		it("handles byte 0x00", () => {
-			const input = new Uint8Array([0x00]);
-			const encoded = Rlp.encodeBytes(input);
-			expect(encoded).toEqual(new Uint8Array([0x00]));
-		});
-
-		it("handles byte 0x7f", () => {
-			const input = new Uint8Array([0x7f]);
-			const encoded = Rlp.encodeBytes(input);
-			expect(encoded).toEqual(new Uint8Array([0x7f]));
-		});
-
-		it("handles byte 0x80", () => {
-			const input = new Uint8Array([0x80]);
-			const encoded = Rlp.encodeBytes(input);
-			expect(encoded).toEqual(new Uint8Array([0x81, 0x80]));
-		});
-
-		it("handles byte 0xff", () => {
-			const input = new Uint8Array([0xff]);
-			const encoded = Rlp.encodeBytes(input);
-			expect(encoded).toEqual(new Uint8Array([0x81, 0xff]));
-		});
-
 		it("handles all single bytes [0x00-0x7f]", () => {
 			for (let i = 0; i <= 0x7f; i++) {
 				const input = new Uint8Array([i]);
@@ -401,7 +355,7 @@ describe("RLP Ethereum Test Vectors", () => {
 			for (const structure of structures) {
 				const encoded = Rlp.encode(structure);
 				const decoded = Rlp.decode(encoded);
-				expect(decoded.data.type).toBe("list");
+				expect(Rlp.toRaw(decoded.data)).toEqual(structure);
 			}
 		});
 	});

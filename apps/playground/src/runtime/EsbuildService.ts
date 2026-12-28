@@ -14,10 +14,16 @@ export async function initEsbuild(): Promise<void> {
 	if (initialized) return;
 	if (initPromise) return initPromise;
 
-	initPromise = esbuild.initialize({
-		wasmURL: "/esbuild.wasm",
-		worker: true, // Run in web worker for non-blocking UI
-	});
+	initPromise = esbuild
+		.initialize({
+			wasmURL: `${import.meta.env.BASE_URL}esbuild.wasm`,
+			worker: true, // Run in web worker for non-blocking UI
+		})
+		.catch((error) => {
+			// Allow the next run to retry after a failed download
+			initPromise = null;
+			throw error;
+		});
 
 	await initPromise;
 	initialized = true;

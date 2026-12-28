@@ -12,7 +12,7 @@ import { from as withdrawalIndexFrom } from "../WithdrawalIndex/from.js";
  * @param {import('../WithdrawalIndex/WithdrawalIndexType.js').WithdrawalIndexType | number | bigint | string} params.index - Global withdrawal counter
  * @param {import('../ValidatorIndex/ValidatorIndexType.js').ValidatorIndexType | number | bigint | string} params.validatorIndex - Validator index
  * @param {import('../Address/AddressType.js').AddressType | string | Uint8Array} params.address - Withdrawal recipient address
- * @param {import('../Denomination/GweiType.js').GweiType | number | bigint | string} params.amount - Amount in Gwei
+ * @param {import('../Denomination/GweiType.js').GweiType | number | bigint | string} params.amount - Amount in Gwei, including hexadecimal RPC quantities
  * @returns {import('./WithdrawalType.js').WithdrawalType} Withdrawal
  * @throws {Error} If any parameter is invalid
  * @example
@@ -31,6 +31,11 @@ export function from({ index, validatorIndex, address, amount }) {
 		index: withdrawalIndexFrom(index),
 		validatorIndex: validatorIndexFrom(validatorIndex),
 		address: addressFrom(address),
-		amount: gweiFrom(amount),
+		// Withdrawal accepts RPC quantities as well as decimal Gwei amounts.
+		amount: gweiFrom(
+			typeof amount === "string" && /^0x[0-9a-f]+$/i.test(amount.trim())
+				? BigInt(amount)
+				: amount,
+		),
 	};
 }
