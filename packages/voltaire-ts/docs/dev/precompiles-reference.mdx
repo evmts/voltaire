@@ -1,6 +1,6 @@
 ---
 title: Precompiles Reference
-description: All 20 EVM precompile implementations
+description: All 18 EVM precompile implementations
 ---
 
 EVM precompiled contracts in `src/evm/precompiles/`. Each has a fixed address and provides optimized operations.
@@ -32,14 +32,13 @@ const { output, gasUsed } = execute(address, input, gasLimit, hardfork);
 | 0x09 | BLAKE2F | Istanbul | Blake2 compression |
 | 0x0A | POINT_EVALUATION | Cancun | KZG point evaluation |
 | 0x0B | BLS12_G1_ADD | Prague | BLS12-381 G1 addition |
-| 0x0C | BLS12_G1_MUL | Prague | BLS12-381 G1 multiplication |
-| 0x0D | BLS12_G1_MSM | Prague | BLS12-381 G1 multi-scalar mult |
-| 0x0E | BLS12_G2_ADD | Prague | BLS12-381 G2 addition |
-| 0x0F | BLS12_G2_MUL | Prague | BLS12-381 G2 multiplication |
-| 0x10 | BLS12_G2_MSM | Prague | BLS12-381 G2 multi-scalar mult |
-| 0x11 | BLS12_PAIRING | Prague | BLS12-381 pairing check |
-| 0x12 | BLS12_MAP_FP_TO_G1 | Prague | Map field element to G1 |
-| 0x13 | BLS12_MAP_FP2_TO_G2 | Prague | Map field element to G2 |
+| 0x0C | BLS12_G1_MSM | Prague | BLS12-381 G1 multi-scalar mult |
+| 0x0D | BLS12_G2_ADD | Prague | BLS12-381 G2 addition |
+| 0x0E | BLS12_G2_MSM | Prague | BLS12-381 G2 multi-scalar mult |
+| 0x0F | BLS12_PAIRING | Prague | BLS12-381 pairing check |
+| 0x10 | BLS12_MAP_FP_TO_G1 | Prague | Map field element to G1 |
+| 0x11 | BLS12_MAP_FP2_TO_G2 | Prague | Map field element to G2 |
+| 0x100 | P256_VERIFY | Osaka | secp256r1 signature verification |
 
 ---
 
@@ -253,79 +252,26 @@ const { output } = execute(0x0A, input, 50000n);
 
 ---
 
-## Prague Precompiles (0x0B-0x13)
+## Prague Precompiles (0x0B-0x11)
 
-BLS12-381 curve operations for beacon chain compatibility.
+BLS12-381 curve operations. See [BLS12-381 Precompiles](/evm/precompiles/bls12-381) for encodings and validation rules.
 
-### BLS12_G1_ADD (0x0B)
-Add two G1 points.
-
-**Input**: 256 bytes (two 128-byte G1 points)
-**Output**: 128 bytes (G1 point)
-**Gas**: 500
-
-### BLS12_G1_MUL (0x0C)
-Scalar multiply G1 point.
-
-**Input**: 160 bytes (128-byte G1 point + 32-byte scalar)
-**Output**: 128 bytes (G1 point)
-**Gas**: 12000
-
-### BLS12_G1_MSM (0x0D)
-Multi-scalar multiplication on G1.
-
-**Input**: `k * 160` bytes (k pairs of point + scalar)
-**Output**: 128 bytes (G1 point)
-**Gas**: Discount formula based on k
-
-### BLS12_G2_ADD (0x0E)
-Add two G2 points.
-
-**Input**: 512 bytes (two 256-byte G2 points)
-**Output**: 256 bytes (G2 point)
-**Gas**: 800
-
-### BLS12_G2_MUL (0x0F)
-Scalar multiply G2 point.
-
-**Input**: 288 bytes (256-byte G2 point + 32-byte scalar)
-**Output**: 256 bytes (G2 point)
-**Gas**: 45000
-
-### BLS12_G2_MSM (0x10)
-Multi-scalar multiplication on G2.
-
-**Input**: `k * 288` bytes
-**Output**: 256 bytes (G2 point)
-**Gas**: Discount formula based on k
-
-### BLS12_PAIRING (0x11)
-Pairing check.
-
-**Input**: `k * 384` bytes (k pairs of G1 + G2)
-**Output**: 32 bytes (1 or 0)
-**Gas**: `43000 * k + 65000`
-
-### BLS12_MAP_FP_TO_G1 (0x12)
-Map field element to G1 point.
-
-**Input**: 64 bytes (field element)
-**Output**: 128 bytes (G1 point)
-**Gas**: 5500
-
-### BLS12_MAP_FP2_TO_G2 (0x13)
-Map Fp2 element to G2 point.
-
-**Input**: 128 bytes (Fp2 element)
-**Output**: 256 bytes (G2 point)
-**Gas**: 75000
+| Name | Input | Output | Gas |
+|------|-------|--------|-----|
+| BLS12_G1_ADD | 256 bytes | 128 bytes | `375` |
+| BLS12_G1_MSM | `k * 160` bytes | 128 bytes | `k * 12000 * discount(k) / 1000` |
+| BLS12_G2_ADD | 512 bytes | 256 bytes | `600` |
+| BLS12_G2_MSM | `k * 288` bytes | 256 bytes | `k * 22500 * discount(k) / 1000` |
+| BLS12_PAIRING | `k * 384` bytes | 32 bytes (1 or 0) | `32600 * k + 37700` |
+| BLS12_MAP_FP_TO_G1 | 64 bytes | 128 bytes | `5500` |
+| BLS12_MAP_FP2_TO_G2 | 128 bytes | 256 bytes | `23800` |
 
 **Files**:
-- `bls12_g1_add.zig`, `bls12_g1_mul.zig`, `bls12_g1_msm.zig`
-- `bls12_g2_add.zig`, `bls12_g2_mul. zig`, `bls12_g2_msm.zig`
+- `bls12_g1_add.zig`, `bls12_g1_msm.zig`
+- `bls12_g2_add.zig`, `bls12_g2_msm.zig`
 - `bls12_pairing.zig`
 - `bls12_map_fp_to_g1.zig`, `bls12_map_fp2_to_g2.zig`
-- `precompiles.bls12.test.ts`
+- `precompiles.bls12.test.ts`, `eip2537.vectors.test.ts`
 
 ---
 

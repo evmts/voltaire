@@ -1,9 +1,9 @@
 ---
 title: Ethereum Virtual Machine (EVM)
-description: Low-level EVM execution frame, pluggable host interface, 146 opcode handlers across 12 categories, and 19 precompiled contracts.
+description: Low-level EVM execution frame, pluggable host interface, 146 opcode handlers across 12 categories, and 18 precompiled contracts.
 ---
 
-`@tevm/voltaire/evm` provides low-level, composable EVM execution primitives in TypeScript (with companion Zig implementations): a mutable execution `Frame`, a pluggable `Host` state interface, `146` opcode handlers across `12` functional categories, and `19` precompiled contracts (`0x01`-`0x13`).
+`@tevm/voltaire/evm` provides low-level, composable EVM execution primitives in TypeScript (with companion Zig implementations): a mutable execution `Frame`, a pluggable `Host` state interface, `146` opcode handlers across `12` functional categories, and `18` precompiled contracts (`0x01`-`0x11` and `0x100`).
 
 ## Execution Architecture
 
@@ -13,7 +13,7 @@ flowchart LR
     Loop --> Handler["Opcode Handler\nfn(frame, host?) -> EvmError | null"]
     Handler <--> Frame["Frame\nStack (1024 x u256)\nMemory (sparse Map)\nGas + PC + Context"]
     Handler <--> Host["Host\nBalances, Code, Nonces\nStorage, Transient Storage\nOptional call/create"]
-    Host -.->|"Address 0x01..0x13"| Pre["Precompiles\nexecute(addr, input, gas, hardfork)"]
+    Host -.->|"Address 0x01..0x11, 0x100"| Pre["Precompiles\nexecute(addr, input, gas, hardfork)"]
 ```
 
 <Note>
@@ -101,7 +101,7 @@ console.log(sha.success, sha.gasUsed); // true, 72n
 | London | `BASEFEE` (`0x48`) |
 | Shanghai | `PUSH0` (`0x5f`, EIP-3855) |
 | Cancun | `MCOPY` (`0x5e`), `TLOAD`/`TSTORE` (`0x5c`/`0x5d`), `BLOBHASH` (`0x49`), `BLOBBASEFEE` (`0x4a`), `POINT_EVALUATION` (`0x0a`) |
-| Prague | BLS12-381 precompiles `0x0b`-`0x13` (EIP-2537) |
+| Prague | BLS12-381 precompiles `0x0b`-`0x11` (EIP-2537) |
 | Osaka | `MODEXP` 1,024-byte operand cap (EIP-7823) and repricing (EIP-7883) |
 
 ## Sections
@@ -110,4 +110,4 @@ console.log(sha.success, sha.gasUsed); // true, 72n
 - [Host](/evm/host) — State access interface and `createMemoryHost()`
 - [Types](/evm/types) — `BrandedFrame`, `BrandedHost`, `EvmError`, `CallParams`, `CreateParams`
 - [Instructions](/evm/instructions) — All 146 opcode handlers across 12 categories
-- [Precompiles](/evm/precompiles) — All 19 precompiled contracts (`0x01`-`0x13`)
+- [Precompiles](/evm/precompiles) — All 18 precompiled contracts (`0x01`-`0x11` and `0x100`)
