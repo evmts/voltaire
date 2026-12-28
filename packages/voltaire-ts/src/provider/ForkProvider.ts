@@ -57,9 +57,12 @@ const BLOCK_PARAM_INDEX: ReadonlyMap<string, number> = new Map([
 	["eth_getProof", 2],
 	["eth_getBlockReceipts", 0],
 	["eth_getBlockTransactionCountByNumber", 0],
+	["eth_getBlockTransactionCountByHash", 0],
 	["eth_getTransactionByBlockNumberAndIndex", 0],
 	["eth_getUncleByBlockNumberAndIndex", 0],
+	["eth_getUncleByBlockHashAndIndex", 0],
 	["eth_getUncleCountByBlockNumber", 0],
+	["eth_getUncleCountByBlockHash", 0],
 	["debug_traceCall", 1],
 ]);
 
@@ -503,9 +506,18 @@ export class ForkProvider implements Provider {
 		})) as { number?: string | null } | null;
 		if (!block?.number) return "history";
 		if (this.isAfterFork(block.number)) return "missing";
-		// With a known fork hash, another block at this height is a sibling.
-		return forkHash === undefined &&
-			BigInt(block.number) === this.forkBlockNumber
+		if (
+			forkHash !== undefined ||
+			BigInt(block.number) !== this.forkBlockNumber
+		) {
+			return "history";
+		}
+		// A sibling at the fork height must not see local writes.
+		const canonical = (await this.rpcClient.request({
+			method: "eth_getBlockByNumber",
+			params: [`0x${this.forkBlockNumber.toString(16)}`, false],
+		})) as { hash?: string | null } | null;
+		return canonical?.hash?.toLowerCase() === hash.toLowerCase()
 			? "fork"
 			: "history";
 	}

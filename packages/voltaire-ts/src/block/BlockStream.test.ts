@@ -841,6 +841,64 @@ describe("Receipt completeness", () => {
 		expect(receiptsOf(value)).toEqual([{ transactionHash: hash }]);
 	});
 
+	const otherHash = `0x${"ab".repeat(32)}`;
+	const first = { transactionHash: hash };
+	const second = { transactionHash: otherHash };
+
+	it.each([
+		{ batch: [] },
+		{ batch: [first] },
+		{ batch: [first, null] },
+		{ batch: [first, first] },
+		{ batch: [second, first] },
+		{ batch: [first, second, first] },
+	])(
+		"falls back when the batch does not match the block: $batch",
+		async ({ batch }) => {
+			const stream = BlockStream({
+				provider: createMockProvider({
+					eth_blockNumber: () => "0x100",
+					eth_getBlockByNumber: () => ({
+						...createMockBlock(100),
+						body: { transactions: [{ hash }, { hash: otherHash }] },
+					}),
+					eth_getBlockReceipts: () => batch,
+					eth_getTransactionReceipt: ([transactionHash]) => ({
+						transactionHash,
+					}),
+				}),
+			});
+			const { value } = await stream.backfill(range).next();
+			expect(receiptsOf(value)).toEqual([first, second]);
+		},
+	);
+
+	it("keeps using batch receipts after a partial response", async () => {
+		const batch = [first, { transactionHash: `0x${"AB".repeat(32)}` }];
+		const getBatch = vi.fn().mockReturnValueOnce([]).mockReturnValue(batch);
+		const provider = createMockProvider({
+			eth_getBlockReceipts: getBatch,
+			eth_getTransactionReceipt: ([transactionHash]) => ({ transactionHash }),
+		});
+		const fetch = createFetchBlockReceipts(provider);
+		const block = { hash: "0x1", transactions: [hash, otherHash] };
+		expect(await fetch(block)).toEqual([first, second]);
+		expect(await fetch(block)).toBe(batch);
+	});
+
+	it("rejects mismatched individual receipts after an incomplete batch", async () => {
+		const provider = createMockProvider({
+			eth_getBlockReceipts: () => [first],
+			eth_getTransactionReceipt: () => first,
+		});
+		await expect(
+			createFetchBlockReceipts(provider)(
+				{ hash: "0x1", transactions: [hash, otherHash] },
+				{ maxRetries: 1 },
+			),
+		).rejects.toThrow(otherHash);
+	});
+
 	it("retries a missing receipt instead of dropping it", async () => {
 		let calls = 0;
 		const stream = BlockStream({

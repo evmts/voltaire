@@ -37,6 +37,17 @@ function isUnsupportedMethodError(error) {
 }
 
 /**
+ * @param {any} receipt
+ * @param {string} txHash
+ */
+function matchesTransaction(receipt, txHash) {
+	return (
+		typeof receipt?.transactionHash === "string" &&
+		receipt.transactionHash.toLowerCase() === txHash.toLowerCase()
+	);
+}
+
+/**
  * Fetch a single transaction receipt with retry and abort-aware backoff.
  * @param {*} provider
  * @param {string} txHash
@@ -65,6 +76,9 @@ async function fetchSingleReceipt(
 			});
 			// A null receipt means the node has not indexed it yet, so retry it.
 			if (!receipt) throw new Error(`Receipt ${txHash} not found`);
+			if (!matchesTransaction(receipt, txHash)) {
+				throw new Error(`Receipt does not match transaction ${txHash}`);
+			}
 			return receipt;
 		} catch (error) {
 			if (signal?.aborted) throw new BlockStreamAbortedError();
@@ -189,6 +203,8 @@ export function createFetchBlockReceipts(provider) {
 		const initialDelay = retryOptions?.initialDelay ?? DEFAULT_INITIAL_DELAY;
 		const maxDelay = retryOptions?.maxDelay ?? DEFAULT_MAX_DELAY;
 
+		/** @type {any[]} */
+		const transactions = block.body?.transactions ?? block.transactions ?? [];
 		if (isBlockReceiptsSupported) {
 			const rpcReceipts = await tryFetchBlockReceiptsRpc(
 				provider,
@@ -198,11 +214,22 @@ export function createFetchBlockReceipts(provider) {
 				maxDelay,
 				signal,
 			);
-			if (rpcReceipts) return rpcReceipts;
+			// A partial or misordered batch is unusable for this block only.
+			if (
+				Array.isArray(rpcReceipts) &&
+				rpcReceipts.length === transactions.length &&
+				transactions.every((tx, index) =>
+					matchesTransaction(
+						rpcReceipts[index],
+						typeof tx === "string" ? tx : tx.hash,
+					),
+				)
+			) {
+				return rpcReceipts;
+			}
 			if (rpcReceipts === null) isBlockReceiptsSupported = false;
 		}
 
-		const transactions = block.body?.transactions ?? block.transactions ?? [];
 		return fetchReceiptsFallback(
 			provider,
 			transactions,

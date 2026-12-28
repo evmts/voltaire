@@ -287,16 +287,61 @@ describe("ForkProvider blocks after the fork point", () => {
 		},
 	);
 
+	it.each([
+		["eth_getBlockTransactionCountByHash", [ZERO_HASH]],
+		["eth_getUncleCountByBlockHash", [ZERO_HASH]],
+		["eth_getUncleByBlockHashAndIndex", [ZERO_HASH, "0x0"]],
+	])("hides %s only after the fork", async (method, params) => {
+		const lookup = { method: "eth_getBlockByHash", params: [ZERO_HASH, false] };
+		const atHeight = (number: string) =>
+			setup((args) => (args.method === lookup.method ? { number } : "0xup"));
+		const after = atHeight("0x3e9");
+		expect(await after.provider.request({ method, params })).toBeNull();
+		expect(after.calls).toEqual([lookup]);
+		const before = atHeight("0x3e7");
+		expect(await before.provider.request({ method, params })).toBe("0xup");
+		expect(before.calls).toEqual([lookup, { method, params }]);
+	});
+
+	it("keeps local writes off a sibling block when the fork hash is omitted", async () => {
+		const canonical = `0x${"ab".repeat(32)}`;
+		const { provider, calls } = setup(({ method }) => {
+			if (method === "eth_getBlockByHash") return { number: "0x3e8" };
+			if (method === "eth_getBlockByNumber") return { hash: canonical };
+			return "0xup";
+		});
+		await provider.request({
+			method: "anvil_setBalance",
+			params: [ADDRESS, "0x42"],
+		});
+		const balance = (blockHash: string) =>
+			provider.request({
+				method: "eth_getBalance",
+				params: [ADDRESS, { blockHash }],
+			});
+		expect(await balance(ZERO_HASH)).toBe("0xup");
+		expect(calls).toContainEqual({
+			method: "eth_getBlockByNumber",
+			params: ["0x3e8", false],
+		});
+		const call = {
+			method: "eth_call",
+			params: [{ to: ADDRESS }, { blockHash: ZERO_HASH }],
+		};
+		await provider.request(call);
+		expect(calls.at(-1)).toEqual(call);
+		expect(await balance(`0x${"AB".repeat(32)}`)).toBe("0x42");
+	});
+
 	it("resolves block hashes against the fork point", async () => {
 		let number = "0x3e9";
-		const { provider } = setup(({ method }) =>
-			method === "eth_getBlockByHash"
-				? { number }
-				: method === "eth_getLogs"
-					? [{ blockNumber: number }]
-					: "0xup",
-		);
 		const block = { blockHash: `0x${"ab".repeat(32)}` };
+		const { provider } = setup(({ method }) => {
+			if (method === "eth_getBlockByHash") return { number };
+			if (method === "eth_getBlockByNumber") return { hash: block.blockHash };
+			if (method === "eth_getLogs") return [{ blockNumber: number }];
+			return "0xup";
+		});
 		const call = () =>
 			provider.request({
 				method: "eth_call",

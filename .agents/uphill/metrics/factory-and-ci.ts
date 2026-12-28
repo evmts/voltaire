@@ -39,7 +39,7 @@ function emit(metric: string, item: string, ok: boolean, note?: string): void {
       const problems: string[] = [];
       if (f.apiVersion !== 1) problems.push("missing apiVersion: 1");
       if (!Array.isArray(triggers) || triggers.length === 0) problems.push("missing contributes.triggers");
-      if (gh.mirror !== "push" || gh.changes !== "land") problems.push(`github policy is ${String(gh.mirror)}/${String(gh.changes)} instead of push/land`);
+      if (gh.mirror !== "pull" || gh.changes !== "send-upstream") problems.push(`github policy is ${String(gh.mirror)}/${String(gh.changes)} instead of pull/send-upstream`);
       if (!Array.isArray(gh.protectedPaths) || gh.protectedPaths.length < 5) problems.push("protectedPaths incomplete");
       emit("factory-projection", "factory.json", problems.length === 0, problems.join(", "));
     } catch (err) {
