@@ -44,9 +44,13 @@ export {
  */
 
 /**
- * @param {Parameters<TransactionEIP1559Constructor>[0]} tx
+ * Factory function for creating EIP-1559 Transaction instances
+ *
+ * @type {TransactionEIP1559Constructor}
  */
-function createTransactionEIP1559(tx) {
+export function TransactionEIP1559(
+	/** @type {Parameters<TransactionEIP1559Constructor>[0]} */ tx,
+) {
 	// Validate maxPriorityFeePerGas <= maxFeePerGas
 	if (tx.maxPriorityFeePerGas > tx.maxFeePerGas) {
 		throw new InvalidRangeError(
@@ -79,18 +83,6 @@ function createTransactionEIP1559(tx) {
 		s: tx.s,
 	});
 }
-
-/**
- * Factory function for creating EIP-1559 Transaction instances
- *
- * TypeScript 7 ignores `@type` on a function declaration, so the published
- * constructor type is asserted on this binding instead.
- *
- * @type {TransactionEIP1559Constructor}
- */
-export const TransactionEIP1559 = /** @type {TransactionEIP1559Constructor} */ (
-	/** @type {unknown} */ (createTransactionEIP1559)
-);
 
 // Attach static methods - all EIP1559 methods take tx as first argument
 TransactionEIP1559.deserialize =

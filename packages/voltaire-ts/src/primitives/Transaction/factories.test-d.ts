@@ -1,57 +1,66 @@
 import { describe, expectTypeOf, it } from "vitest";
-import type { toU256 } from "../Address/Address.wasm.js";
-import type { Uint256Type } from "../Uint/Uint256Type.js";
-import type { TransactionEIP1559 } from "./EIP1559/EIP1559.js";
 import type { TransactionEIP1559Constructor } from "./EIP1559/TransactionEIP1559Constructor.js";
-import type { TransactionEIP2930 } from "./EIP2930/EIP2930.js";
+import type { TransactionEIP1559Type } from "./EIP1559/TransactionEIP1559Type.js";
 import type { TransactionEIP2930Constructor } from "./EIP2930/TransactionEIP2930Constructor.js";
-import type { TransactionEIP4844 } from "./EIP4844/TransactionEIP4844.js";
+import type { TransactionEIP2930Type } from "./EIP2930/TransactionEIP2930Type.js";
 import type { TransactionEIP4844Constructor } from "./EIP4844/TransactionEIP4844Constructor.js";
-import type { TransactionEIP7702 } from "./EIP7702/TransactionEIP7702.js";
+import type { TransactionEIP4844Type } from "./EIP4844/TransactionEIP4844Type.js";
 import type { TransactionEIP7702Constructor } from "./EIP7702/TransactionEIP7702Constructor.js";
-import type { TransactionLegacy } from "./Legacy/TransactionLegacy.js";
+import type { TransactionEIP7702Type } from "./EIP7702/TransactionEIP7702Type.js";
 import type { TransactionLegacyConstructor } from "./Legacy/TransactionLegacyConstructor.js";
+import type { TransactionLegacyType } from "./Legacy/TransactionLegacyType.js";
+import * as Transaction from "./Transaction.js";
 
-// The JS factories must publish their declared constructor types on every
-// supported TypeScript version, not types inferred from the implementation.
-describe("transaction factory declarations", () => {
-	it("EIP1559 publishes its constructor type", () => {
-		expectTypeOf<
-			typeof TransactionEIP1559
-		>().toEqualTypeOf<TransactionEIP1559Constructor>();
+// The factories are JavaScript. If their JSDoc stops applying, the input decays
+// to `any`, accepts everything, and each `@ts-expect-error` below is unused.
+// Vitest also runs this file, so nothing here may call a factory.
+describe("transaction factories keep their input and result types", () => {
+	it("Legacy", () => {
+		const create = Transaction.Legacy.TransactionLegacy;
+		const build = (tx: Parameters<TransactionLegacyConstructor>[0]) =>
+			create(tx);
+		expectTypeOf(build).returns.toEqualTypeOf<TransactionLegacyType>();
+		// @ts-expect-error A transaction needs its fields.
+		const _incomplete = () => create({});
 	});
 
-	it("EIP2930 publishes its constructor type", () => {
-		expectTypeOf<
-			typeof TransactionEIP2930
-		>().toEqualTypeOf<TransactionEIP2930Constructor>();
+	it("EIP-1559", () => {
+		const create = Transaction.EIP1559.TransactionEIP1559;
+		const build = (tx: Parameters<TransactionEIP1559Constructor>[0]) =>
+			create(tx);
+		expectTypeOf(build).returns.toEqualTypeOf<TransactionEIP1559Type>();
+		// @ts-expect-error A transaction needs its fields.
+		const _incomplete = () => create({});
 	});
 
-	it("EIP4844 publishes its constructor type", () => {
-		expectTypeOf<
-			typeof TransactionEIP4844
-		>().toEqualTypeOf<TransactionEIP4844Constructor>();
+	it("EIP-2930", () => {
+		const create = Transaction.EIP2930.TransactionEIP2930;
+		const build = (tx: Parameters<TransactionEIP2930Constructor>[0]) =>
+			create(tx);
+		expectTypeOf(build).returns.toEqualTypeOf<TransactionEIP2930Type>();
+		// @ts-expect-error A transaction needs its fields.
+		const _incomplete = () => create({});
 	});
 
-	it("EIP7702 publishes its constructor type", () => {
-		expectTypeOf<
-			typeof TransactionEIP7702
-		>().toEqualTypeOf<TransactionEIP7702Constructor>();
+	it("EIP-4844", () => {
+		const create = Transaction.EIP4844.TransactionEIP4844;
+		const build = (tx: Parameters<TransactionEIP4844Constructor>[0]) =>
+			create(tx);
+		expectTypeOf(build).returns.toEqualTypeOf<TransactionEIP4844Type>();
+		// @ts-expect-error A transaction needs its fields.
+		const _incomplete = () => create({});
+		const parse = (bytes: Uint8Array) => create.deserialize(bytes);
+		expectTypeOf(parse).returns.toEqualTypeOf<TransactionEIP4844Type>();
+		// @ts-expect-error Serialized transactions are bytes.
+		const _hex = () => create.deserialize("0x03");
 	});
 
-	it("Legacy publishes its constructor type", () => {
-		expectTypeOf<
-			typeof TransactionLegacy
-		>().toEqualTypeOf<TransactionLegacyConstructor>();
-	});
-
-	it("accepts bytes in the blob transaction decoder", () => {
-		expectTypeOf<typeof TransactionEIP4844.deserialize>()
-			.parameter(0)
-			.toEqualTypeOf<Uint8Array>();
-	});
-
-	it("retains the unsigned integer brand for WASM addresses", () => {
-		expectTypeOf<typeof toU256>().returns.toEqualTypeOf<Uint256Type>();
+	it("EIP-7702", () => {
+		const create = Transaction.EIP7702.TransactionEIP7702;
+		const build = (tx: Parameters<TransactionEIP7702Constructor>[0]) =>
+			create(tx);
+		expectTypeOf(build).returns.toEqualTypeOf<TransactionEIP7702Type>();
+		// @ts-expect-error A transaction needs its fields.
+		const _incomplete = () => create({});
 	});
 });

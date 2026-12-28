@@ -50,9 +50,13 @@ export {
  */
 
 /**
- * @param {Parameters<TransactionEIP4844Constructor>[0]} tx
+ * Factory function for creating EIP-4844 Transaction instances
+ *
+ * @type {TransactionEIP4844Constructor}
  */
-function createTransactionEIP4844(tx) {
+export function TransactionEIP4844(
+	/** @type {Parameters<TransactionEIP4844Constructor>[0]} */ tx,
+) {
 	// Validate maxPriorityFeePerGas <= maxFeePerGas
 	if (tx.maxPriorityFeePerGas > tx.maxFeePerGas) {
 		throw new InvalidRangeError(
@@ -88,20 +92,7 @@ function createTransactionEIP4844(tx) {
 	});
 }
 
-/**
- * Factory function for creating EIP-4844 Transaction instances
- *
- * TypeScript 7 ignores `@type` on a function declaration, so the published
- * constructor type is asserted on this binding instead.
- *
- * @type {TransactionEIP4844Constructor}
- */
-export const TransactionEIP4844 = /** @type {TransactionEIP4844Constructor} */ (
-	/** @type {unknown} */ (createTransactionEIP4844)
-);
-
-/** @param {Uint8Array} bytes */
-TransactionEIP4844.deserialize = (bytes) =>
+TransactionEIP4844.deserialize = (/** @type {Uint8Array} */ bytes) =>
 	TransactionEIP4844(deserialize(bytes));
 TransactionEIP4844.deserialize.prototype = TransactionEIP4844.prototype;
 

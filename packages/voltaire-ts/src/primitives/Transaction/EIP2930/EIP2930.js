@@ -41,9 +41,13 @@ export {
  */
 
 /**
- * @param {Parameters<TransactionEIP2930Constructor>[0]} tx
+ * Factory function for creating EIP-2930 Transaction instances
+ *
+ * @type {TransactionEIP2930Constructor}
  */
-function createTransactionEIP2930(tx) {
+export function TransactionEIP2930(
+	/** @type {Parameters<TransactionEIP2930Constructor>[0]} */ tx,
+) {
 	return /** @type {TransactionEIP2930Type} */ ({
 		type: Type.EIP2930,
 		chainId: tx.chainId,
@@ -59,18 +63,6 @@ function createTransactionEIP2930(tx) {
 		s: tx.s,
 	});
 }
-
-/**
- * Factory function for creating EIP-2930 Transaction instances
- *
- * TypeScript 7 ignores `@type` on a function declaration, so the published
- * constructor type is asserted on this binding instead.
- *
- * @type {TransactionEIP2930Constructor}
- */
-export const TransactionEIP2930 = /** @type {TransactionEIP2930Constructor} */ (
-	/** @type {unknown} */ (createTransactionEIP2930)
-);
 
 // Initialize prototype before referencing it
 TransactionEIP2930.prototype =
