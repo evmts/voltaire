@@ -226,7 +226,7 @@ new StateManager(options: StateManagerOptions)
 
 **Cache Management**:
 
-- `clearCaches(): void` - Clear all caches
+- `clearCaches(): void` - Clear all caches. Throws if an open checkpoint needs memory that cannot be allocated, leaving the caches unchanged
 - `clearForkCache(): void` - Clear only fork cache
 
 **Lifecycle**:

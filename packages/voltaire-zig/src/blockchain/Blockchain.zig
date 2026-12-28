@@ -366,7 +366,7 @@ pub const Blockchain = struct {
         tip_hash: Hash.Hash,
         out: *[256]Hash.Hash,
     ) RecentBlockHashesError![]const Hash.Hash {
-        const tip_block = self.getBlockLocal(tip_hash) orelse return error.MissingTipBlock;
+        const tip_block = self.block_store.getBlockPtr(tip_hash) orelse return error.MissingTipBlock;
         const expected_len: usize = if (tip_block.header.number >= 255)
             256
         else
@@ -386,7 +386,7 @@ pub const Blockchain = struct {
 
             const expected_parent_number = cursor_block.header.number - 1;
             cursor_hash = cursor_block.header.parent_hash;
-            cursor_block = self.getBlockLocal(cursor_hash) orelse return error.MissingAncestorBlock;
+            cursor_block = self.block_store.getBlockPtr(cursor_hash) orelse return error.MissingAncestorBlock;
             if (cursor_block.header.number != expected_parent_number) return error.MalformedAncestorBlock;
         }
 
@@ -642,7 +642,7 @@ test "Blockchain - read flow with fork cache" {
         try std.testing.expect(false);
         return;
     };
-    const hash_hex = "0x" ++ (@as(*const [(32) * 2]u8, @ptrCast(&@as([32][2]u8, @splat("11".*)))));
+    const hash_hex = "0x" ++ (&@as([64]u8, @splat('1')));
     const response = try std.fmt.allocPrint(allocator, "{{\"hash\":\"{s}\",\"number\":\"0x0\"}}", .{hash_hex});
     defer allocator.free(response);
     try fork_cache.continueRequest(request.id, response);

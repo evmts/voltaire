@@ -163,7 +163,7 @@ fn deinitJsonValue(allocator: std.mem.Allocator, value: *std.json.Value) void {
                 allocator.free(entry.key_ptr.*);
                 deinitJsonValue(allocator, entry.value_ptr);
             }
-            obj.deinit();
+            obj.deinit(allocator);
         },
         else => {},
     }

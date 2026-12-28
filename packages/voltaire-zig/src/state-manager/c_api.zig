@@ -715,13 +715,17 @@ export fn state_manager_revert_to_snapshot(
 // Cache Management
 // ============================================================================
 
-/// Clear all caches (normal + fork)
-export fn state_manager_clear_caches(handle: ?StateManagerHandle) callconv(.c) void {
+/// Clear all caches (normal + fork).
+/// Returns STATE_MANAGER_ERROR_OUT_OF_MEMORY, with every cache unchanged, when
+/// an open checkpoint needs undo space that cannot be allocated.
+export fn state_manager_clear_caches(handle: ?StateManagerHandle) callconv(.c) c_int {
     if (handle == null) {
-        return;
+        return STATE_MANAGER_ERROR_INVALID_INPUT;
     }
     const manager: *StateManager = @ptrCast(@alignCast(handle.?));
-    manager.clearCaches();
+    manager.clearCaches() catch return STATE_MANAGER_ERROR_OUT_OF_MEMORY;
+
+    return STATE_MANAGER_SUCCESS;
 }
 
 /// Clear only fork cache
@@ -740,6 +744,21 @@ test "state-manager C API - repeated mock_data_load does not leak" {
     try std.testing.expectEqual(@as(u64, 2), recorded_mock_data.?.fork_block_number);
     mock_data_clear();
     try std.testing.expectEqual(@as(usize, 0), gpa_instance.detectLeaks());
+}
+
+test "state-manager C API - clear_caches reports a status and clears under a checkpoint" {
+    const handle = state_manager_create() orelse return error.OutOfMemory;
+    defer state_manager_destroy(handle);
+    const address = "0x1111111111111111111111111111111111111111";
+    try std.testing.expectEqual(STATE_MANAGER_SUCCESS, state_manager_set_nonce(handle, address, 7));
+    try std.testing.expectEqual(STATE_MANAGER_SUCCESS, state_manager_checkpoint(handle));
+    try std.testing.expectEqual(STATE_MANAGER_SUCCESS, state_manager_clear_caches(handle));
+    var nonce: u64 = 99;
+    try std.testing.expectEqual(STATE_MANAGER_SUCCESS, state_manager_get_nonce_sync(handle, address, &nonce));
+    try std.testing.expectEqual(@as(u64, 0), nonce);
+    state_manager_revert(handle);
+    try std.testing.expectEqual(STATE_MANAGER_SUCCESS, state_manager_get_nonce_sync(handle, address, &nonce));
+    try std.testing.expectEqual(@as(u64, 7), nonce);
 }
 
 test "state-manager C API - NULL arguments are rejected, not dereferenced" {

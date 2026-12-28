@@ -275,6 +275,7 @@ pub const Ens = @import("Ens/ens.zig");
 // Protocol
 pub const Hardfork = @import("Hardfork/hardfork.zig").Hardfork;
 pub const ForkTransition = @import("Hardfork/hardfork.zig").ForkTransition;
+pub const Dao = @import("Hardfork/Dao.zig");
 pub const Eips = @import("Hardfork/Eips.zig").Eips;
 pub const EipOverride = @import("Hardfork/Eips.zig").EipOverride;
 
@@ -367,6 +368,7 @@ test {
     _ = @import("Opcode/opcode_info.zig");
     _ = @import("Opcode/opcode_synthetic.zig");
     _ = @import("Hardfork/hardfork.zig");
+    _ = @import("Hardfork/Dao.zig");
     _ = @import("Hardfork/Eips.zig");
     _ = FeeOracle;
     _ = @import("FeeMarket/fee_market.zig");

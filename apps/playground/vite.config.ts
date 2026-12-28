@@ -229,60 +229,6 @@ function modernMonacoPlugin(): Plugin {
 					return;
 				}
 
-				// Serve voltaire .d.ts files for Monaco LSP from tsup build
-				if (req.url === "/voltaire.d.ts") {
-					const dtsPath = resolve(__dirname, "../../packages/voltaire-ts/dist/index.d.ts");
-					try {
-						const content = readFileSync(dtsPath, "utf-8");
-						res.setHeader("Content-Type", "application/typescript");
-						res.setHeader("Access-Control-Allow-Origin", "*");
-						res.end(content);
-						return;
-					} catch {
-						// Fallback stub
-						res.setHeader("Content-Type", "application/typescript");
-						res.end(
-							`export * from "./primitives/index.js"; export * from "./crypto/index.js";`,
-						);
-						return;
-					}
-				}
-
-				if (req.url === "/voltaire/wasm.d.ts") {
-					const dtsPath = resolve(__dirname, "../../packages/voltaire-ts/dist/wasm/index.d.ts");
-					try {
-						const content = readFileSync(dtsPath, "utf-8");
-						res.setHeader("Content-Type", "application/typescript");
-						res.setHeader("Access-Control-Allow-Origin", "*");
-						res.end(content);
-						return;
-					} catch {
-						// Fallback stub
-						res.setHeader("Content-Type", "application/typescript");
-						res.end("export function keccak256(data: Uint8Array): Uint8Array;");
-						return;
-					}
-				}
-
-				// Serve dist .d.ts chunk files for Monaco type resolution
-				// Monaco resolves imports like './index-CN1rqy49.js' from voltaire.d.ts
-				// We need to map these .js requests to the actual .d.ts files
-				if (req.url?.endsWith(".js") || req.url?.endsWith(".d.ts")) {
-					const fileName = req.url.replace(/^\//, "").replace(/\.js$/, ".d.ts");
-					const dtsPath = resolve(__dirname, "../../packages/voltaire-ts/dist", fileName);
-					if (existsSync(dtsPath)) {
-						try {
-							const content = readFileSync(dtsPath, "utf-8");
-							res.setHeader("Content-Type", "application/typescript");
-							res.setHeader("Access-Control-Allow-Origin", "*");
-							res.end(content);
-							return;
-						} catch {
-							// Fall through to next handler
-						}
-					}
-				}
-
 				// Transform worker files to rewrite bare typescript import
 				if (
 					req.url?.includes("modern-monaco") &&

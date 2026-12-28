@@ -507,7 +507,7 @@ export const bunFfiSymbols = {
 	},
 	state_manager_clear_caches: {
 		args: ["ptr"],
-		returns: "void",
+		returns: "i32",
 	},
 	state_manager_clear_fork_cache: {
 		args: ["ptr"],

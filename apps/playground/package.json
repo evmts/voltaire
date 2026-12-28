@@ -4,9 +4,10 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "build:docs": "vite build --base=/playground/",
+    "build:editor-types": "node editor-types.mjs",
+    "dev": "pnpm run build:editor-types && vite",
+    "build": "pnpm run build:editor-types && vite build",
+    "build:docs": "pnpm run build:editor-types && vite build --base=/playground/",
     "typecheck": "echo 'Playground typecheck skipped - examples use loose types for documentation'",
     "preview": "vite preview",
     "test:run": "vitest run"
