@@ -147,42 +147,4 @@ describe("Constant-time operations", () => {
 			expect(Secp256k1.isValidPrivateKey(maxKey)).toBe(false);
 		});
 	});
-
-	describe("constant-time implementation notes", () => {
-		it("documents that true timing attack tests require specialized tools", () => {
-			// This test documents that the above tests are NOT rigorous timing attack tests
-			// True constant-time verification requires:
-			// 1. Statistical timing analysis over many iterations
-			// 2. Controlled environment (no JS JIT, no OS scheduling)
-			// 3. Hardware-level timing measurements
-			// 4. Analysis of assembly/bytecode output
-
-			// These tests verify:
-			// - Operations don't crash or throw on various inputs
-			// - Basic functional correctness
-			// - Implementation patterns that should be constant-time (bitwise ops, no early returns)
-
-			// For production security audits, use tools like:
-			// - dudect (constant-time testing)
-			// - ctgrind (Valgrind plugin for constant-time verification)
-			// - Manual audit of generated assembly
-
-			expect(true).toBe(true);
-		});
-
-		it("verifies operations use constant-time patterns by design", () => {
-			// The Zig implementations use:
-			// - Direct integer comparisons (constant-time for fixed-size integers)
-			// - Bitwise operations (constant-time)
-			// - No conditional branches based on secret data
-			// - No early returns based on comparison results
-
-			// TypeScript wrapper tests verify:
-			// - Consistent behavior across valid/invalid inputs
-			// - No exceptions thrown based on input values
-			// - All code paths execute to completion
-
-			expect(true).toBe(true);
-		});
-	});
 });
