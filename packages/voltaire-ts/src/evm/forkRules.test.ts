@@ -284,6 +284,75 @@ describe("calls and creations", () => {
 		expect(attempt(Hardfork.SHANGHAI, 49153n)).toEqual({ type: "OutOfGas" });
 	});
 
+	it("makes a created contract warm", () => {
+		const { host } = makeHost();
+		const created = 0x5555n;
+		host.create = () => ({
+			success: true,
+			address: Address.fromNumber(created),
+			gasUsed: 0n,
+			output: new Uint8Array(0),
+			logs: [],
+			gasRefund: 0n,
+		});
+		const frame = frameOn(Hardfork.BERLIN);
+		frame.stack.push(0n, 0n, 0n);
+		expect(create(frame, host)).toBeNull();
+		const before = frame.gasRemaining;
+		frame.stack.push(...callStack(created).toReversed());
+		expect(call(frame, host)).toBeNull();
+		expect(before - frame.gasRemaining).toBe(100n);
+	});
+
+	it("leaves accounts cold when the opcode runs out of gas", () => {
+		const { host } = makeHost();
+		const attempt = (handler: Handler, stack: bigint[], gas: bigint) => {
+			const frame = from({ address, gas, hardfork: Hardfork.PRAGUE });
+			frame.stack.push(...stack.toReversed());
+			expect(handler(frame, host)).toEqual({ type: "OutOfGas" });
+			return frame.accessedAddresses?.size ?? 0;
+		};
+		expect(attempt(call, callStack(delegator), 5199n)).toBe(0);
+		expect(attempt(selfdestruct, [contract], 7599n)).toBe(0);
+	});
+
+	it("charges a delegate that is its own target as warm", () => {
+		const { host } = makeHost();
+		const self = Address.fromNumber(0x6666n);
+		host.setCode(self, new Uint8Array([0xef, 0x01, 0x00, ...self]));
+		const frame = frameOn(Hardfork.PRAGUE);
+		frame.stack.push(...callStack(0x6666n).toReversed());
+		expect(call(frame, host)).toBeNull();
+		expect(GAS - frame.gasRemaining).toBe(2700n);
+	});
+
+	it("SELFDESTRUCT costs 5000 to a warm account or an empty one with nothing to send", () => {
+		const { host } = makeHost();
+		const run = (
+			to: bigint,
+			change?: (frame: ReturnType<typeof frameOn>) => void,
+		) => {
+			const frame = frameOn(Hardfork.OSAKA);
+			change?.(frame);
+			frame.stack.push(to);
+			const error = selfdestruct(frame, host);
+			return { error, cost: GAS - frame.gasRemaining };
+		};
+		const warm = (frame: ReturnType<typeof frameOn>) => {
+			frame.accessedAddresses = new Set([
+				Address.toHex(Address.fromNumber(contract)),
+			]);
+		};
+		expect(run(contract, warm)).toEqual({ error: null, cost: 5000n });
+		host.setBalance(address, 0n);
+		expect(run(absent)).toEqual({ error: null, cost: 7600n });
+		expect(
+			run(contract, (frame) => {
+				frame.isStatic = true;
+			}).error,
+		).toEqual({ type: "WriteProtection" });
+	});
+
 	it.each([
 		[Hardfork.HOMESTEAD, 0n, 0n, 24000n],
 		[Hardfork.TANGERINE_WHISTLE, 5000n, 30000n, 24000n],

@@ -120,8 +120,9 @@ function forwardGas(frame, requested, gasCost) {
  * Charges a call and returns the gas it forwards, or `null` when out of gas.
  *
  * From Berlin, the target counts as cold unless `frame.accessedAddresses` has
- * it. Whoever starts the transaction must add the sender, the recipient and
- * the precompiles to that set.
+ * it, as a lowercase `0x` string. Whoever starts the transaction must add the
+ * sender, the recipient and the precompiles. A host that runs child frames
+ * must share the set with them, and undo their additions when they fail.
  *
  * @param {Frame} frame
  * @param {Host | undefined} host
@@ -201,7 +202,7 @@ export function selfdestructCost(frame, host, beneficiary) {
 		const access = gasCostAccessAddress(frame, beneficiary);
 		if (access > 100n) gasCost += access;
 	}
-	const balance = host?.getBalance?.(frame.address) ?? frame.selfBalance ?? 0n;
+	const balance = host?.getBalance?.(frame.address) ?? 0n;
 	if (paysForNewAccount(frame, host, beneficiary, balance)) {
 		gasCost += CallNewAccount;
 	}

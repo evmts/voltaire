@@ -1,3 +1,4 @@
+import { markAddressWarm } from "../context/gasCostAccessAddress.js";
 import { memoryExpansionCost as frameMemoryExpansionCost } from "../Frame/memoryExpansionCost.js";
 import { chargeCall, createCost, createGasLimit } from "./callGas.js";
 
@@ -391,6 +392,8 @@ function finishCreateResult(frame, result, maxGas) {
 		}
 	}
 
+	// EIP-2929: the new address is warm for the rest of the transaction
+	if (result.address) markAddressWarm(frame, result.address);
 	const created =
 		result.success && result.address ? addressToBigint(result.address) : 0n;
 	const pushErr = pushStack(frame, created);
