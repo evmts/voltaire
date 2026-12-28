@@ -12,14 +12,18 @@ const textEncoder = new TextEncoder();
 /**
  * Factory: Create checksummed address from any input
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param {Object} deps - Crypto dependencies
  * @param {(data: Uint8Array) => Uint8Array} deps.keccak256 - Keccak256 hash function
  * @returns {(value: number | bigint | string | Uint8Array) => Checksummed} Function that converts to checksummed address
+ * @throws {InvalidValueError} If the returned function receives a negative number, a non-integer number, or an unsupported type
+ * @throws {InvalidHexFormatError} If the returned function receives a string that is not a 0x-prefixed 20-byte hex string
+ * @throws {InvalidAddressLengthError} If the returned function receives bytes whose length is not 20
  *
  * @example
  * ```typescript
- * import { From } from '@tevm/voltaire/Address/ChecksumAddress'
- * import { hash as keccak256 } from '@tevm/voltaire/crypto/Keccak256'
+ * import { From } from '@tevm/voltaire/Address/functional'
+ * import { hash as keccak256 } from '@tevm/voltaire/Keccak256'
  *
  * const from = From({ keccak256 })
  * const checksummed = from("0x742d35cc6634c0532925a3b844bc9e7595f251e3")
@@ -56,17 +60,19 @@ export function From({ keccak256 }) {
 /**
  * Factory: Check if string has valid EIP-55 checksum
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param {Object} deps - Crypto dependencies
  * @param {(data: Uint8Array) => Uint8Array} deps.keccak256 - Keccak256 hash function
  * @returns {(str: string) => boolean} Function that validates EIP-55 checksum
+ * @throws {never}
  *
  * @example
  * ```typescript
- * import { IsValid } from '@tevm/voltaire/Address/ChecksumAddress'
- * import { hash as keccak256 } from '@tevm/voltaire/crypto/Keccak256'
+ * import { IsValid } from '@tevm/voltaire/Address/functional'
+ * import { hash as keccak256 } from '@tevm/voltaire/Keccak256'
  *
  * const isValid = IsValid({ keccak256 })
- * if (isValid("0x742d35Cc6634C0532925a3b844Bc9e7595f251e3")) {
+ * if (isValid("0x742d35Cc6634c0532925a3b844bc9e7595F251E3")) {
  *   console.log("Valid checksum")
  * }
  * ```

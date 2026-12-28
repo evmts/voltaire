@@ -1,8 +1,15 @@
 /**
  * Convert hex character to numeric value
  * @internal
+ * @see https://voltaire.tevm.sh/primitives/hex for Hex documentation
  * @param {string | undefined} c - Hex character
  * @returns {number | null} Numeric value or null if invalid
+ * @throws {never}
+ * @example
+ * ```javascript
+ * hexCharToValue("f"); // 15
+ * hexCharToValue("g"); // null
+ * ```
  */
 export function hexCharToValue(c) {
 	if (!c) return null;

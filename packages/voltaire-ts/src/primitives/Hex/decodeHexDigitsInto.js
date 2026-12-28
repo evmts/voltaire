@@ -8,10 +8,12 @@ import { HEX_NIBBLE_TABLE } from "./hexLookup.js";
  * and must be discarded. Callers own length validation and error reporting.
  *
  * @internal
+ * @see https://voltaire.tevm.sh/primitives/hex for Hex documentation
  * @param {string} str - Source string
  * @param {number} offset - Index of the first hex digit in `str`
  * @param {Uint8Array} out - Destination; decodes exactly `out.length` bytes
  * @returns {number} -1 on success, else the relative index of the first invalid character
+ * @throws {never}
  * @example
  * ```javascript
  * const out = new Uint8Array(2);

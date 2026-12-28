@@ -3,8 +3,9 @@ import { InvalidAlgorithmError } from "./errors.js";
 /**
  * Get v (recovery ID) from secp256k1 signature
  *
+ * @see https://voltaire.tevm.sh/primitives/signature for Signature documentation
  * @param {import('./SignatureType.js').SignatureType} signature - Signature
- * @returns {number | undefined} Recovery ID (27 or 28) or undefined
+ * @returns {number | undefined} The stored v (27 or 28, yParity 0 or 1, or an EIP-155 value), or undefined if not set
  * @throws {InvalidAlgorithmError} If signature is not secp256k1
  *
  * @example

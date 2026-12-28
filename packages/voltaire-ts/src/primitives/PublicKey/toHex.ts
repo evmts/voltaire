@@ -4,8 +4,10 @@ import type { PublicKeyType } from "./PublicKeyType.js";
 /**
  * Convert PublicKey to hex string
  *
+ * @see https://voltaire.tevm.sh/primitives/public-key for PublicKey documentation
  * @param this - Public key
  * @returns Hex string
+ * @throws {never}
  *
  * @example
  * ```typescript

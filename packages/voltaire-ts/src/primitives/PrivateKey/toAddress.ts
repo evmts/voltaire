@@ -6,8 +6,10 @@ import { toPublicKey } from "./toPublicKey.js";
 /**
  * Derive Ethereum address from private key
  *
+ * @see https://voltaire.tevm.sh/primitives/private-key for PrivateKey documentation
  * @param this - Private key
  * @returns Ethereum address (20 bytes)
+ * @throws {Error} If the private key is not 32 bytes or is out of range [1, n-1]
  *
  * @example
  * ```typescript

@@ -2,10 +2,23 @@ import { MAGIC_BYTE } from "./constants.js";
 
 /**
  * Factory: Calculate signing hash for authorization
+ *
+ * The hash is keccak256(0x05 || rlp([chainId, address, nonce])).
+ *
+ * @see https://voltaire.tevm.sh/primitives/authorization for Authorization documentation
  * @param {Object} deps - Crypto dependencies
  * @param {(data: Uint8Array) => Uint8Array} deps.keccak256 - Keccak256 hash function
  * @param {(data: Array<Uint8Array>) => Uint8Array} deps.rlpEncode - RLP encode function
  * @returns {(unsigned: {chainId: bigint, address: import("../Address/AddressType.js").AddressType, nonce: bigint}) => import("../Hash/HashType.js").HashType} Function that hashes unsigned authorization
+ * @throws {Error} The returned function throws if a crypto dependency throws. It passes the error through unchanged
+ * @example
+ * ```javascript
+ * import { Hash } from './primitives/Authorization/index.js';
+ * import { encode as rlpEncode } from './primitives/Rlp/encode.js';
+ * import { hash as keccak256 } from './crypto/Keccak256/hash.js';
+ * const hash = Hash({ keccak256, rlpEncode });
+ * const signingHash = hash({ chainId: 1n, address, nonce: 0n });
+ * ```
  */
 export function Hash({ keccak256, rlpEncode }) {
 	return function hash(unsigned) {

@@ -3,8 +3,10 @@ import { from as uppercaseFrom } from "./UppercaseAddress.js";
 /**
  * Convert Address to uppercase hex string
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param {import('./AddressType.js').AddressType} address - Address to convert
  * @returns {import('./UppercaseAddress.js').Uppercase} Uppercase hex string
+ * @throws {never}
  *
  * @example
  * ```typescript

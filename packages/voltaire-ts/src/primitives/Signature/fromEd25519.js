@@ -4,6 +4,7 @@ import { InvalidSignatureLengthError } from "./errors.js";
 /**
  * Create Signature from Ed25519 signature
  *
+ * @see https://voltaire.tevm.sh/primitives/signature for Signature documentation
  * @param {Uint8Array} signature - Ed25519 signature (64 bytes)
  * @returns {import('./SignatureType.js').SignatureType} Signature
  * @throws {InvalidSignatureLengthError} If signature is not 64 bytes
