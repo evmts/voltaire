@@ -21,14 +21,14 @@ export function handle(frame) {
 	const gasErr = consumeGas(frame, FastestStep);
 	if (gasErr) return gasErr;
 
-	// Pop operands (b is top, a is second)
-	const bResult = popStack(frame);
-	if (bResult.error) return bResult.error;
-	const b = bResult.value;
-
+	// Pop operands (a is top, b is second)
 	const aResult = popStack(frame);
 	if (aResult.error) return aResult.error;
 	const a = aResult.value;
+
+	const bResult = popStack(frame);
+	if (bResult.error) return bResult.error;
+	const b = bResult.value;
 
 	// Convert to signed and compare
 	const aSigned = toSigned256(a);

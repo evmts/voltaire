@@ -67,7 +67,7 @@ describe("POP (0x50)", () => {
 	});
 
 	it("returns OutOfGas when insufficient gas", () => {
-		const frame = createFrame([1n], new Uint8Array(), 0, 2n);
+		const frame = createFrame([1n], new Uint8Array(), 0, 1n);
 		const err = handler_0x50_POP(frame);
 
 		expect(err).toEqual({ type: "OutOfGas" });
@@ -75,12 +75,12 @@ describe("POP (0x50)", () => {
 		expect(frame.pc).toBe(0);
 	});
 
-	it("consumes correct gas amount (3)", () => {
+	it("consumes correct gas amount (2)", () => {
 		const frame = createFrame([1n], new Uint8Array(), 0, 100n);
 		const err = handler_0x50_POP(frame);
 
 		expect(err).toBeNull();
-		expect(frame.gasRemaining).toBe(97n);
+		expect(frame.gasRemaining).toBe(98n);
 	});
 });
 

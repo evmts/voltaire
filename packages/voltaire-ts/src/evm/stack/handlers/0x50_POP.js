@@ -1,4 +1,4 @@
-import { FastestStep } from "../../../primitives/GasConstants/constants.js";
+import { QuickStep } from "../../../primitives/GasConstants/constants.js";
 import { consumeGas } from "../../Frame/consumeGas.js";
 import { popStack } from "../../Frame/popStack.js";
 
@@ -9,7 +9,7 @@ import { popStack } from "../../Frame/popStack.js";
  * @returns {import("../../Frame/FrameType.js").EvmError | null} Error if operation fails
  */
 export function handler_0x50_POP(frame) {
-	const gasErr = consumeGas(frame, FastestStep);
+	const gasErr = consumeGas(frame, QuickStep);
 	if (gasErr) return gasErr;
 
 	const { error } = popStack(frame);
