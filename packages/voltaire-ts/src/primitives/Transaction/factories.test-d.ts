@@ -13,6 +13,7 @@ import * as Transaction from "./Transaction.js";
 
 // The factories are JavaScript. If their JSDoc stops applying, the input decays
 // to `any`, accepts everything, and each `@ts-expect-error` below is unused.
+// Vitest also runs this file, so nothing here may call a factory.
 describe("transaction factories keep their input and result types", () => {
 	it("Legacy", () => {
 		const create = Transaction.Legacy.TransactionLegacy;
@@ -20,7 +21,7 @@ describe("transaction factories keep their input and result types", () => {
 			create(tx);
 		expectTypeOf(build).returns.toEqualTypeOf<TransactionLegacyType>();
 		// @ts-expect-error A transaction needs its fields.
-		create({});
+		const _incomplete = () => create({});
 	});
 
 	it("EIP-1559", () => {
@@ -29,7 +30,7 @@ describe("transaction factories keep their input and result types", () => {
 			create(tx);
 		expectTypeOf(build).returns.toEqualTypeOf<TransactionEIP1559Type>();
 		// @ts-expect-error A transaction needs its fields.
-		create({});
+		const _incomplete = () => create({});
 	});
 
 	it("EIP-2930", () => {
@@ -38,7 +39,7 @@ describe("transaction factories keep their input and result types", () => {
 			create(tx);
 		expectTypeOf(build).returns.toEqualTypeOf<TransactionEIP2930Type>();
 		// @ts-expect-error A transaction needs its fields.
-		create({});
+		const _incomplete = () => create({});
 	});
 
 	it("EIP-4844", () => {
@@ -47,11 +48,11 @@ describe("transaction factories keep their input and result types", () => {
 			create(tx);
 		expectTypeOf(build).returns.toEqualTypeOf<TransactionEIP4844Type>();
 		// @ts-expect-error A transaction needs its fields.
-		create({});
+		const _incomplete = () => create({});
 		const parse = (bytes: Uint8Array) => create.deserialize(bytes);
 		expectTypeOf(parse).returns.toEqualTypeOf<TransactionEIP4844Type>();
 		// @ts-expect-error Serialized transactions are bytes.
-		create.deserialize("0x03");
+		const _hex = () => create.deserialize("0x03");
 	});
 
 	it("EIP-7702", () => {
@@ -60,6 +61,6 @@ describe("transaction factories keep their input and result types", () => {
 			create(tx);
 		expectTypeOf(build).returns.toEqualTypeOf<TransactionEIP7702Type>();
 		// @ts-expect-error A transaction needs its fields.
-		create({});
+		const _incomplete = () => create({});
 	});
 });

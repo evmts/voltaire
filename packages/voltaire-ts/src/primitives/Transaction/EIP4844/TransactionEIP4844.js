@@ -52,9 +52,11 @@ export {
 /**
  * Factory function for creating EIP-4844 Transaction instances
  *
- * @param {Parameters<TransactionEIP4844Constructor>[0]} tx
+ * @type {TransactionEIP4844Constructor}
  */
-export function TransactionEIP4844(tx) {
+export function TransactionEIP4844(
+	/** @type {Parameters<TransactionEIP4844Constructor>[0]} */ tx,
+) {
 	// Validate maxPriorityFeePerGas <= maxFeePerGas
 	if (tx.maxPriorityFeePerGas > tx.maxFeePerGas) {
 		throw new InvalidRangeError(

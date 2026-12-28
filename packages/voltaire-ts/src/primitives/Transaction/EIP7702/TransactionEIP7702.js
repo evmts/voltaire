@@ -50,9 +50,11 @@ export {
 /**
  * Factory function for creating EIP-7702 Transaction instances
  *
- * @param {Parameters<TransactionEIP7702Constructor>[0]} tx
+ * @type {TransactionEIP7702Constructor}
  */
-export function TransactionEIP7702(tx) {
+export function TransactionEIP7702(
+	/** @type {Parameters<TransactionEIP7702Constructor>[0]} */ tx,
+) {
 	// Validate maxPriorityFeePerGas <= maxFeePerGas
 	if (tx.maxPriorityFeePerGas > tx.maxFeePerGas) {
 		throw new InvalidRangeError(
