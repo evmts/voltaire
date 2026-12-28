@@ -29,13 +29,13 @@ import { type ProviderEvent, type ProviderEventMap, type RequestArguments } from
  * `eth_estimateGas` and `eth_createAccessList` at the fork block and receives
  * local writes as state overrides, which it has to support. `eth_getProof`,
  * `eth_simulateV1` and `debug_traceCall` do not see local writes.
- * `eth_sendTransaction` and `eth_sendRawTransaction` are not supported.
  *
  * The chain ends at the fork block. Reads at a later block fail with
  * "Block not found", and lookups of later blocks or transactions return null.
- * Subscriptions, block filters and other `debug_*` and `trace_*` methods are
- * rejected because upstream would answer them from the live chain. Fee
- * suggestions such as `eth_gasPrice` and node status still describe upstream.
+ * Fee suggestions such as `eth_gasPrice` and node status describe upstream.
+ * Every other method is rejected with code 4200, because upstream would answer
+ * it from the live chain. That covers transactions, signing, subscriptions,
+ * block filters and all `trace_*` methods.
  *
  * @example
  * ```typescript
@@ -94,10 +94,10 @@ export declare class ForkProvider implements Provider {
     /** Check for a block number, as a hex quantity, after the fork point. */
     private isAfterFork;
     private blockNotFound;
-    /**
-     * Locate a block parameter: a tag, number, hash or EIP-1898 identifier.
-     * Malformed values count as history, so that upstream rejects them.
-     */
+    private blockError;
+    /** Reject other spellings of a block, which a lenient upstream may accept. */
+    private assertBlockTag;
+    /** Locate a block parameter: a tag, number, hash or EIP-1898 identifier. */
     private locateBlock;
     private locateBlockHash;
     /**

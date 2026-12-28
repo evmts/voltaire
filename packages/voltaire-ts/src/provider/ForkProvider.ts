@@ -58,6 +58,8 @@ const BLOCK_PARAM_INDEX: ReadonlyMap<string, number> = new Map([
 	["eth_getBlockReceipts", 0],
 	["eth_getBlockTransactionCountByNumber", 0],
 	["eth_getBlockTransactionCountByHash", 0],
+	["eth_getHeaderByNumber", 0],
+	["eth_getHeaderByHash", 0],
 	["eth_getTransactionByBlockNumberAndIndex", 0],
 	["eth_getUncleByBlockNumberAndIndex", 0],
 	["eth_getUncleByBlockHashAndIndex", 0],
@@ -85,6 +87,21 @@ const TRANSACTION_DETAILS: ReadonlySet<string> = new Set([
 	"eth_getRawTransactionByHash",
 	"debug_getRawTransaction",
 	"debug_traceTransaction",
+]);
+
+/** Upstream answers that do not depend on a block of the live chain. */
+const FORWARDED_METHODS: ReadonlySet<string> = new Set([
+	"eth_gasPrice",
+	"eth_maxPriorityFeePerGas",
+	"eth_blobBaseFee",
+	"eth_protocolVersion",
+	"net_listening",
+	"net_peerCount",
+	"web3_sha3",
+	// These name a filter that `eth_newFilter` limited to the fork.
+	"eth_getFilterChanges",
+	"eth_getFilterLogs",
+	"eth_uninstallFilter",
 ]);
 
 /** Upstream execution that takes state overrides as its third parameter. */
@@ -170,13 +187,13 @@ function mergeStateOverrides(
  * `eth_estimateGas` and `eth_createAccessList` at the fork block and receives
  * local writes as state overrides, which it has to support. `eth_getProof`,
  * `eth_simulateV1` and `debug_traceCall` do not see local writes.
- * `eth_sendTransaction` and `eth_sendRawTransaction` are not supported.
  *
  * The chain ends at the fork block. Reads at a later block fail with
  * "Block not found", and lookups of later blocks or transactions return null.
- * Subscriptions, block filters and other `debug_*` and `trace_*` methods are
- * rejected because upstream would answer them from the live chain. Fee
- * suggestions such as `eth_gasPrice` and node status still describe upstream.
+ * Fee suggestions such as `eth_gasPrice` and node status describe upstream.
+ * Every other method is rejected with code 4200, because upstream would answer
+ * it from the live chain. That covers transactions, signing, subscriptions,
+ * block filters and all `trace_*` methods.
  *
  * @example
  * ```typescript
@@ -458,37 +475,7 @@ export class ForkProvider implements Provider {
 			case "evm_revert":
 				return this.handleAnvilRpc(method, p);
 
-			case "eth_sendTransaction":
-			case "eth_sendRawTransaction":
-				throw new ProviderRpcError(
-					ProviderRpcErrorCode.UnsupportedMethod,
-					`${method} not supported in ForkProvider`,
-				);
-
-			case "eth_newBlockFilter":
-			case "eth_newPendingTransactionFilter":
-			case "eth_subscribe":
-				throw new ProviderRpcError(
-					ProviderRpcErrorCode.UnsupportedMethod,
-					`${method} would follow the live chain instead of the fork`,
-				);
-
-			case "eth_sign":
-			case "eth_signTransaction":
-			case "eth_signTypedData":
-			case "eth_signTypedData_v4":
-				throw new ProviderRpcError(
-					ProviderRpcErrorCode.UnsupportedMethod,
-					"Signing not supported in ForkProvider",
-				);
-
 			default:
-				if (method.startsWith("engine_")) {
-					throw new ProviderRpcError(
-						ProviderRpcErrorCode.UnsupportedMethod,
-						"Engine API not supported",
-					);
-				}
 				return this.requestUpstream(args, p);
 		}
 	}
@@ -503,31 +490,36 @@ export class ForkProvider implements Provider {
 	}
 
 	private blockNotFound(tag: unknown): ProviderRpcError {
+		return this.blockError("Block not found", tag);
+	}
+
+	private blockError(problem: string, tag: unknown): ProviderRpcError {
 		const block = typeof tag === "string" ? tag : JSON.stringify(tag);
 		return new ProviderRpcError(
 			JsonRpcErrorCode.INVALID_INPUT,
-			`Block not found: ${block}`,
+			`${problem}: ${block}`,
 		);
 	}
 
-	/**
-	 * Locate a block parameter: a tag, number, hash or EIP-1898 identifier.
-	 * Malformed values count as history, so that upstream rejects them.
-	 */
+	/** Reject other spellings of a block, which a lenient upstream may accept. */
+	private assertBlockTag(tag: unknown): asserts tag is string {
+		if (typeof tag !== "string" || !/^(earliest|0x[0-9a-f]+)$/i.test(tag)) {
+			throw this.blockError("Invalid block", tag);
+		}
+	}
+
+	/** Locate a block parameter: a tag, number, hash or EIP-1898 identifier. */
 	private async locateBlock(tag: unknown): Promise<BlockPosition> {
 		if (HEAD_TAGS.has(tag)) return "fork";
 		if (typeof tag === "object") {
 			const { blockNumber, blockHash } = tag as Record<string, unknown>;
 			return this.locateBlock(blockHash ?? blockNumber);
 		}
-		if (typeof tag !== "string") return "history";
+		this.assertBlockTag(tag);
 		if (tag.length === 66) return this.locateBlockHash(tag);
 		if (this.isAfterFork(tag)) return "missing";
-		const number = tag === "earliest" ? "0x0" : tag;
-		return /^0x[0-9a-f]+$/i.test(number) &&
-			BigInt(number) === this.forkBlockNumber
-			? "fork"
-			: "history";
+		const number = BigInt(tag === "earliest" ? 0 : tag);
+		return number === this.forkBlockNumber ? "fork" : "history";
 	}
 
 	private async locateBlockHash(hash: string): Promise<BlockPosition> {
@@ -572,16 +564,17 @@ export class ForkProvider implements Provider {
 			return this.requestTransactionDetails(args, p[0]);
 		}
 
+		if (FORWARDED_METHODS.has(method)) return this.rpcClient.request(args);
+
 		const index = BLOCK_PARAM_INDEX.get(method);
-		if (index === undefined && /^(debug|trace)_/.test(method)) {
+		if (index === undefined) {
 			throw new ProviderRpcError(
 				ProviderRpcErrorCode.UnsupportedMethod,
-				`${method} would read the live chain instead of the fork`,
+				`${method} is not supported in ForkProvider`,
 			);
 		}
-		if (index === undefined || p.length < index) {
-			return this.rpcClient.request(args);
-		}
+		// Upstream rejects the missing parameters.
+		if (p.length < index) return this.rpcClient.request(args);
 		const tag = p[index];
 		const position = await this.locateBlock(tag);
 		if (position === "missing") {
@@ -659,10 +652,13 @@ export class ForkProvider implements Provider {
 			}
 			return [];
 		}
-		const clamp = (tag: unknown) =>
-			HEAD_TAGS.has(tag) || this.isAfterFork(tag)
-				? `0x${this.forkBlockNumber.toString(16)}`
-				: tag;
+		const clamp = (tag: unknown) => {
+			if (HEAD_TAGS.has(tag) || this.isAfterFork(tag)) {
+				return `0x${this.forkBlockNumber.toString(16)}`;
+			}
+			this.assertBlockTag(tag);
+			return tag;
+		};
 		const range = {
 			fromBlock: clamp(filter.fromBlock),
 			toBlock: clamp(filter.toBlock),

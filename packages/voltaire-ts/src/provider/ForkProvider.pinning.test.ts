@@ -182,6 +182,12 @@ describe("ForkProvider block selection", () => {
 		["debug_getRawBlock", ["latest"], ["0x3e8"]],
 		["debug_getRawHeader", ["pending"], ["0x3e8"]],
 		["debug_getRawReceipts", ["latest"], ["0x3e8"]],
+		["eth_getHeaderByNumber", ["latest"], ["0x3e8"]],
+		[
+			"eth_getRawTransactionByBlockNumberAndIndex",
+			["latest", "0x0"],
+			["0x3e8", "0x0"],
+		],
 		[
 			"eth_getLogs",
 			[{ blockHash: null, fromBlock: "0x1" }],
@@ -198,6 +204,8 @@ describe("ForkProvider block selection", () => {
 		["eth_call", [{ to: ADDRESS }, "0x64"]],
 		["eth_getLogs", [{ blockHash: ZERO_HASH }]],
 		["eth_getTransactionByHash", [ZERO_HASH]],
+		["eth_gasPrice", []],
+		["eth_getFilterChanges", ["0x1"]],
 	])("forwards %s %j unchanged", async (method, params) => {
 		const { provider, calls } = setup();
 		await provider.request({ method, params });
@@ -274,6 +282,7 @@ describe("ForkProvider blocks after the fork point", () => {
 
 	it.each([
 		["eth_getBlockReceipts", ["0x3e9"]],
+		["eth_getHeaderByNumber", ["0x3e9"]],
 		["eth_getBlockTransactionCountByNumber", ["0x3e9"]],
 		["eth_getTransactionByBlockNumberAndIndex", ["0x3e9", "0x0"]],
 	])("answers null for %s %j", async (method, params) => {
@@ -298,14 +307,37 @@ describe("ForkProvider blocks after the fork point", () => {
 	});
 
 	it.each([
+		["eth_call", [{ to: ADDRESS }, 1001]],
+		["eth_call", [{ to: ADDRESS }, "1001"]],
+		["eth_getLogs", [{ fromBlock: "0x1", toBlock: 1001 }]],
+	])(
+		"rejects the block in %s %j without asking upstream",
+		async (method, params) => {
+			const { provider, calls } = setup();
+			await expect(provider.request({ method, params })).rejects.toThrow(
+				"Invalid block: 1001",
+			);
+			expect(calls).toEqual([]);
+		},
+	);
+
+	it.each([
 		["eth_newBlockFilter", []],
 		["eth_newPendingTransactionFilter", []],
 		["eth_subscribe", ["newHeads"]],
 		["eth_newFilter", [{ blockHash: ZERO_HASH }]],
 		["debug_storageRangeAt", [ZERO_HASH, 0, ADDRESS, "0x0", 1]],
+		["debug_unlisted", []],
 		["trace_block", ["latest"]],
+		["txpool_content", []],
+		["eth_unlisted", ["latest"]],
+		["eth_sendTransaction", [{ to: ADDRESS }]],
+		["eth_sendRawTransaction", ["0x"]],
+		["eth_sendRawTransactionSync", ["0x"]],
+		["personal_sendTransaction", [{ to: ADDRESS }, ""]],
+		["wallet_sendCalls", [{}]],
 	])(
-		"rejects %s %j, which would read the live chain",
+		"rejects %s %j, which would reach the live chain",
 		async (method, params) => {
 			const { provider, calls } = setup();
 			await expect(provider.request({ method, params })).rejects.toMatchObject({
@@ -377,6 +409,8 @@ describe("ForkProvider blocks after the fork point", () => {
 		["eth_getBlockTransactionCountByHash", [ZERO_HASH]],
 		["eth_getUncleCountByBlockHash", [ZERO_HASH]],
 		["eth_getUncleByBlockHashAndIndex", [ZERO_HASH, "0x0"]],
+		["eth_getHeaderByHash", [ZERO_HASH]],
+		["eth_getRawTransactionByBlockHashAndIndex", [ZERO_HASH, "0x0"]],
 	])("hides %s only after the fork", async (method, params) => {
 		const lookup = { method: "eth_getBlockByHash", params: [ZERO_HASH, false] };
 		const atHeight = (number: string) =>

@@ -29,16 +29,13 @@ class RetriableProviderError extends ProviderRpcError {
 class RateLimitedError extends RetriableProviderError {}
 
 /**
+ * Submissions, for example `eth_sendRawTransaction` and `wallet_sendCalls`.
+ *
  * After a timeout or gateway error the node may have accepted the transaction.
  * A repeat then creates another one where the node picks the nonce. For a raw
  * transaction it fails with "already known", which reads as a rejection.
  */
-const UNSAFE_TO_RESEND: ReadonlySet<string> = new Set([
-	"eth_sendTransaction",
-	"eth_sendRawTransaction",
-	"personal_sendTransaction",
-	"wallet_sendCalls",
-]);
+const UNSAFE_TO_RESEND = /_send/;
 
 /**
  * Decide whether a failed request may be sent again.
@@ -52,7 +49,7 @@ function mayResend(method: string, error: unknown): boolean {
 	) {
 		return false;
 	}
-	return !UNSAFE_TO_RESEND.has(method) || error instanceof RateLimitedError;
+	return !UNSAFE_TO_RESEND.test(method) || error instanceof RateLimitedError;
 }
 
 function isRpcError(error: unknown): error is RpcError {

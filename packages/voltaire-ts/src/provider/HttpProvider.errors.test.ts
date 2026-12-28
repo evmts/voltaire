@@ -208,6 +208,7 @@ describe("HttpProvider rate limits with a JSON-RPC error body", () => {
 	it.each([
 		"eth_sendTransaction",
 		"eth_sendRawTransaction",
+		"eth_sendRawTransactionSync",
 		"personal_sendTransaction",
 		"wallet_sendCalls",
 	])(
