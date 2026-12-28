@@ -85,6 +85,7 @@ Ethereum primitives and cryptography library for TypeScript and Zig. Multi-langu
 
 ### Transaction
 - [Transaction Overview](/primitives/transaction): Transaction encoding, signing, and serialization (EIP-1559, EIP-2930, EIP-4844)
+- [Tempo](/tempo): Tempo transactions, access keys, fee sponsorship and passkey signatures from `@tevm/voltaire/tempo`
 
 ### Uint
 - [Uint Overview](/primitives/uint): Unsigned integer primitives
