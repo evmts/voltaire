@@ -1,9 +1,12 @@
-//! Fast 62-bit Bernstein-Yang safegcd modular inversion (`modinv64_var`).
+//! Variable-time modular inversion in batches of 62 binary GCD steps.
 //!
 //! Computes `x^{-1} mod M` for any odd 254..256-bit modulus `M` and `0 < x < M`
-//! with `gcd(x, M) = 1`, using Pornin's / libsecp256k1's 62-bit signed-limb
-//! divsteps transition matrix. Intended for public blockchain inputs (EVM
-//! precompiles `ecrecover` and `bn254`).
+//! with `gcd(x, M) = 1`. The signed 62-bit limbs and transition matrices are
+//! those of libsecp256k1's safegcd. The step is not: it adds or subtracts `f`,
+//! whichever clears two or more bits of `g`, so libsecp256k1's proven bound of
+//! 12 batches does not apply. Each swap lowers `max(|f|, |g|)`, so the loop
+//! ends for every input. Use it only for public inputs, such as the EVM
+//! precompiles `ecrecover` and `bn254`.
 
 const std = @import("std");
 
@@ -69,7 +72,7 @@ inline fn isZero(a: Signed62) bool {
     return (a[0] | a[1] | a[2] | a[3] | a[4]) == 0;
 }
 
-/// Variable-time 62-step Bernstein-Yang divsteps on the low 64 bits of (f, g).
+/// 62 variable-time plus-minus GCD steps on the low 64 bits of (f, g).
 /// Returns updated `eta` and unimodular transition matrix `t` such that:
 ///   (f', g') = 2^{-62} * t * (f, g)
 /// with |u| + |v| <= 2^62 and |q| + |r| <= 2^62.

@@ -299,7 +299,7 @@ fn computeStdPointFromX(x: u256, recoveryId: u8) !Secp256k1 {
 
 /// Fast 4x64-bit Solinas prime field for secp256k1: p = 2^256 - 2^32 - 977.
 /// Uses 16+4=20 64x64 muls for mul and 10+4=14 64x64 muls for sq, with
-/// 62-bit Bernstein-Yang safegcd inversion and batch-normalized affine GLV tables.
+/// batched 62-bit GCD inversion and batch-normalized affine GLV tables.
 const Fe = struct {
     v: u256,
 
@@ -602,7 +602,7 @@ const JacPt = struct {
     }
 };
 
-/// Fast variable-time modular inverse a^{-1} mod SECP256K1_N via 62-bit safegcd.
+/// Fast variable-time modular inverse a^{-1} mod SECP256K1_N via `modinv64`.
 fn invertScalarN(a_in: u256) u256 {
     return modinv64.invertModVar(SECP_N_INFO, a_in);
 }
@@ -616,7 +616,7 @@ inline fn feSqn(a: Fe, comptime n: usize) Fe {
     return r;
 }
 
-/// Fast secp256k1 field inversion via 62-bit Bernstein-Yang safegcd (~1.1 us vs ~6.5 us Fermat).
+/// Fast secp256k1 field inversion via `modinv64` (~1.1 us vs ~6.5 us Fermat).
 fn feInvertFast(a: Fe) Fe {
     return Fe.fromReduced(modinv64.invertModVar(SECP_P_INFO, a.toU256()));
 }
@@ -736,7 +736,7 @@ fn mulDoubleBaseGlvPublic(p_aff: AffPt, u2_le: [32]u8, u1_le: [32]u8) !?AffPt {
     if (max_len == 0) return null;
 
     // Precompute batch-normalized AFFINE odd multiples of P and phi(P) = (beta * X, Y)
-    // using 1 safegcd inverse so 100% of GLV loop additions use 7M+4S addMixed!
+    // using 1 inversion so 100% of GLV loop additions use 7M+4S addMixed!
     var p_tbl: [WNAF_R_COUNT]AffPt = undefined;
     var pp_tbl: [WNAF_R_COUNT]AffPt = undefined;
     p_tbl[0] = p_aff;
@@ -750,7 +750,7 @@ fn mulDoubleBaseGlvPublic(p_aff: AffPt, u2_le: [32]u8, u1_le: [32]u8) !?AffPt {
             jac_pts[idx] = jac_pts[idx - 1].addJac(p2_jac);
         }
 
-        // Montgomery batch inversion on jac_pts[1..WNAF_R_COUNT] (1 safegcd inv!)
+        // Montgomery batch inversion on jac_pts[1..WNAF_R_COUNT] (1 inversion)
         var prods: [WNAF_R_COUNT]Fe = undefined;
         prods[0] = Fe.one;
         for (1..WNAF_R_COUNT) |idx| {
