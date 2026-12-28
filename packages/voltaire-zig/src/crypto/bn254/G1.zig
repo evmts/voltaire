@@ -222,18 +222,26 @@ pub const scalar_decomposition = struct {
     k2_neg: bool = false,
 };
 
+// Multipliers `round(2^256 * v / FR_MOD)` for the two lattice quotients. They
+// replace a 512-bit division on every scalar multiplication.
+const glv_multiplier_1 = glvMultiplier(curve_parameters.G1_SCALAR.lattice_basis[1].y);
+const glv_multiplier_2 = glvMultiplier(curve_parameters.G1_SCALAR.lattice_basis[0].y);
+
+fn glvMultiplier(comptime component: comptime_int) comptime_int {
+    return ((component << 257) + curve_parameters.FR_MOD) / (2 * curve_parameters.FR_MOD);
+}
+
 pub fn decomposeScalar(scalar: u256) scalar_decomposition {
-    const r_mod = curve_parameters.FR_MOD;
-    const k: i512 = @intCast(scalar % r_mod);
-    const basis = curve_parameters.G1_SCALAR.lattice_basis;
-    const v1 = basis[0];
-    const v2 = basis[1];
+    const k = scalar % curve_parameters.FR_MOD;
+    const v1, const v2 = curve_parameters.G1_SCALAR.lattice_basis;
 
-    const c1 = @divTrunc(@as(i512, v2.y) * k, r_mod);
-    const c2 = @divTrunc(@as(i512, v1.y) * k, r_mod);
-
-    const k1 = k - c1 * @as(i512, v1.x) - c2 * @as(i512, v2.x);
-    const k2 = c1 * -@as(i512, v1.y) + c2 * @as(i512, v2.y);
+    // Each quotient is within 0.6 of its exact value, so both halves stay below
+    // 0.6 * (|v1| + |v2|) < 2^127. Wrapping u256 arithmetic is therefore exact.
+    const half: u384 = 1 << 255;
+    const c1: u256 = @intCast((@as(u384, k) * glv_multiplier_1 + half) >> 256);
+    const c2: u256 = @intCast((@as(u384, k) * glv_multiplier_2 + half) >> 256);
+    const k1: i256 = @bitCast(k -% c1 *% v1.x -% c2 *% v2.x);
+    const k2: i256 = @bitCast(c2 *% v2.y -% c1 *% v1.y);
 
     return scalar_decomposition{
         .k1 = @intCast(@abs(k1)),
@@ -542,6 +550,32 @@ fn naiveDoubleAndAdd(point: *const G1, scalar: u256) G1 {
         base.doubleAssign();
     }
     return result;
+}
+
+test "G1.decomposeScalar recomposes and stays within the rounding bound at quotient boundaries" {
+    const r = curve_parameters.FR_MOD;
+    const lambda: i512 = curve_parameters.G1_SCALAR.lambda;
+    const basis = curve_parameters.G1_SCALAR.lattice_basis;
+    var prng = std.Random.DefaultPrng.init(0x254_0127);
+    const rand = prng.random();
+
+    for (0..512) |i| {
+        // Quotients change at k = (2c + 1) * r / 2v and are exact at k = c * r / v.
+        const v: u512 = @intCast(if (i % 2 == 0) basis[1].y else basis[0].y);
+        const c = rand.int(u512) % v;
+        const numerator = if (i % 4 < 2) c * r / v else (2 * c + 1) * r / (2 * v);
+        const center: u256 = @intCast(numerator % r);
+        for (0..4) |offset| {
+            const k = (center + offset + r - 1) % r;
+            const d = G1.decomposeScalar(k);
+            // Rounding down instead would leave halves almost twice this size.
+            try std.testing.expect(10 * @as(u256, d.k1) < 6 * (@as(u256, basis[0].x) + basis[1].x));
+            try std.testing.expect(10 * @as(u256, d.k2) < 6 * (@as(u256, basis[0].y) + basis[1].y));
+            const k1: i512 = if (d.k1_neg) -@as(i512, d.k1) else d.k1;
+            const k2: i512 = if (d.k2_neg) -@as(i512, d.k2) else d.k2;
+            try std.testing.expectEqual(@as(i512, k), @mod(k1 - lambda * k2, r));
+        }
+    }
 }
 
 test "G1.mulByInt handles negative-k2 GLS scalars and unreduced scalars" {
