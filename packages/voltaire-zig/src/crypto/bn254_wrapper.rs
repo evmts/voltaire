@@ -36,6 +36,15 @@ unsafe fn input_bytes<'a>(ptr: *const c_uchar, len: c_uint) -> Option<&'a [u8]> 
     Some(std::slice::from_raw_parts(ptr, len as usize))
 }
 
+/// Write little-endian 64-bit limbs into a big-endian byte buffer with zero heap allocation.
+#[inline]
+fn write_be_limbs<const N: usize>(limbs: &[u64; N], out: &mut [u8]) {
+    debug_assert_eq!(out.len(), N * 8);
+    for (i, chunk) in out.rchunks_exact_mut(8).enumerate() {
+        chunk.copy_from_slice(&limbs[i].to_be_bytes());
+    }
+}
+
 /// Read big-endian bytes into little-endian 64-bit limbs.
 fn limbs_from_be<const N: usize>(bytes: &[u8]) -> [u64; N] {
     debug_assert_eq!(bytes.len(), N * 8);
@@ -155,8 +164,8 @@ pub unsafe extern "C" fn bn254_ecmul(
     let output_slice = std::slice::from_raw_parts_mut(output, 64);
     output_slice.fill(0);
     if let Some((x, y)) = result.xy() {
-        output_slice[0..32].copy_from_slice(&x.into_bigint().to_bytes_be());
-        output_slice[32..64].copy_from_slice(&y.into_bigint().to_bytes_be());
+        write_be_limbs::<4>(&x.into_bigint().0, &mut output_slice[0..32]);
+        write_be_limbs::<4>(&y.into_bigint().0, &mut output_slice[32..64]);
     }
 
     Bn254Result::Success as c_int
