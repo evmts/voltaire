@@ -622,9 +622,9 @@
     }
   ],
   "github": {
-    "mirror": "push",
+    "mirror": "pull",
     "issues": "two-way",
-    "changes": "land",
+    "changes": "send-upstream",
     "protectedPaths": [
       ".smithers/WORKSPACE.ts",
       ".smithers/FACTORY.ts",
