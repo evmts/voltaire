@@ -36,7 +36,7 @@ All providers implement the EIP-1193 interface (`request`, `on`, `removeListener
 <Warning>
 `InMemoryProvider` does not execute bytecode. `eth_call` to a contract returns `0x`, contract transactions succeed without running code, and logs are always empty.
 
-`ForkProvider` has no local EVM either. The upstream node executes `eth_call`, `eth_estimateGas` and `eth_createAccessList` at the fork block, and has to support state overrides to see local writes. Transactions are not supported, and reads after the fork block fail with `Block not found`.
+`ForkProvider` has no local EVM either. The upstream node executes `eth_call`, `eth_estimateGas` and `eth_createAccessList` at the fork block, and has to support state overrides to see local writes. Transactions are not supported, and reads after the fork block fail with `Block not found`. Subscriptions, block filters and `debug_*` or `trace_*` methods without a block or transaction to check are rejected.
 </Warning>
 
 ## Quick Example

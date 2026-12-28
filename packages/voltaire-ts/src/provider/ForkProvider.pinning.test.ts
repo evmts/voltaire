@@ -179,6 +179,15 @@ describe("ForkProvider block selection", () => {
 			[{ to: ADDRESS }, "0x3e8"],
 		],
 		["debug_traceBlockByNumber", ["latest"], ["0x3e8"]],
+		["debug_getRawBlock", ["latest"], ["0x3e8"]],
+		["debug_getRawHeader", ["pending"], ["0x3e8"]],
+		["debug_getRawReceipts", ["latest"], ["0x3e8"]],
+		[
+			"eth_getLogs",
+			[{ blockHash: null, fromBlock: "0x1" }],
+			[{ fromBlock: "0x1", toBlock: "0x3e8" }],
+		],
+		["eth_getLogs", [], [{ fromBlock: "0x3e8", toBlock: "0x3e8" }]],
 	])("pins %s %j to the fork block", async (method, params, expected) => {
 		const { provider, calls } = setup();
 		await provider.request({ method, params });
@@ -254,6 +263,7 @@ describe("ForkProvider blocks after the fork point", () => {
 		["eth_getStorageAt", [ADDRESS, "0x0", "0x3e9"]],
 		["eth_newFilter", [{ fromBlock: "0x3e9" }]],
 		["debug_traceBlockByNumber", ["0x3e9"]],
+		["debug_getRawBlock", ["0x3e9"]],
 	])("rejects %s %j", async (method, params) => {
 		const { provider, calls } = setup();
 		await expect(provider.request({ method, params })).rejects.toThrow(
@@ -287,16 +297,58 @@ describe("ForkProvider blocks after the fork point", () => {
 		]);
 	});
 
-	it.each(["eth_newBlockFilter", "eth_newPendingTransactionFilter"])(
-		"rejects %s, which would follow the live chain",
-		async (method) => {
+	it.each([
+		["eth_newBlockFilter", []],
+		["eth_newPendingTransactionFilter", []],
+		["eth_subscribe", ["newHeads"]],
+		["eth_newFilter", [{ blockHash: ZERO_HASH }]],
+		["debug_storageRangeAt", [ZERO_HASH, 0, ADDRESS, "0x0", 1]],
+		["trace_block", ["latest"]],
+	])(
+		"rejects %s %j, which would read the live chain",
+		async (method, params) => {
 			const { provider, calls } = setup();
-			await expect(provider.request({ method })).rejects.toMatchObject({
+			await expect(provider.request({ method, params })).rejects.toMatchObject({
 				code: 4200,
 			});
 			expect(calls).toEqual([]);
 		},
 	);
+
+	it.each([
+		["eth_getRawTransactionByHash", null],
+		["debug_getRawTransaction", null],
+		["debug_traceTransaction", "Transaction not found"],
+	])(
+		"answers %s only for transactions in the fork",
+		async (method, missing) => {
+			const request = { method, params: [ZERO_HASH] };
+			const minedAt = (blockNumber: string | null) =>
+				setup((args) =>
+					args.method === "eth_getTransactionByHash" ? { blockNumber } : "0xup",
+				);
+			for (const blockNumber of ["0x3e9", null]) {
+				const { provider, calls } = minedAt(blockNumber);
+				const answer = provider.request(request);
+				if (missing) await expect(answer).rejects.toThrow(missing);
+				else expect(await answer).toBeNull();
+				expect(calls).toHaveLength(1);
+			}
+			const { provider, calls } = minedAt("0x3e8");
+			expect(await provider.request(request)).toBe("0xup");
+			expect(calls.at(-1)).toEqual(request);
+		},
+	);
+
+	it("traces a block by hash only up to the fork", async () => {
+		const request = { method: "debug_traceBlockByHash", params: [ZERO_HASH] };
+		const atHeight = (number: string) =>
+			setup(({ method }) =>
+				method === "eth_getBlockByHash" ? { number } : "0xup",
+			).provider.request(request);
+		await expect(atHeight("0x3e9")).rejects.toThrow("Block not found");
+		expect(await atHeight("0x3e7")).toBe("0xup");
+	});
 
 	it("hides transactions that are pending on the live chain", async () => {
 		const { provider } = setup(() => ({ blockNumber: null }));

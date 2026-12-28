@@ -191,6 +191,7 @@ describe("HttpProvider rate limits with a JSON-RPC error body", () => {
 		vi.stubGlobal("fetch", fetchMock);
 		const provider = new HttpProvider({
 			url: "http://localhost:8545",
+			timeout: 20,
 			retry: 1,
 			retryDelay: 0,
 		});
@@ -204,17 +205,27 @@ describe("HttpProvider rate limits with a JSON-RPC error body", () => {
 		expect(await attempts("eth_call", async () => failure(status))).toBe(2);
 	});
 
-	it("does not resend a transaction the node may have accepted", async () => {
-		const method = "eth_sendTransaction";
-		expect(await attempts(method, async () => failure(504))).toBe(1);
-		expect(
-			await attempts(method, async () => new Response("", { status: 502 })),
-		).toBe(1);
-		expect(
-			await attempts(method, async () => {
-				throw new TypeError("fetch failed");
-			}),
-		).toBe(1);
-		expect(await attempts(method, async () => limited())).toBe(2);
-	});
+	it.each([
+		"eth_sendTransaction",
+		"eth_sendRawTransaction",
+		"personal_sendTransaction",
+		"wallet_sendCalls",
+	])(
+		"does not resend %s once the node may have accepted it",
+		async (method) => {
+			expect(
+				await attempts(method, () => new Promise<Response>(() => {})),
+			).toBe(1);
+			expect(await attempts(method, async () => failure(504))).toBe(1);
+			expect(
+				await attempts(method, async () => new Response("", { status: 502 })),
+			).toBe(1);
+			expect(
+				await attempts(method, async () => {
+					throw new TypeError("fetch failed");
+				}),
+			).toBe(1);
+			expect(await attempts(method, async () => limited())).toBe(2);
+		},
+	);
 });

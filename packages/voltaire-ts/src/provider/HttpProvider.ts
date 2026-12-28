@@ -29,11 +29,13 @@ class RetriableProviderError extends ProviderRpcError {
 class RateLimitedError extends RetriableProviderError {}
 
 /**
- * Each submission can create another transaction, because the node picks the
- * nonce. After a timeout or gateway error the first one may have gone through.
+ * After a timeout or gateway error the node may have accepted the transaction.
+ * A repeat then creates another one where the node picks the nonce. For a raw
+ * transaction it fails with "already known", which reads as a rejection.
  */
 const UNSAFE_TO_RESEND: ReadonlySet<string> = new Set([
 	"eth_sendTransaction",
+	"eth_sendRawTransaction",
 	"personal_sendTransaction",
 	"wallet_sendCalls",
 ]);

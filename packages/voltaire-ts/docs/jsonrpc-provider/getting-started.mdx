@@ -36,7 +36,7 @@ const provider = new HttpProvider({
   url: 'https://eth.llamarpc.com',
   headers: { Authorization: 'Bearer token' },
   timeout: 30_000,   // default: 30000 ms
-  retry: 3,          // default: 3 attempts on network errors
+  retry: 3,          // default: 3 retries. Transactions are resent only after HTTP 429
   retryDelay: 1000,  // default: 1000 ms
 });
 

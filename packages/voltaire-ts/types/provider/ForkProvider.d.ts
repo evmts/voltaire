@@ -33,6 +33,9 @@ import { type ProviderEvent, type ProviderEventMap, type RequestArguments } from
  *
  * The chain ends at the fork block. Reads at a later block fail with
  * "Block not found", and lookups of later blocks or transactions return null.
+ * Subscriptions, block filters and other `debug_*` and `trace_*` methods are
+ * rejected because upstream would answer them from the live chain. Fee
+ * suggestions such as `eth_gasPrice` and node status still describe upstream.
  *
  * @example
  * ```typescript
@@ -102,6 +105,10 @@ export declare class ForkProvider implements Provider {
      * Upstream would otherwise resolve blocks against the live chain.
      */
     private requestUpstream;
+    /** Look up a transaction or receipt that the fork has, or answer null. */
+    private lookUpTransaction;
+    /** Ask upstream about a transaction only if the fork has it. */
+    private requestTransactionDetails;
     private requestLogs;
     private writesTo;
     /** Read the current values of local writes as state overrides. */

@@ -63,9 +63,14 @@ const BLOCK_PARAM_INDEX: ReadonlyMap<string, number> = new Map([
 	["eth_getUncleByBlockHashAndIndex", 0],
 	["eth_getUncleCountByBlockNumber", 0],
 	["eth_getUncleCountByBlockHash", 0],
+	["eth_getRawTransactionByBlockNumberAndIndex", 0],
+	["eth_getRawTransactionByBlockHashAndIndex", 0],
 	["debug_traceCall", 1],
 	["debug_traceBlockByNumber", 0],
 	["debug_traceBlockByHash", 0],
+	["debug_getRawBlock", 0],
+	["debug_getRawHeader", 0],
+	["debug_getRawReceipts", 0],
 ]);
 
 /** Upstream lookups that answer null for transactions the fork does not have. */
@@ -73,6 +78,13 @@ const TRANSACTION_LOOKUPS: ReadonlySet<string> = new Set([
 	"eth_getTransactionByHash",
 	"eth_getTransactionReceipt",
 	"eth_getTransactionByBlockHashAndIndex",
+]);
+
+/** Upstream answers about a transaction that do not name its block. */
+const TRANSACTION_DETAILS: ReadonlySet<string> = new Set([
+	"eth_getRawTransactionByHash",
+	"debug_getRawTransaction",
+	"debug_traceTransaction",
 ]);
 
 /** Upstream execution that takes state overrides as its third parameter. */
@@ -162,6 +174,9 @@ function mergeStateOverrides(
  *
  * The chain ends at the fork block. Reads at a later block fail with
  * "Block not found", and lookups of later blocks or transactions return null.
+ * Subscriptions, block filters and other `debug_*` and `trace_*` methods are
+ * rejected because upstream would answer them from the live chain. Fee
+ * suggestions such as `eth_gasPrice` and node status still describe upstream.
  *
  * @example
  * ```typescript
@@ -452,6 +467,7 @@ export class ForkProvider implements Provider {
 
 			case "eth_newBlockFilter":
 			case "eth_newPendingTransactionFilter":
+			case "eth_subscribe":
 				throw new ProviderRpcError(
 					ProviderRpcErrorCode.UnsupportedMethod,
 					`${method} would follow the live chain instead of the fork`,
@@ -551,17 +567,18 @@ export class ForkProvider implements Provider {
 		if (method === "eth_getLogs" || method === "eth_newFilter") {
 			return this.requestLogs(args, p);
 		}
-		if (TRANSACTION_LOOKUPS.has(method)) {
-			const found = (await this.rpcClient.request(args)) as {
-				blockNumber?: unknown;
-			} | null;
-			// A null block number marks a transaction pending on the live chain.
-			return found?.blockNumber === null || this.isAfterFork(found?.blockNumber)
-				? null
-				: found;
+		if (TRANSACTION_LOOKUPS.has(method)) return this.lookUpTransaction(args);
+		if (TRANSACTION_DETAILS.has(method)) {
+			return this.requestTransactionDetails(args, p[0]);
 		}
 
 		const index = BLOCK_PARAM_INDEX.get(method);
+		if (index === undefined && /^(debug|trace)_/.test(method)) {
+			throw new ProviderRpcError(
+				ProviderRpcErrorCode.UnsupportedMethod,
+				`${method} would read the live chain instead of the fork`,
+			);
+		}
 		if (index === undefined || p.length < index) {
 			return this.rpcClient.request(args);
 		}
@@ -589,16 +606,49 @@ export class ForkProvider implements Provider {
 		return this.rpcClient.request({ ...args, params });
 	}
 
+	/** Look up a transaction or receipt that the fork has, or answer null. */
+	private async lookUpTransaction(args: RequestArguments): Promise<unknown> {
+		const found = (await this.rpcClient.request(args)) as {
+			blockNumber?: unknown;
+		} | null;
+		// A null block number marks a transaction pending on the live chain.
+		return found?.blockNumber === null || this.isAfterFork(found?.blockNumber)
+			? null
+			: found;
+	}
+
+	/** Ask upstream about a transaction only if the fork has it. */
+	private async requestTransactionDetails(
+		args: RequestArguments,
+		hash: unknown,
+	): Promise<unknown> {
+		const lookup = { method: "eth_getTransactionByHash", params: [hash] };
+		if (await this.lookUpTransaction(lookup)) {
+			return this.rpcClient.request(args);
+		}
+		if (args.method !== "debug_traceTransaction") return null;
+		throw new ProviderRpcError(
+			JsonRpcErrorCode.INVALID_INPUT,
+			`Transaction not found: ${hash}`,
+		);
+	}
+
 	private async requestLogs(
 		args: RequestArguments,
 		p: unknown[],
 	): Promise<unknown> {
-		const filter = p[0] as Record<string, unknown> | undefined;
-		if (!filter) return this.rpcClient.request(args);
-		if (filter.blockHash !== undefined) {
+		const { blockHash, ...filter } = (p[0] ?? {}) as Record<string, unknown>;
+		if (blockHash !== undefined && blockHash !== null) {
+			// Upstream returns only an ID, so later blocks could not be hidden.
+			if (args.method === "eth_newFilter") {
+				throw new ProviderRpcError(
+					ProviderRpcErrorCode.UnsupportedMethod,
+					"eth_newFilter with a blockHash is not supported. Use eth_getLogs.",
+				);
+			}
 			const logs = await this.rpcClient.request(args);
 			if (Array.isArray(logs) && this.isAfterFork(logs[0]?.blockNumber)) {
-				throw this.blockNotFound(filter.blockHash);
+				throw this.blockNotFound(blockHash);
 			}
 			return logs;
 		}
