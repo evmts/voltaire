@@ -743,6 +743,21 @@ describe("WebSocketProvider lifecycle", () => {
 		expect(MockWebSocket.instances).toHaveLength(1);
 	});
 
+	it("cancels every waiting reconnect on disconnect()", async () => {
+		const provider = new WebSocketProvider({
+			url: "wss://localhost:8546",
+			reconnectDelay: 30,
+		});
+		await provider.connect();
+		MockWebSocket.instances[0]?.onclose?.({ code: 1006, reason: "" });
+		const failed = provider.connect().catch((error) => error);
+		MockWebSocket.instances[1]?.onclose?.({ code: 1006, reason: "" });
+		expect(await failed).toBeInstanceOf(ProviderRpcError);
+		provider.disconnect();
+		await new Promise((resolve) => setTimeout(resolve, 80));
+		expect(MockWebSocket.instances).toHaveLength(2);
+	});
+
 	it("opens a new socket when connect() follows an aborted attempt", async () => {
 		const provider = new WebSocketProvider("wss://localhost:8546");
 		const aborted = provider.connect().catch((error) => error);

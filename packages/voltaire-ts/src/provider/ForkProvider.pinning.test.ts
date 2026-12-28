@@ -168,6 +168,17 @@ describe("ForkProvider block selection", () => {
 			[{ address: ADDRESS, fromBlock: "0x1" }],
 			[{ address: ADDRESS, fromBlock: "0x1", toBlock: "0x3e8" }],
 		],
+		[
+			"eth_newFilter",
+			[{ fromBlock: "0x1" }],
+			[{ fromBlock: "0x1", toBlock: "0x3e8" }],
+		],
+		[
+			"eth_call",
+			[{ to: ADDRESS }, { blockNumber: "latest" }],
+			[{ to: ADDRESS }, "0x3e8"],
+		],
+		["debug_traceBlockByNumber", ["latest"], ["0x3e8"]],
 	])("pins %s %j to the fork block", async (method, params, expected) => {
 		const { provider, calls } = setup();
 		await provider.request({ method, params });
@@ -241,6 +252,8 @@ describe("ForkProvider blocks after the fork point", () => {
 		["eth_feeHistory", ["0x4", "0x3e9", []]],
 		["eth_getBalance", [ADDRESS, "0x3e9"]],
 		["eth_getStorageAt", [ADDRESS, "0x0", "0x3e9"]],
+		["eth_newFilter", [{ fromBlock: "0x3e9" }]],
+		["debug_traceBlockByNumber", ["0x3e9"]],
 	])("rejects %s %j", async (method, params) => {
 		const { provider, calls } = setup();
 		await expect(provider.request({ method, params })).rejects.toThrow(
@@ -272,6 +285,27 @@ describe("ForkProvider blocks after the fork point", () => {
 				params: [{ fromBlock: "0x1", toBlock: "0x3e8" }],
 			},
 		]);
+	});
+
+	it.each(["eth_newBlockFilter", "eth_newPendingTransactionFilter"])(
+		"rejects %s, which would follow the live chain",
+		async (method) => {
+			const { provider, calls } = setup();
+			await expect(provider.request({ method })).rejects.toMatchObject({
+				code: 4200,
+			});
+			expect(calls).toEqual([]);
+		},
+	);
+
+	it("hides transactions that are pending on the live chain", async () => {
+		const { provider } = setup(() => ({ blockNumber: null }));
+		expect(
+			await provider.request({
+				method: "eth_getTransactionByHash",
+				params: [ZERO_HASH],
+			}),
+		).toBeNull();
 	});
 
 	it.each(["eth_getTransactionByHash", "eth_getTransactionReceipt"])(

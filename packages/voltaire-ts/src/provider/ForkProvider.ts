@@ -64,6 +64,8 @@ const BLOCK_PARAM_INDEX: ReadonlyMap<string, number> = new Map([
 	["eth_getUncleCountByBlockNumber", 0],
 	["eth_getUncleCountByBlockHash", 0],
 	["debug_traceCall", 1],
+	["debug_traceBlockByNumber", 0],
+	["debug_traceBlockByHash", 0],
 ]);
 
 /** Upstream lookups that answer null for transactions the fork does not have. */
@@ -79,6 +81,14 @@ const STATE_OVERRIDE_METHODS: ReadonlySet<string> = new Set([
 	"eth_estimateGas",
 	"eth_createAccessList",
 ]);
+
+/** Name the head of the fork, directly or in an EIP-1898 object. */
+function isHeadTag(tag: unknown): boolean {
+	if (HEAD_TAGS.has(tag)) return true;
+	if (typeof tag !== "object" || tag === null) return false;
+	const { blockNumber, blockHash } = tag as Record<string, unknown>;
+	return HEAD_TAGS.has(blockHash ?? blockNumber);
+}
 
 /**
  * Where a requested block lies: at the head of the fork, in the history that
@@ -440,6 +450,13 @@ export class ForkProvider implements Provider {
 					`${method} not supported in ForkProvider`,
 				);
 
+			case "eth_newBlockFilter":
+			case "eth_newPendingTransactionFilter":
+				throw new ProviderRpcError(
+					ProviderRpcErrorCode.UnsupportedMethod,
+					`${method} would follow the live chain instead of the fork`,
+				);
+
 			case "eth_sign":
 			case "eth_signTransaction":
 			case "eth_signTypedData":
@@ -531,12 +548,17 @@ export class ForkProvider implements Provider {
 		p: unknown[],
 	): Promise<unknown> {
 		const { method } = args;
-		if (method === "eth_getLogs") return this.requestLogs(args, p);
+		if (method === "eth_getLogs" || method === "eth_newFilter") {
+			return this.requestLogs(args, p);
+		}
 		if (TRANSACTION_LOOKUPS.has(method)) {
 			const found = (await this.rpcClient.request(args)) as {
 				blockNumber?: unknown;
 			} | null;
-			return this.isAfterFork(found?.blockNumber) ? null : found;
+			// A null block number marks a transaction pending on the live chain.
+			return found?.blockNumber === null || this.isAfterFork(found?.blockNumber)
+				? null
+				: found;
 		}
 
 		const index = BLOCK_PARAM_INDEX.get(method);
@@ -547,11 +569,11 @@ export class ForkProvider implements Provider {
 		const position = await this.locateBlock(tag);
 		if (position === "missing") {
 			// Methods that look up a block answer null when it does not exist.
-			if (index === 0) return null;
+			if (index === 0 && !method.startsWith("debug_")) return null;
 			throw this.blockNotFound(tag);
 		}
 		const params = [...p];
-		if (HEAD_TAGS.has(tag)) {
+		if (isHeadTag(tag)) {
 			params[index] = `0x${this.forkBlockNumber.toString(16)}`;
 		}
 		if (
@@ -580,7 +602,13 @@ export class ForkProvider implements Provider {
 			}
 			return logs;
 		}
-		if (this.isAfterFork(filter.fromBlock)) return [];
+		if (this.isAfterFork(filter.fromBlock)) {
+			// A filter needs an ID from upstream, which has blocks in this range.
+			if (args.method === "eth_newFilter") {
+				throw this.blockNotFound(filter.fromBlock);
+			}
+			return [];
+		}
 		const clamp = (tag: unknown) =>
 			HEAD_TAGS.has(tag) || this.isAfterFork(tag)
 				? `0x${this.forkBlockNumber.toString(16)}`

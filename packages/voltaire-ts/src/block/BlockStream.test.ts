@@ -899,6 +899,19 @@ describe("Receipt completeness", () => {
 		).rejects.toThrow(otherHash);
 	});
 
+	it("rejects receipts from the block that holds the transaction after a reorg", async () => {
+		const moved = { transactionHash: hash, blockHash: "0x2" };
+		const fetchFor = (batch: unknown) =>
+			createFetchBlockReceipts(
+				createMockProvider({
+					eth_getBlockReceipts: () => batch,
+					eth_getTransactionReceipt: () => moved,
+				}),
+			)({ hash: "0x1", transactions: [hash] }, { maxRetries: 1 });
+		await expect(fetchFor(null)).rejects.toThrow(`${hash} in block 0x1`);
+		await expect(fetchFor([moved])).rejects.toThrow(`${hash} in block 0x1`);
+	});
+
 	it("retries a missing receipt instead of dropping it", async () => {
 		let calls = 0;
 		const stream = BlockStream({

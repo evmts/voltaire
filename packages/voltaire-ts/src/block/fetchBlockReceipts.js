@@ -37,13 +37,18 @@ function isUnsupportedMethodError(error) {
 }
 
 /**
+ * Check that a receipt is for this transaction in this block. After a reorg
+ * the node can return the receipt from the block that now holds it.
  * @param {any} receipt
  * @param {string} txHash
+ * @param {string} blockHash
  */
-function matchesTransaction(receipt, txHash) {
+function matchesTransaction(receipt, txHash, blockHash) {
 	return (
 		typeof receipt?.transactionHash === "string" &&
-		receipt.transactionHash.toLowerCase() === txHash.toLowerCase()
+		receipt.transactionHash.toLowerCase() === txHash.toLowerCase() &&
+		(typeof receipt.blockHash !== "string" ||
+			receipt.blockHash.toLowerCase() === blockHash.toLowerCase())
 	);
 }
 
@@ -51,6 +56,7 @@ function matchesTransaction(receipt, txHash) {
  * Fetch a single transaction receipt with retry and abort-aware backoff.
  * @param {*} provider
  * @param {string} txHash
+ * @param {string} blockHash
  * @param {number} maxAttempts
  * @param {number} initialDelay
  * @param {number} maxDelay
@@ -60,6 +66,7 @@ function matchesTransaction(receipt, txHash) {
 async function fetchSingleReceipt(
 	provider,
 	txHash,
+	blockHash,
 	maxAttempts,
 	initialDelay,
 	maxDelay,
@@ -76,8 +83,10 @@ async function fetchSingleReceipt(
 			});
 			// A null receipt means the node has not indexed it yet, so retry it.
 			if (!receipt) throw new Error(`Receipt ${txHash} not found`);
-			if (!matchesTransaction(receipt, txHash)) {
-				throw new Error(`Receipt does not match transaction ${txHash}`);
+			if (!matchesTransaction(receipt, txHash, blockHash)) {
+				throw new Error(
+					`Receipt does not match transaction ${txHash} in block ${blockHash}`,
+				);
 			}
 			return receipt;
 		} catch (error) {
@@ -94,6 +103,7 @@ async function fetchSingleReceipt(
  * Fallback: fetch receipts individually with bounded concurrency to prevent 429 storms.
  * @param {*} provider
  * @param {any[]} transactions
+ * @param {string} blockHash
  * @param {number} maxAttempts
  * @param {number} initialDelay
  * @param {number} maxDelay
@@ -103,6 +113,7 @@ async function fetchSingleReceipt(
 function fetchReceiptsFallback(
 	provider,
 	transactions,
+	blockHash,
 	maxAttempts,
 	initialDelay,
 	maxDelay,
@@ -116,6 +127,7 @@ function fetchReceiptsFallback(
 			return fetchSingleReceipt(
 				provider,
 				typeof tx === "string" ? tx : tx.hash,
+				blockHash,
 				maxAttempts,
 				initialDelay,
 				maxDelay,
@@ -222,6 +234,7 @@ export function createFetchBlockReceipts(provider) {
 					matchesTransaction(
 						rpcReceipts[index],
 						typeof tx === "string" ? tx : tx.hash,
+						block.hash,
 					),
 				)
 			) {
@@ -233,6 +246,7 @@ export function createFetchBlockReceipts(provider) {
 		return fetchReceiptsFallback(
 			provider,
 			transactions,
+			block.hash,
 			maxAttempts,
 			initialDelay,
 			maxDelay,

@@ -25,6 +25,34 @@ class RetriableProviderError extends ProviderRpcError {
 	readonly retriable = true;
 }
 
+/** HTTP 429. The server refused the request, so it had no effect. */
+class RateLimitedError extends RetriableProviderError {}
+
+/**
+ * Each submission can create another transaction, because the node picks the
+ * nonce. After a timeout or gateway error the first one may have gone through.
+ */
+const UNSAFE_TO_RESEND: ReadonlySet<string> = new Set([
+	"eth_sendTransaction",
+	"personal_sendTransaction",
+	"wallet_sendCalls",
+]);
+
+/**
+ * Decide whether a failed request may be sent again.
+ *
+ * Definite RPC and HTTP errors (for example -32601, 400 or 401) are final.
+ */
+function mayResend(method: string, error: unknown): boolean {
+	if (
+		error instanceof ProviderRpcError &&
+		!(error instanceof RetriableProviderError)
+	) {
+		return false;
+	}
+	return !UNSAFE_TO_RESEND.has(method) || error instanceof RateLimitedError;
+}
+
 function isRpcError(error: unknown): error is RpcError {
 	return (
 		typeof error === "object" &&
@@ -151,6 +179,8 @@ export class HttpProvider implements Provider {
 		bodyText: string,
 		requestId: number,
 	): unknown {
+		const TransientError =
+			response.status === 429 ? RateLimitedError : RetriableProviderError;
 		if (json === null && response.ok) {
 			throw new ProviderRpcError(
 				JsonRpcErrorCode.PARSE_ERROR,
@@ -162,7 +192,7 @@ export class HttpProvider implements Provider {
 			// Rate limiters attach a JSON-RPC error body, but the status still marks
 			// the failure as transient.
 			if (RETRIABLE_HTTP_STATUS.has(response.status)) {
-				throw new RetriableProviderError(code, message, data);
+				throw new TransientError(code, message, data);
 			}
 			throw new ProviderRpcError(code, message, data);
 		}
@@ -173,7 +203,7 @@ export class HttpProvider implements Provider {
 				: `HTTP ${response.status}`;
 			const data = { status: response.status, body: bodyText };
 			if (RETRIABLE_HTTP_STATUS.has(response.status)) {
-				throw new RetriableProviderError(code, message, data);
+				throw new TransientError(code, message, data);
 			}
 			throw new ProviderRpcError(code, message, data);
 		}
@@ -267,14 +297,8 @@ export class HttpProvider implements Provider {
 			try {
 				return await this.executeRequest(body, requestId, this.defaultTimeout);
 			} catch (error) {
-				// Immediately rethrow non-retriable RPC/HTTP errors (e.g., -32601, 400, 401)
-				if (
-					error instanceof ProviderRpcError &&
-					!(error instanceof RetriableProviderError)
-				) {
-					throw error;
-				}
 				lastError = error;
+				if (!mayResend(method, error)) break;
 				if (attempt < this.defaultRetry) {
 					await new Promise((resolve) =>
 						setTimeout(resolve, this.defaultRetryDelay),
@@ -283,13 +307,14 @@ export class HttpProvider implements Provider {
 			}
 		}
 
-		if (lastError instanceof ProviderRpcError) {
+		if (lastError instanceof RetriableProviderError) {
 			throw new ProviderRpcError(
 				lastError.code,
 				lastError.message,
 				lastError.data,
 			);
 		}
+		if (lastError instanceof ProviderRpcError) throw lastError;
 
 		throw new ProviderRpcError(
 			ProviderRpcErrorCode.Disconnected,

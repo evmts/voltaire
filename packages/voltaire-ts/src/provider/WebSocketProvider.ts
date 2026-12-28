@@ -243,6 +243,8 @@ export class WebSocketProvider implements Provider {
 				this.reconnectAttempts < this.maxReconnectAttempts)
 		) {
 			this.reconnectAttempts++;
+			// A failed connect() can close while an earlier retry is still waiting.
+			clearTimeout(this.reconnectTimeout);
 			this.reconnectTimeout = setTimeout(() => {
 				this.connect().catch(() => {
 					// Reconnection failed, next close will retry if attempts remain
