@@ -1,4 +1,5 @@
 import { QuickStep } from "../../primitives/GasConstants/constants.js";
+import { isAtLeast, LONDON } from "../../primitives/Hardfork/index.js";
 import { consumeGas } from "../Frame/consumeGas.js";
 import { pushStack } from "../Frame/pushStack.js";
 
@@ -9,6 +10,9 @@ import { pushStack } from "../Frame/pushStack.js";
  * @returns {import("../Frame/FrameType.js").EvmError | null} Error if operation fails
  */
 export function handler_0x48_BASEFEE(frame) {
+	if (frame.hardfork && !isAtLeast(frame.hardfork, LONDON)) {
+		return { type: "InvalidOpcode" };
+	}
 	const gasErr = consumeGas(frame, QuickStep);
 	if (gasErr) return gasErr;
 

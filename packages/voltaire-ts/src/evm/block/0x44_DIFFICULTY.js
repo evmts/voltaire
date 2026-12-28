@@ -1,4 +1,5 @@
 import { QuickStep } from "../../primitives/GasConstants/constants.js";
+import { isAtLeast, MERGE } from "../../primitives/Hardfork/index.js";
 import { consumeGas } from "../Frame/consumeGas.js";
 import { pushStack } from "../Frame/pushStack.js";
 
@@ -17,8 +18,12 @@ export function handler_0x44_DIFFICULTY(frame) {
 
 	// Pre-Merge: returns block difficulty
 	// Post-Merge: returns prevrandao value (EIP-4399)
-	// Use prevrandao if available (post-merge), else difficulty (pre-merge)
-	const value = frame.blockPrevrandao ?? frame.blockDifficulty ?? 0n;
+	// Without a hardfork, use whichever value the block context has
+	const isPreMerge = frame.hardfork && !isAtLeast(frame.hardfork, MERGE);
+	const value =
+		(isPreMerge ? undefined : frame.blockPrevrandao) ??
+		frame.blockDifficulty ??
+		0n;
 
 	const pushErr = pushStack(frame, value);
 	if (pushErr) return pushErr;

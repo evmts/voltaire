@@ -266,7 +266,7 @@ assembly {
 ```typescript
 import { consumeGas } from "../../Frame/consumeGas.js";
 import { popStack } from "../../Frame/popStack.js";
-import { FastestStep } from "../../../primitives/GasConstants/BrandedGasConstants/constants.js";
+import { QuickStep } from "../../../primitives/GasConstants/BrandedGasConstants/constants.js";
 
 /**
  * POP opcode (0x50) - Remove top item from stack
@@ -275,7 +275,7 @@ import { FastestStep } from "../../../primitives/GasConstants/BrandedGasConstant
  * Gas: 2 (GasQuickStep)
  */
 export function handler_0x50_POP(frame: FrameType): EvmError | null {
-  const gasErr = consumeGas(frame, FastestStep);
+  const gasErr = consumeGas(frame, QuickStep);
   if (gasErr) return gasErr;
 
   const { error } = popStack(frame);

@@ -8,15 +8,61 @@ import {
 } from "../../../primitives/GasConstants/constants.js";
 import {
 	BERLIN,
+	CONSTANTINOPLE,
 	ISTANBUL,
 	isAtLeast,
 	LONDON,
+	PETERSBURG,
 } from "../../../primitives/Hardfork/index.js";
 import * as Hex from "../../../primitives/Hex/index.js";
 import * as Frame from "../../Frame/index.js";
 
 const PRE_LONDON_CLEAR_REFUND = 15000n;
-const ISTANBUL_SLOA_COST = 800n;
+const ISTANBUL_SLOAD_COST = 800n;
+const CONSTANTINOPLE_NOOP_COST = 200n;
+
+/**
+ * Whether gas depends on the slot's value at the start of the transaction.
+ * EIP-1283 added this in Constantinople, Petersburg removed it, and Istanbul
+ * brought it back as EIP-2200.
+ * @param {import("../../../primitives/Hardfork/HardforkType.js").HardforkType | undefined} hardfork
+ */
+function hasNetMetering(hardfork) {
+	if (!hardfork || isAtLeast(hardfork, ISTANBUL)) return true;
+	return (
+		isAtLeast(hardfork, CONSTANTINOPLE) && !isAtLeast(hardfork, PETERSBURG)
+	);
+}
+
+/**
+ * Gas and refund without net metering: only the current and new value count
+ * @param {bigint} currentValue
+ * @param {bigint} newValue
+ * @returns {{ gasCost: bigint; refundDelta: bigint }}
+ */
+function simpleSstoreGasAndRefund(currentValue, newValue) {
+	if (currentValue === 0n) {
+		return {
+			gasCost: newValue === 0n ? SstoreReset : SstoreSet,
+			refundDelta: 0n,
+		};
+	}
+	return {
+		gasCost: SstoreReset,
+		refundDelta: newValue === 0n ? PRE_LONDON_CLEAR_REFUND : 0n,
+	};
+}
+
+/**
+ * Gas to write a slot that already changed in this transaction
+ * @param {import("../../../primitives/Hardfork/HardforkType.js").HardforkType | undefined} hardfork
+ */
+function rewriteCost(hardfork) {
+	if (!hardfork || isAtLeast(hardfork, BERLIN)) return WarmStorageRead;
+	return isAtLeast(hardfork, ISTANBUL)
+		? ISTANBUL_SLOAD_COST
+		: CONSTANTINOPLE_NOOP_COST;
+}
 
 /**
  * Compute refund delta for a dirty storage slot update (EIP-2200 / EIP-3529).
@@ -67,7 +113,7 @@ function calculateSstoreGasAndRefund(
 	const isBerlinPlus = !hardfork || isAtLeast(hardfork, BERLIN);
 	const isLondonPlus = !hardfork || isAtLeast(hardfork, LONDON);
 	const clearRefund = isLondonPlus ? SstoreRefund : PRE_LONDON_CLEAR_REFUND;
-	const warmCost = isBerlinPlus ? WarmStorageRead : ISTANBUL_SLOA_COST;
+	const warmCost = rewriteCost(hardfork);
 	const cleanResetCost = isBerlinPlus ? SstoreReset - ColdSload : SstoreReset;
 	const coldCost = isBerlinPlus && isCold ? ColdSload : 0n;
 
@@ -126,7 +172,7 @@ function commitSstoreTracking(
 }
 
 /**
- * SSTORE (0x55) - Save word to storage (EIP-2200 / EIP-2929 / EIP-3529)
+ * SSTORE (0x55) - Save word to storage (EIP-1283 / EIP-2200 / EIP-2929 / EIP-3529)
  *
  * @param {import("../../Frame/FrameType.js").BrandedFrame} frame - Frame instance
  * @param {import("../../Host/HostType.js").BrandedHost} host - Host interface
@@ -155,13 +201,15 @@ export function sstore(frame, host) {
 		? /** @type {bigint} */ (frame.storageOriginalValues?.get(storageKey))
 		: currentValue;
 
-	const { gasCost, refundDelta } = calculateSstoreGasAndRefund(
-		originalValue,
-		currentValue,
-		value,
-		isCold,
-		frame.hardfork,
-	);
+	const { gasCost, refundDelta } = hasNetMetering(frame.hardfork)
+		? calculateSstoreGasAndRefund(
+				originalValue,
+				currentValue,
+				value,
+				isCold,
+				frame.hardfork,
+			)
+		: simpleSstoreGasAndRefund(currentValue, value);
 	const gasError = Frame.consumeGas(frame, gasCost);
 	if (gasError) return gasError;
 

@@ -1,3 +1,5 @@
+import { isAtLeast, SPURIOUS_DRAGON } from "../../primitives/Hardfork/index.js";
+
 /**
  * EXP opcode (0x0a) - Exponential operation
  *
@@ -14,7 +16,6 @@ export function exp(frame) {
 	const exponent = resultExponent.value;
 
 	// Calculate dynamic gas cost based on exponent byte length
-	// Per EIP-160: GAS_EXP_BYTE * byte_length(exponent)
 	let byteLen = 0n;
 	if (exponent !== 0n) {
 		let tempExp = exponent;
@@ -23,9 +24,10 @@ export function exp(frame) {
 			tempExp >>= 8n;
 		}
 	}
-	// EIP-160: GAS_EXPONENTIATION_PER_BYTE = 50
-	const EXP_BYTE_COST = 50n;
-	const dynamicGas = EXP_BYTE_COST * byteLen;
+	// EIP-160 (Spurious Dragon) raised the cost per exponent byte from 10 to 50
+	const isPreEip160 =
+		frame.hardfork && !isAtLeast(frame.hardfork, SPURIOUS_DRAGON);
+	const dynamicGas = (isPreEip160 ? 10n : 50n) * byteLen;
 	const gasErr = consumeGas(frame, 10n + dynamicGas);
 	if (gasErr) return gasErr;
 
