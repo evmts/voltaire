@@ -60,6 +60,7 @@ describe("Devnet indexer over HTTP", () => {
 	let client: HttpProvider;
 	let clock: number;
 	let streams: { return(value: undefined): Promise<unknown> }[];
+	let stop: AbortController;
 
 	beforeEach(async () => {
 		chain = new InMemoryProvider({
@@ -70,12 +71,18 @@ describe("Devnet indexer over HTTP", () => {
 		client = new HttpProvider({ url: node.url, retry: 1, retryDelay: 1 });
 		clock = Number((await blockAt(0n)).timestamp);
 		streams = [];
+		stop = new AbortController();
 	});
 
 	afterEach(async () => {
 		vi.restoreAllMocks();
-		for (const stream of streams) await stream.return(undefined);
-		await crashNode();
+		// return() waits for a pending next(), so end a stalled stream first.
+		stop.abort();
+		try {
+			for (const stream of streams) await stream.return(undefined);
+		} finally {
+			await crashNode();
+		}
 	});
 
 	/** Stop listening and cut live sockets, as a killed process would. */
@@ -123,6 +130,7 @@ describe("Devnet indexer over HTTP", () => {
 			fromBlock,
 			maxQueuedBlocks,
 			pollingInterval: 1,
+			signal: stop.signal,
 		}) as unknown as AsyncGenerator<IndexerEvent, void>;
 		streams.push(events);
 		return events;
@@ -290,9 +298,19 @@ describe("Devnet indexer over HTTP", () => {
 		const updates = TransactionStream({ provider: provider() }).track(hash, {
 			confirmations: 3,
 			pollingInterval: 1,
+			signal: stop.signal,
 		});
 		streams.push(updates);
+		// Reorg only once the tracker has read the transaction in the old block.
+		const request = vi.spyOn(client, "request");
 		const confirmed = updates.next();
+		await vi.waitFor(() =>
+			expect(request.mock.settledResults).toContainEqual({
+				type: "fulfilled",
+				value: expect.objectContaining({ blockHash: orphaned.hash }),
+			}),
+		);
+		request.mockRestore();
 		await duringOutage(async () => {
 			await rpc("evm_revert", [unmined], chain);
 			await mine(1, chain);

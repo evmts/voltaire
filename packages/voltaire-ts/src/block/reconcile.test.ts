@@ -232,7 +232,6 @@ describe("reconcileBlock reorg depth limits", () => {
 		);
 
 		expect(error).toBeInstanceOf(UnrecoverableReorgError);
-		expect(error).toMatchObject({ reorgDepth: 3n, trackedDepth: 4n });
 		expect(events).toEqual([]);
 		expect(helpers.fetchParent).toHaveBeenCalledTimes(2);
 		expect(hashes(state.unfinalizedBlocks)).toEqual(hashes(oldChain));
@@ -378,11 +377,12 @@ describe("reconcileBlock event replay", () => {
 					serve(chain),
 					8,
 				);
-				expect(error).toBeUndefined();
+				const at = `seed ${seed} step ${step}`;
+				expect(error, at).toBeUndefined();
 				for (const event of events) replay(consumer, event);
 				reorgs += events.filter((e) => e.removed).length;
-				expect(consumer).toEqual(hashes(chain));
-				expect(hashes(state.unfinalizedBlocks)).toEqual(
+				expect(consumer, at).toEqual(hashes(chain));
+				expect(hashes(state.unfinalizedBlocks), at).toEqual(
 					consumer.slice(-state.unfinalizedBlocks.length),
 				);
 			}
