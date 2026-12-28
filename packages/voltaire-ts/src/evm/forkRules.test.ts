@@ -12,6 +12,13 @@ import { from } from "./Frame/from.js";
 import { createMemoryHost } from "./Host/createMemoryHost.js";
 import { sload } from "./storage/handlers/0x54_SLOAD.js";
 import { sstore } from "./storage/handlers/0x55_SSTORE.js";
+import { create } from "./system/0xf0_CREATE.js";
+import { call } from "./system/0xf1_CALL.js";
+import { callcode } from "./system/0xf2_CALLCODE.js";
+import { delegatecall } from "./system/0xf4_DELEGATECALL.js";
+import { create2 } from "./system/0xf5_CREATE2.js";
+import { staticcall } from "./system/0xfa_STATICCALL.js";
+import { selfdestruct } from "./system/0xff_SELFDESTRUCT.js";
 
 const GAS = 1_000_000n;
 const address = Address.fromHex("0x1111111111111111111111111111111111111111");
@@ -137,4 +144,162 @@ describe("block opcodes", () => {
 		expect(read(Hardfork.MERGE)).toBe(88n);
 		expect(read()).toBe(88n);
 	});
+});
+
+describe("calls and creations", () => {
+	const contract = 0x2222n;
+	const absent = 0x3333n;
+	const delegator = 0x4444n;
+
+	/** A host whose child calls and creations succeed and use no gas. */
+	const makeHost = () => {
+		const host = createMemoryHost();
+		const gasLimits: bigint[] = [];
+		const succeed = ({ gasLimit }: { gasLimit: bigint }) => {
+			gasLimits.push(gasLimit);
+			const output = new Uint8Array(0);
+			return { success: true, gasUsed: 0n, output, logs: [], gasRefund: 0n };
+		};
+		host.setCode(Address.fromNumber(contract), new Uint8Array([0x00]));
+		host.setCode(
+			Address.fromNumber(delegator),
+			new Uint8Array([0xef, 0x01, 0x00, ...Address.fromNumber(contract)]),
+		);
+		host.setBalance(address, 10n);
+		host.call = succeed;
+		host.create = (params) => ({ ...succeed(params), address });
+		return { host, gasLimits };
+	};
+
+	type Handler = (
+		frame: ReturnType<typeof frameOn>,
+		host: ReturnType<typeof makeHost>["host"],
+	) => unknown;
+
+	/** Runs the opcode once per stack (top first) and returns each cost. */
+	const costs = (
+		handler: Handler,
+		hardfork: Hardfork.HardforkType | undefined,
+		...stacks: bigint[][]
+	) => {
+		const frame = frameOn(hardfork);
+		const { host } = makeHost();
+		return stacks.map((stack) => {
+			const before = frame.gasRemaining;
+			frame.stack.push(...stack.toReversed());
+			expect(handler(frame, host)).toBeNull();
+			return before - frame.gasRemaining;
+		});
+	};
+
+	const callStack = (to: bigint, value = 0n) => [0n, to, value, 0n, 0n, 0n, 0n];
+	const readStack = (to: bigint) => [0n, to, 0n, 0n, 0n, 0n];
+
+	it.each([
+		[Hardfork.HOMESTEAD, 40n, 40n],
+		[Hardfork.TANGERINE_WHISTLE, 700n, 700n], // EIP-150
+		[Hardfork.ISTANBUL, 700n, 700n],
+		[Hardfork.BERLIN, 2600n, 100n], // EIP-2929
+		[Hardfork.OSAKA, 2600n, 100n],
+		[undefined, 2600n, 100n],
+	])("%s: the first call costs %s and the next %s", (hardfork, first, next) => {
+		const to = callStack(contract);
+		const read = readStack(contract);
+		expect(costs(call, hardfork, to, to)).toEqual([first, next]);
+		expect(costs(callcode, hardfork, to, to)).toEqual([first, next]);
+		expect(costs(delegatecall, hardfork, read, read)).toEqual([first, next]);
+		if (hardfork === Hardfork.HOMESTEAD) return;
+		if (hardfork === Hardfork.TANGERINE_WHISTLE) return;
+		expect(costs(staticcall, hardfork, read, read)).toEqual([first, next]);
+	});
+
+	it("charges 25000 more to send value to an empty account", () => {
+		// The callee does not use the 2300 stipend, so 9000 - 2300 remains.
+		const send = 9000n - 2300n;
+		const on = Hardfork.BERLIN;
+		expect(costs(call, on, callStack(contract, 1n))).toEqual([2600n + send]);
+		expect(costs(call, on, callStack(absent, 1n))).toEqual([
+			2600n + send + 25000n,
+		]);
+		expect(costs(call, on, callStack(absent))).toEqual([2600n]);
+		expect(costs(callcode, on, callStack(absent, 1n))).toEqual([2600n + send]);
+		// Before EIP-161 the value did not matter.
+		expect(costs(call, Hardfork.HOMESTEAD, callStack(absent))).toEqual([
+			40n + 25000n,
+		]);
+	});
+
+	it("charges for the delegate of an EIP-7702 account from Prague", () => {
+		const to = callStack(delegator);
+		expect(costs(call, Hardfork.CANCUN, to, to)).toEqual([2600n, 100n]);
+		expect(costs(call, Hardfork.PRAGUE, to, to)).toEqual([5200n, 200n]);
+		expect(costs(call, Hardfork.PRAGUE, callStack(contract), to)).toEqual([
+			2600n,
+			2700n,
+		]);
+	});
+
+	it("caps forwarded gas at 63/64 from EIP-150 and fails before it", () => {
+		const all = [2n ** 256n - 1n, contract, 0n, 0n, 0n, 0n, 0n].toReversed();
+		const { host, gasLimits } = makeHost();
+		const frame = frameOn(Hardfork.TANGERINE_WHISTLE);
+		frame.stack.push(...all);
+		expect(call(frame, host)).toBeNull();
+		const left = GAS - 700n;
+		expect(gasLimits).toEqual([left - left / 64n]);
+
+		const early = frameOn(Hardfork.HOMESTEAD);
+		early.stack.push(...all);
+		expect(call(early, host)).toEqual({ type: "OutOfGas" });
+		expect(gasLimits).toHaveLength(1);
+	});
+
+	it("returns the stipend when the call depth limit stops a call", () => {
+		const { host, gasLimits } = makeHost();
+		const frame = frameOn(Hardfork.OSAKA);
+		frame.callDepth = 1024;
+		frame.stack.push(...callStack(contract, 1n).toReversed());
+		expect(call(frame, host)).toBeNull();
+		expect(GAS - frame.gasRemaining).toBe(2600n + 9000n - 2300n);
+		expect(frame.stack).toEqual([0n]);
+		expect(gasLimits).toEqual([]);
+	});
+
+	it("charges for init code words from Shanghai and limits their number", () => {
+		// 33 bytes: two words of memory cost 6 and hashing them costs 12.
+		const of = (length: bigint) => [0n, 0n, length, 0n];
+		const plain = (length: bigint) => of(length).slice(0, 3);
+		expect(costs(create, Hardfork.LONDON, plain(33n))).toEqual([32006n]);
+		expect(costs(create, Hardfork.SHANGHAI, plain(33n))).toEqual([32010n]);
+		expect(costs(create2, Hardfork.LONDON, of(33n))).toEqual([32018n]);
+		expect(costs(create2, Hardfork.SHANGHAI, of(33n))).toEqual([32022n]);
+
+		const attempt = (hardfork: Hardfork.HardforkType, length: bigint) => {
+			const frame = frameOn(hardfork);
+			frame.stack.push(...plain(length).toReversed());
+			return create(frame, makeHost().host);
+		};
+		expect(attempt(Hardfork.LONDON, 49153n)).toBeNull();
+		expect(attempt(Hardfork.SHANGHAI, 49152n)).toBeNull();
+		expect(attempt(Hardfork.SHANGHAI, 49153n)).toEqual({ type: "OutOfGas" });
+	});
+
+	it.each([
+		[Hardfork.HOMESTEAD, 0n, 0n, 24000n],
+		[Hardfork.TANGERINE_WHISTLE, 5000n, 30000n, 24000n],
+		[Hardfork.ISTANBUL, 5000n, 30000n, 24000n],
+		[Hardfork.BERLIN, 7600n, 32600n, 24000n],
+		[Hardfork.LONDON, 7600n, 32600n, 0n],
+	])(
+		"%s: SELFDESTRUCT costs %s, or %s to an empty account, and refunds %s",
+		(hardfork, existing, empty, refund) => {
+			expect(costs(selfdestruct, hardfork, [contract])).toEqual([existing]);
+			expect(costs(selfdestruct, hardfork, [absent])).toEqual([empty]);
+			const frame = frameOn(hardfork);
+			frame.stack.push(contract);
+			expect(selfdestruct(frame, makeHost().host)).toBeNull();
+			expect(frame.gasRefunds ?? 0n).toBe(refund);
+			expect(frame.stopped).toBe(true);
+		},
+	);
 });

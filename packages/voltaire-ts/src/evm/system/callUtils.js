@@ -1,4 +1,5 @@
 import { memoryExpansionCost as frameMemoryExpansionCost } from "../Frame/memoryExpansionCost.js";
+import { chargeCall, createCost, createGasLimit } from "./callGas.js";
 
 /**
  * Shared utilities for CALL-type and CREATE-type opcodes.
@@ -175,29 +176,6 @@ function expandAndReadMemory(frame, endBytes, off, len) {
 }
 
 /**
- * Compute EIP-150 base, forwarded, and stipend-adjusted gas for a CALL-family opcode.
- * @param {import("../Frame/FrameType.js").BrandedFrame} frame
- * @param {bigint} requestedGas
- * @param {bigint} transferValue
- * @param {number} maxEnd
- */
-function computeCallGas(frame, requestedGas, transferValue, maxEnd) {
-	let gasCost = 700n;
-	if (transferValue > 0n) gasCost += 9000n;
-	if (maxEnd > 0) gasCost += memoryExpansionCost(frame, maxEnd);
-	const gasLimit =
-		requestedGas > BigInt(Number.MAX_SAFE_INTEGER)
-			? BigInt(Number.MAX_SAFE_INTEGER)
-			: requestedGas;
-	const gasAfterCharge =
-		frame.gasRemaining >= gasCost ? frame.gasRemaining - gasCost : 0n;
-	const maxGas = gasAfterCharge - gasAfterCharge / 64n;
-	const forwardedGas = gasLimit < maxGas ? gasLimit : maxGas;
-	const availableGas = transferValue > 0n ? forwardedGas + 2300n : forwardedGas;
-	return { gasCost, forwardedGas, availableGas };
-}
-
-/**
  * Shared post-pop execution for CALL / CALLCODE / DELEGATECALL / STATICCALL.
  * @param {import("../Frame/FrameType.js").BrandedFrame} frame
  * @param {import("../Host/HostType.js").BrandedHost | undefined} host
@@ -226,14 +204,16 @@ export function executeCall(frame, host, opts) {
 	);
 	if (!bounds) return { type: "OutOfBounds" };
 
-	const { gasCost, forwardedGas, availableGas } = computeCallGas(
-		frame,
-		opts.gas,
-		opts.transferValue,
-		bounds.maxEnd,
-	);
-	const gasErr = consumeGas(frame, gasCost + forwardedGas);
-	if (gasErr) return gasErr;
+	const target = bigintToAddress(opts.address);
+	const gas = chargeCall(frame, host, {
+		callType: opts.callType,
+		gas: opts.gas,
+		target,
+		transferValue: opts.transferValue,
+		memoryEnd: bounds.maxEnd,
+	});
+	if (!gas) return { type: "OutOfGas" };
+	const { availableGas } = gas;
 
 	const inputData = expandAndReadMemory(
 		frame,
@@ -243,7 +223,7 @@ export function executeCall(frame, host, opts) {
 	);
 
 	if (frame.callDepth >= 1024) {
-		frame.gasRemaining += forwardedGas;
+		frame.gasRemaining += availableGas;
 		frame.returnData = new Uint8Array(0);
 		const pushErr = pushStack(frame, 0n);
 		if (pushErr) return pushErr;
@@ -260,7 +240,7 @@ export function executeCall(frame, host, opts) {
 
 	const result = host.call({
 		callType: opts.callType,
-		target: bigintToAddress(opts.address),
+		target,
 		value: opts.value,
 		gasLimit: availableGas,
 		input: inputData,
@@ -343,10 +323,11 @@ export function executeCreate(frame, host, opts) {
 	const bounds = parseCreateBounds(opts.offset, opts.length);
 	if (!bounds) return { type: "OutOfBounds" };
 
-	const perWordCost = opts.opName === "CREATE2" ? 8n : 2n;
-	let gasCost = 32000n + BigInt(wordCount(bounds.len)) * perWordCost;
-	if (bounds.len > 0) gasCost += memoryExpansionCost(frame, bounds.endBytes);
-
+	const gasCost = createCost(frame, opts.opName, bounds);
+	if (gasCost === null) {
+		frame.gasRemaining = 0n;
+		return { type: "OutOfGas" };
+	}
 	const gasErr = consumeGas(frame, gasCost);
 	if (gasErr) return gasErr;
 
@@ -372,7 +353,7 @@ export function executeCreate(frame, host, opts) {
 		};
 	}
 
-	const maxGas = frame.gasRemaining - frame.gasRemaining / 64n;
+	const maxGas = createGasLimit(frame);
 	frame.gasRemaining -= maxGas;
 
 	const result = host.create({
