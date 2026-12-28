@@ -30,25 +30,25 @@ Creates EventLog instance from parameters.
 
 ## Static Constructors
 
-### [EventLog.from(params)](./from.js.md)
+### [EventLog.from(params)](./from.mdx)
 
 Loose constructor accepting event log parameters. Same as factory.
 
-### [EventLog.create(params)](./create.js.md)
+### [EventLog.create(params)](./create.mdx)
 
 ```typescript
 create(params: EventLogParams): BrandedEventLog
 ```
 Creates event log from parameters.
 
-### [EventLog.clone(log)](./clone.js.md)
+### [EventLog.clone(log)](./clone.mdx)
 
 ```typescript
 clone(log: BrandedEventLog): BrandedEventLog
 ```
 Deep clones event log including topics array and data bytes.
 
-### [EventLog.copy(log)](./copy.js.md)
+### [EventLog.copy(log)](./copy.js)
 
 ```typescript
 copy(log: BrandedEventLog): BrandedEventLog
@@ -57,28 +57,28 @@ Creates shallow copy of event log.
 
 ## Static Accessors
 
-### [EventLog.getTopic0(log)](./getTopic0.js.md)
+### [EventLog.getTopic0(log)](./getTopic0.js)
 
 ```typescript
 getTopic0(log: BrandedEventLog): HashType | undefined
 ```
 Returns topic0 (event signature hash). Returns undefined if no topics.
 
-### [EventLog.getSignature(log)](./getSignature.js.md)
+### [EventLog.getSignature(log)](./getSignature.js)
 
 ```typescript
 getSignature(log: BrandedEventLog): HashType | undefined
 ```
 Alias for getTopic0. Returns event signature hash.
 
-### [EventLog.getIndexedTopics(log)](./getIndexedTopics.js.md)
+### [EventLog.getIndexedTopics(log)](./getIndexedTopics.js)
 
 ```typescript
 getIndexedTopics(log: BrandedEventLog): readonly HashType[]
 ```
 Returns indexed parameters (topic1-topic3). Excludes topic0.
 
-### [EventLog.getIndexed(log)](./getIndexed.js.md)
+### [EventLog.getIndexed(log)](./getIndexed.js)
 
 ```typescript
 getIndexed(log: BrandedEventLog): readonly HashType[]
@@ -87,14 +87,14 @@ Alias for getIndexedTopics.
 
 ## Static Filtering
 
-### [EventLog.matchesAddress(log, address)](./matchesAddress.js.md)
+### [EventLog.matchesAddress(log, address)](./matchesAddress.js)
 
 ```typescript
 matchesAddress(log: BrandedEventLog, address: AddressType | AddressType[]): boolean
 ```
 Checks if log matches address filter. Accepts single address or array.
 
-### [EventLog.matchesTopics(log, topics)](./matchesTopics.js.md)
+### [EventLog.matchesTopics(log, topics)](./matchesTopics.js)
 
 ```typescript
 matchesTopics(log: BrandedEventLog, topics: readonly (HashType | HashType[] | null)[]): boolean
@@ -103,7 +103,7 @@ Checks if log matches topic filter. `null` entries match any topic. Array entrie
 
 **Aliases:** `EventLog.matches(log, topics)`
 
-### [EventLog.matchesFilter(log, filter)](./matchesFilter.js.md)
+### [EventLog.matchesFilter(log, filter)](./matchesFilter.js)
 
 ```typescript
 matchesFilter(log: BrandedEventLog, filter: Filter): boolean
@@ -112,7 +112,7 @@ Checks if log matches complete filter including address, topics, block range, an
 
 **Aliases:** `EventLog.matchesAll(log, filter)`
 
-### [EventLog.filterLogs(logs, filter)](./filterLogs.js.md)
+### [EventLog.filterLogs(logs, filter)](./filterLogs.js)
 
 ```typescript
 filterLogs(logs: readonly BrandedEventLog[], filter: Filter): BrandedEventLog[]
@@ -121,21 +121,21 @@ Filters array of logs by filter criteria.
 
 ## Static Utilities
 
-### [EventLog.isRemoved(log)](./isRemoved.js.md)
+### [EventLog.isRemoved(log)](./isRemoved.js)
 
 ```typescript
 isRemoved(log: BrandedEventLog): boolean
 ```
 Checks if log was removed due to chain reorganization.
 
-### [EventLog.wasRemoved(log)](./wasRemoved.js.md)
+### [EventLog.wasRemoved(log)](./wasRemoved.js)
 
 ```typescript
 wasRemoved(log: BrandedEventLog): boolean
 ```
 Alias for isRemoved.
 
-### [EventLog.sortLogs(logs)](./sortLogs.js.md)
+### [EventLog.sortLogs(logs)](./sortLogs.js)
 
 ```typescript
 sortLogs(logs: readonly BrandedEventLog[]): BrandedEventLog[]

@@ -16,47 +16,47 @@ Creates Address instance from various input types.
 
 **Returns:** Address instance
 
-**Throws:** [InvalidAddressError](./AddressType/errors.js.md#invalidaddresserror) if invalid
+**Throws:** [InvalidAddressError](./errors.js) if invalid
 
 ## Static Constructors
 
-### [Address.from(value)](./AddressType/from.js.md)
+### [Address.from(value)](./from.mdx)
 
 Loose constructor accepting multiple formats. Same as factory.
 
-### [Address.fromBase64(value)](./AddressType/fromBase64.js.md)
+### [Address.fromBase64(value)](./from-base64.mdx)
 
 ```typescript
 fromBase64(value: string): Address
 ```
 Decodes base64 string to Address.
 
-### [Address.fromHex(value)](./AddressType/fromHex.js.md)
+### [Address.fromHex(value)](./from-hex.mdx)
 
 ```typescript
 fromHex(value: string): Address
 ```
 Parses hex string (with/without 0x prefix).
 
-**Throws:** [InvalidAddressError](./AddressType/errors.js.md#invalidaddresserror) if not 40 hex chars
+**Throws:** [InvalidAddressError](./errors.js) if not 40 hex chars
 
-### [Address.fromBytes(value)](./AddressType/fromBytes.js.md)
+### [Address.fromBytes(value)](./from-bytes.mdx)
 
 ```typescript
 fromBytes(value: Uint8Array): Address
 ```
 Creates from byte array.
 
-**Throws:** [InvalidAddressError](./AddressType/errors.js.md#invalidaddresserror) if length !== 20
+**Throws:** [InvalidAddressError](./errors.js) if length !== 20
 
-### [Address.fromNumber(value)](./AddressType/fromNumber.js.md)
+### [Address.fromNumber(value)](./from-number.mdx)
 
 ```typescript
 fromNumber(value: number | bigint): Address
 ```
 Creates from numeric value, zero-padded left to 20 bytes.
 
-### [Address.fromPublicKey(x, y)](./AddressType/fromPublicKey.js.md)
+### [Address.fromPublicKey(x, y)](./from-public-key.mdx)
 
 ```typescript
 fromPublicKey(x: Uint8Array, y: Uint8Array): Address
@@ -68,116 +68,109 @@ Derives address from ECDSA public key coordinates. Keccak-256 hash of concatenat
 - `x`: 32-byte x coordinate
 - `y`: 32-byte y coordinate
 
-### [Address.fromAbiEncoded(value)](./AddressType/fromAbiEncoded.js.md)
+### [Address.fromAbiEncoded(value)](./from-abi-encoded.mdx)
 
 ```typescript
 fromAbiEncoded(value: Uint8Array): Address
 ```
 Decodes from ABI-encoded 32-byte format (12 zero bytes + 20 address bytes).
 
-**Throws:** [InvalidAddressError](./AddressType/errors.js.md#invalidaddresserror) if invalid padding
+**Throws:** [InvalidAddressError](./errors.js) if invalid padding
 
 ## Static Utilities
 
-### [Address.toHex(addr)](./AddressType/toHex.js.md)
+### [Address.toHex(addr)](./to-hex.mdx)
 
 ```typescript
 toHex(addr: Address): string
 ```
 Returns lowercase hex string with 0x prefix.
 
-### [Address.toChecksummed(addr)](./AddressType/toChecksummed.js.md)
+### [Address.toChecksummed(addr)](./to-checksummed.mdx)
 
 ```typescript
 toChecksummed(addr: Address): string
 ```
 Returns EIP-55 checksummed hex string.
 
-### [Address.toLowercase(addr)](./AddressType/toLowercase.js.md)
+### [Address.toLowercase(addr)](./to-lowercase.mdx)
 
 ```typescript
 toLowercase(addr: Address): string
 ```
 Returns lowercase hex (no 0x).
 
-### [Address.toUppercase(addr)](./AddressType/toUppercase.js.md)
+### [Address.toUppercase(addr)](./to-uppercase.mdx)
 
 ```typescript
 toUppercase(addr: Address): string
 ```
 Returns uppercase hex (no 0x).
 
-### [Address.toU256(addr)](./AddressType/toU256.js.md)
+### [Address.toU256(addr)](./to-u256.mdx)
 
 ```typescript
 toU256(addr: Address): bigint
 ```
 Converts to uint256 bigint.
 
-### [Address.toAbiEncoded(addr)](./AddressType/toAbiEncoded.js.md)
+### [Address.toAbiEncoded(addr)](./to-abi-encoded.mdx)
 
 ```typescript
 toAbiEncoded(addr: Address): Uint8Array
 ```
 Returns 32-byte ABI-encoded format.
 
-### [Address.toShortHex(addr)](./AddressType/toShortHex.js.md)
+### [Address.toShortHex(addr)](./to-short-hex.mdx)
 
 ```typescript
 toShortHex(addr: Address): string
 ```
 Returns abbreviated format: `0x1234...5678`
 
-### [Address.prettyPrint(addr)](./AddressType/prettyPrint.js.md)
-
-```typescript
-prettyPrint(addr: Address): string
-```
-Returns checksummed representation.
-
-### [Address.isZero(addr)](./AddressType/isZero.js.md)
+### [Address.isZero(addr)](./is-zero.mdx)
 
 ```typescript
 isZero(addr: Address): boolean
 ```
 Checks if all bytes are zero.
 
-### [Address.equals(a, b)](./AddressType/equals.js.md)
+### [Address.equals(a, b)](./equals.mdx)
 
 ```typescript
 equals(a: Address, b: Address): boolean
 ```
 Constant-time equality comparison.
 
-### [Address.isValid(value)](./AddressType/isValid.js.md)
+### [Address.isValid(value)](./is-valid.mdx)
 
 ```typescript
 isValid(value: unknown): boolean
 ```
 Validates if value is valid address format.
 
-### [Address.isValidChecksum(value)](./AddressType/isValidChecksum.js.md)
+### [Address.isValidChecksum(value)](./is-valid-checksum.mdx)
 
 ```typescript
 isValidChecksum(value: string): boolean
 ```
 Validates EIP-55 checksum correctness.
 
-### [Address.is(value)](./AddressType/is.js.md)
+### [Address.is(value)](./is.mdx)
 
 ```typescript
 is(value: unknown): value is Address
 ```
 Type guard checking if value is Address instance.
 
-### [Address.zero()](./AddressType/zero.js.md)
+### [Address.zero()](./zero.mdx)
 
 ```typescript
 zero(): Address
 ```
 Returns zero address (0x0000...0000).
 
-### [Address.compare(a, b)](./AddressType/compare.js.md)
+### [Address.compare(a, b)](./compare.mdx)
 
 ```typescript
 compare(a: Address, b: Address): -1 | 0 | 1
@@ -190,26 +183,26 @@ Lexicographic comparison.
 - `0` if a === b
 - `1` if a > b
 
-### [Address.lessThan(a, b)](./AddressType/lessThan.js.md)
+### [Address.lessThan(a, b)](./less-than.mdx)
 
 ```typescript
 lessThan(a: Address, b: Address): boolean
 ```
 
-### [Address.greaterThan(a, b)](./AddressType/greaterThan.js.md)
+### [Address.greaterThan(a, b)](./greater-than.mdx)
 
 ```typescript
 greaterThan(a: Address, b: Address): boolean
 ```
 
-### [Address.calculateCreateAddress(addr, nonce)](./AddressType/calculateCreateAddress.js.md)
+### [Address.calculateCreateAddress(addr, nonce)](./calculate-create-address.mdx)
 
 ```typescript
 calculateCreateAddress(addr: Address, nonce: bigint): Address
 ```
 Calculates contract address from CREATE opcode. RLP-encodes [address, nonce], takes Keccak-256 hash.
 
-### [Address.calculateCreate2Address(addr, salt, initCode)](./AddressType/calculateCreate2Address.js.md)
+### [Address.calculateCreate2Address(addr, salt, initCode)](./calculate-create2-address.mdx)
 
 ```typescript
 calculateCreate2Address(addr: Address, salt: Uint8Array, initCode: Uint8Array): Address
@@ -242,7 +235,7 @@ Instance methods delegate to AddressType namespace functions.
 ## Constants
 
 ```typescript
-Address.SIZE = 20; // See [constants.js.md](./AddressType/constants.js.md)
+Address.SIZE; // 20
 ```
 
 ## Implementation

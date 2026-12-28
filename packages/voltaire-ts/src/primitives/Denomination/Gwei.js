@@ -122,7 +122,7 @@ export function toEther(gwei) {
  * @returns {Uint.Type}
  */
 export function toU256(gwei) {
-	return /** @type {Uint.Type} */ (/** @type {unknown} */ (gwei));
+	return Uint.from(gwei);
 }
 
 /**

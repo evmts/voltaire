@@ -2,10 +2,10 @@
  * Tests for State module - Storage keys and state constants
  */
 
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 import type { AddressType as BrandedAddress } from "../Address/AddressType.js";
 import { EMPTY_CODE_HASH, EMPTY_TRIE_ROOT } from "./constants.js";
-import * as StorageKey from "./index.js";
+import StorageKeyFactory, * as StorageKey from "./index.js";
 import type { StorageKeyType } from "./StorageKeyType.js";
 
 // ============================================================================
@@ -23,6 +23,7 @@ const addr2 = createAddress(0x02);
 const addr3 = createAddress(0x03);
 const zeroAddr = createAddress(0x00);
 const maxAddr = createAddress(0xff);
+const maxSlot = (1n << 256n) - 1n;
 
 // ============================================================================
 // Constants Tests
@@ -45,14 +46,6 @@ describe("EMPTY_CODE_HASH", () => {
 			0x7b, 0xfa, 0xd8, 0x04, 0x5d, 0x85, 0xa4, 0x70,
 		]);
 		expect(Array.from(EMPTY_CODE_HASH)).toEqual(Array.from(expected));
-	});
-
-	it("is immutable constant", () => {
-		const original = Array.from(EMPTY_CODE_HASH);
-		// Note: In JavaScript, Uint8Arrays are mutable even if const
-		// This test just verifies the initial value is correct
-		expect(EMPTY_CODE_HASH[0]).toBe(0xc5);
-		expect(original[0]).toBe(0xc5);
 	});
 });
 
@@ -95,7 +88,7 @@ describe("StorageKey.is", () => {
 	it("returns true for key with large slot", () => {
 		const key: StorageKeyType = {
 			address: addr1,
-			slot: 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffn,
+			slot: maxSlot,
 		};
 		expect(StorageKey.is(key)).toBe(true);
 	});
@@ -152,16 +145,9 @@ describe("StorageKey.create", () => {
 		expect(key.slot).toBe(0n);
 	});
 
-	it("creates key with zero slot", () => {
-		const key = StorageKey.create(addr1, 0n);
-		expect(key.slot).toBe(0n);
-	});
-
 	it("creates key with large slot", () => {
-		const largeSlot =
-			0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffn;
-		const key = StorageKey.create(addr1, largeSlot);
-		expect(key.slot).toBe(largeSlot);
+		const key = StorageKey.create(addr1, maxSlot);
+		expect(key.slot).toBe(maxSlot);
 	});
 
 	it("creates key with zero address", () => {
@@ -223,8 +209,6 @@ describe("StorageKey.equals", () => {
 	});
 
 	it("handles maximum slot values", () => {
-		const maxSlot =
-			0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffn;
 		const key1: StorageKeyType = { address: addr1, slot: maxSlot };
 		const key2: StorageKeyType = { address: addr1, slot: maxSlot };
 		expect(StorageKey.equals(key1, key2)).toBe(true);
@@ -246,10 +230,11 @@ describe("StorageKey.equals", () => {
 		expect(StorageKey.equals(key1, key2)).toBe(false);
 	});
 
-	it("works with from conversion", () => {
-		const key1: StorageKeyType = { address: addr1, slot: 42n };
-		const key2: StorageKeyType = { address: addr1, slot: 42n };
-		expect(StorageKey.equals(key1, key2)).toBe(true);
+	it("compares converted keys by address bytes and slot", () => {
+		const key = StorageKey.create(addr1, 42n);
+		const converted = StorageKey.from({ address: createAddress(1), slot: 42n });
+		expect(converted).toEqual(key);
+		expect(StorageKey.equals(key, converted)).toBe(true);
 	});
 });
 
@@ -258,11 +243,13 @@ describe("StorageKey.equals", () => {
 // ============================================================================
 
 describe("StorageKey.toString", () => {
-	it("converts key to string", () => {
-		const key: StorageKeyType = { address: addr1, slot: 0n };
-		const str = StorageKey.toString(key);
-		expect(typeof str).toBe("string");
-		expect(str.length).toBeGreaterThan(0);
+	it.each([
+		{ slot: 0n, hex: "0".repeat(64) },
+		{ slot: 42n, hex: `${"0".repeat(62)}2a` },
+		{ slot: maxSlot, hex: "f".repeat(64) },
+	])("formats slot $slot as fixed-width lowercase hex", ({ slot, hex }) => {
+		const key = StorageKey.create(addr1, slot);
+		expect(StorageKey.toString(key)).toBe(`${"01".repeat(20)}_${hex}`);
 	});
 
 	it("produces deterministic output", () => {
@@ -283,107 +270,33 @@ describe("StorageKey.toString", () => {
 		const key2: StorageKeyType = { address: addr1, slot: 43n };
 		expect(StorageKey.toString(key1)).not.toBe(StorageKey.toString(key2));
 	});
-
-	it("handles zero slot", () => {
-		const key: StorageKeyType = { address: addr1, slot: 0n };
-		const str = StorageKey.toString(key);
-		expect(str).toContain("_");
-		expect(str).toMatch(/^[0-9a-f]+_[0-9a-f]+$/);
-	});
-
-	it("handles large slot values", () => {
-		const key: StorageKeyType = {
-			address: addr1,
-			slot: 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffn,
-		};
-		const str = StorageKey.toString(key);
-		expect(str).toContain("_");
-	});
-
-	it("contains underscore separator", () => {
-		const key: StorageKeyType = { address: addr1, slot: 42n };
-		const str = StorageKey.toString(key);
-		expect(str).toContain("_");
-		expect(str.split("_").length).toBe(2);
-	});
-
-	it("works consistently", () => {
-		const key: StorageKeyType = { address: addr1, slot: 42n };
-		const str1 = StorageKey.toString(key);
-		const str2 = StorageKey.toString(key);
-		expect(str1).toBe(str2);
-	});
 });
 
 describe("StorageKey.fromString", () => {
-	it("parses valid string back to key", () => {
-		const original: StorageKeyType = { address: addr1, slot: 42n };
-		const str = StorageKey.toString(original);
-		const parsed = StorageKey.fromString(str);
-		expect(parsed).toBeDefined();
-		// biome-ignore lint/style/noNonNullAssertion: asserted above with toBeDefined
-		expect(StorageKey.equals(original, parsed!)).toBe(true);
+	const address = "aB".repeat(20);
+	const slot = `${"0".repeat(62)}Fe`;
+
+	it("parses mixed-case hex and normalizes the map key", () => {
+		const text = `${address}_${slot}`;
+		const parsed = StorageKey.fromString(text);
+		assert.isDefined(parsed);
+		expect(parsed).toEqual({ address: createAddress(0xab), slot: 0xfen });
+		expect(StorageKey.toString(parsed)).toBe(text.toLowerCase());
 	});
 
-	it("round-trips correctly", () => {
-		const key: StorageKeyType = { address: addr2, slot: 12345n };
-		const str = StorageKey.toString(key);
-		const parsed = StorageKey.fromString(str);
-		expect(parsed).toBeDefined();
-		expect(parsed?.slot).toBe(key.slot);
-		expect(Array.from(parsed?.address)).toEqual(Array.from(key.address));
-	});
-
-	it("handles zero slot", () => {
-		const key: StorageKeyType = { address: addr1, slot: 0n };
-		const str = StorageKey.toString(key);
-		const parsed = StorageKey.fromString(str);
-		expect(parsed).toBeDefined();
-		expect(parsed?.slot).toBe(0n);
-	});
-
-	it("handles large slot values", () => {
-		const largeSlot =
-			0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffn;
-		const key: StorageKeyType = { address: addr1, slot: largeSlot };
-		const str = StorageKey.toString(key);
-		const parsed = StorageKey.fromString(str);
-		expect(parsed).toBeDefined();
-		expect(parsed?.slot).toBe(largeSlot);
-	});
-
-	it("returns undefined for invalid string", () => {
-		expect(StorageKey.fromString("invalid")).toBeUndefined();
-	});
-
-	it("returns undefined for missing separator", () => {
-		expect(StorageKey.fromString("0123456789abcdef")).toBeUndefined();
-	});
-
-	it("returns undefined for too many separators", () => {
-		expect(StorageKey.fromString("01_02_03")).toBeUndefined();
-	});
-
-	it("returns undefined for invalid hex", () => {
-		expect(
-			StorageKey.fromString(
-				"ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ_0000000000000000000000000000000000000000000000000000000000000000",
-			),
-		).toBeUndefined();
-	});
-
-	it("returns undefined for wrong address length", () => {
-		expect(
-			StorageKey.fromString(
-				"01020304_0000000000000000000000000000000000000000000000000000000000000000",
-			),
-		).toBeUndefined();
-	});
-
-	it("returns undefined for wrong slot length", () => {
-		expect(
-			StorageKey.fromString("0101010101010101010101010101010101010101_0102"),
-		).toBeUndefined();
+	it.each([
+		["missing separator", `${address}${slot}`],
+		["extra separator", `${address}_${slot}_`],
+		["empty address", `_${slot}`],
+		["empty slot", `${address}_`],
+		["short address", `${address.slice(1)}_${slot}`],
+		["long address", `0${address}_${slot}`],
+		["short slot", `${address}_${slot.slice(1)}`],
+		["long slot", `${address}_0${slot}`],
+		["non-hex address", `${address.slice(1)}z_${slot}`],
+		["non-hex slot", `${address}_${slot.slice(1)}z`],
+	])("rejects a key with %s", (_, text) => {
+		expect(StorageKey.fromString(text)).toBeUndefined();
 	});
 });
 
@@ -428,18 +341,9 @@ describe("StorageKey.hashCode", () => {
 	});
 
 	it("handles maximum slot values", () => {
-		const maxSlot =
-			0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffn;
 		const key: StorageKeyType = { address: addr1, slot: maxSlot };
 		const hash = StorageKey.hashCode(key);
 		expect(typeof hash).toBe("number");
-	});
-
-	it("works consistently", () => {
-		const key: StorageKeyType = { address: addr1, slot: 42n };
-		const hash1 = StorageKey.hashCode(key);
-		const hash2 = StorageKey.hashCode(key);
-		expect(hash1).toBe(hash2);
 	});
 });
 
@@ -513,53 +417,28 @@ describe("StorageKey in Map", () => {
 // ============================================================================
 
 describe("StorageKey edge cases", () => {
-	it("handles address with all zeros", () => {
-		const key: StorageKeyType = { address: zeroAddr, slot: 0n };
+	it.each([
+		{ byte: 0x00, slot: 0n },
+		{ byte: 0xff, slot: 0n },
+		{ byte: 0x02, slot: 12345n },
+		...[0n, 1n, 42n, 255n, 256n, 65535n, 65536n, maxSlot].map((slot) => ({
+			byte: 0x01,
+			slot,
+		})),
+	])("round-trips address byte $byte and slot $slot", ({ byte, slot }) => {
+		const key = StorageKey.create(createAddress(byte), slot);
 		expect(StorageKey.is(key)).toBe(true);
-		const str = StorageKey.toString(key);
-		const parsed = StorageKey.fromString(str);
-		expect(parsed).toBeDefined();
-		// biome-ignore lint/style/noNonNullAssertion: asserted above with toBeDefined
-		expect(StorageKey.equals(key, parsed!)).toBe(true);
+		const parsed = StorageKey.fromString(StorageKey.toString(key));
+		assert.isDefined(parsed);
+		expect(parsed).toEqual(key);
+		expect(StorageKey.equals(key, parsed)).toBe(true);
 	});
 
-	it("handles address with all 0xFF", () => {
-		const key: StorageKeyType = { address: maxAddr, slot: 0n };
-		expect(StorageKey.is(key)).toBe(true);
-		const str = StorageKey.toString(key);
-		const parsed = StorageKey.fromString(str);
-		expect(parsed).toBeDefined();
-		// biome-ignore lint/style/noNonNullAssertion: asserted above with toBeDefined
-		expect(StorageKey.equals(key, parsed!)).toBe(true);
-	});
-
-	it("handles slot at boundaries", () => {
-		const slots = [0n, 1n, 255n, 256n, 65535n, 65536n];
-		for (const slot of slots) {
-			const key: StorageKeyType = { address: addr1, slot };
-			const str = StorageKey.toString(key);
-			const parsed = StorageKey.fromString(str);
-			expect(parsed).toBeDefined();
-			expect(parsed?.slot).toBe(slot);
-		}
-	});
-
-	it("maintains reference semantics", () => {
-		const originalAddr = new Uint8Array(addr1);
-		const key: StorageKeyType = {
-			address: originalAddr as BrandedAddress,
-			slot: 42n,
-		};
-		// In JavaScript, objects are passed by reference
-		// Modifying the original array affects the key
-		// biome-ignore lint/style/noNonNullAssertion: test array access
-		const originalValue = originalAddr[0]!;
-		originalAddr[0] = 0xff;
-		// Since they share reference, both should be updated
-		expect(key.address[0]).toBe(0xff);
-		// This demonstrates why you should not mutate addresses after creating keys
-		// Reset for other tests
-		originalAddr[0] = originalValue;
+	it("keeps the address reference when constructing a key", () => {
+		const address = createAddress(1);
+		const key = StorageKeyFactory(address, 42n);
+		expect(key.address).toBe(address);
+		expect(key.slot).toBe(42n);
 	});
 
 	it("handles pattern addresses", () => {
@@ -570,8 +449,7 @@ describe("StorageKey edge cases", () => {
 		const key: StorageKeyType = { address: patternAddr, slot: 123456789n };
 		const str = StorageKey.toString(key);
 		const parsed = StorageKey.fromString(str);
-		expect(parsed).toBeDefined();
-		expect(Array.from(parsed?.address)).toEqual(Array.from(patternAddr));
+		expect(parsed).toEqual(key);
 	});
 });
 

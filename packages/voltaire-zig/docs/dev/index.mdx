@@ -14,7 +14,7 @@ cd voltaire
 pnpm install
 git submodule update --init --recursive
 
-# Build everything
+# Build the default Zig targets
 zig build
 
 # Run all tests
@@ -130,4 +130,4 @@ cd packages/voltaire-ts/docs && npx mint dev                 # Docs at localhost
 - Check inline comments in source files
 - Read test files for usage examples
 - Reference the Yellow Paper and EIPs for spec details
-- Zig docs: https://ziglang.org/documentation/0.15.1/
+- Zig 0.17.1 API reference: run `zig std` with the project toolchain.

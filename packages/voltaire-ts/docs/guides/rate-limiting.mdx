@@ -84,6 +84,10 @@ export function throttledRequest<T>(args: RequestArguments): Promise<T> {
 
 ## Effect (`voltaire-effect/transport`)
 
+<Warning>
+`voltaire-effect/transport` is part of voltaire-effect 2.x, which is not published to npm. The code below does not run against 1.0.1, the latest release. See [supported versions and migration](https://github.com/evmts/voltaire/blob/main/docs/VOLTAIRE_EFFECT_MIGRATION.md).
+</Warning>
+
 `RateLimitedTransport` wraps any `Transport` layer with a concurrency semaphore (`maxConcurrent`, default `10`) and minimum inter-request spacing (`minIntervalMs`, default `0`):
 
 ```typescript

@@ -41,14 +41,15 @@ export class Editor {
 
 	async init(): Promise<void> {
 		// Fetch type definitions from server (actual source files)
-		const baseUrl = window.location.origin;
+		const baseUrl = new URL(import.meta.env.BASE_URL, window.location.href)
+			.href;
 		const typeDefinitions: Record<string, string> = {};
 
 		// Fetch actual type definitions from server
 		await Promise.all(
 			VOLTAIRE_MODULES.map(async (modulePath) => {
 				try {
-					const res = await fetch(`${baseUrl}/${modulePath}.d.ts`);
+					const res = await fetch(`${baseUrl}${modulePath}.d.ts`);
 					if (res.ok) {
 						typeDefinitions[modulePath] = await res.text();
 					}
@@ -61,14 +62,14 @@ export class Editor {
 		// Build importMap for TypeScript LSP
 		const imports: Record<string, string> = {};
 		for (const modulePath of VOLTAIRE_MODULES) {
-			imports[modulePath] = `${baseUrl}/${modulePath}.d.ts`;
+			imports[modulePath] = `${baseUrl}${modulePath}.d.ts`;
 		}
 
 		// Load monaco with TypeScript LSP support
 		const importMapConfig = {
 			// $baseURL must match the origin of files being edited
 			// Without this, importMap resolution fails due to origin mismatch
-			$baseURL: `${baseUrl}/`,
+			$baseURL: baseUrl,
 			imports,
 			scopes: {},
 		} as NonNullable<

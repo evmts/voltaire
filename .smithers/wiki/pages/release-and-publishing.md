@@ -12,7 +12,7 @@ Landing a Change on Smithers Cloud pushes `main` to GitHub (`evmts/voltaire`), a
 ## End-to-End Post-Merge Pipeline
 
 ```text
-Smithers Cloud Land (person-approved Change, mirror: "push") or merged GitHub pull request
+GitHub pull request merged after independent review and required checks
   └──▶ Push to GitHub main
         ├──▶ Smithers Cloud CI (.smithers/flows/ci/flow.ts) + Lighthouse Audit Report
         ├──▶ GitHub Actions CI (.github/workflows/ci.yml) with shared build.smithers.sh cache

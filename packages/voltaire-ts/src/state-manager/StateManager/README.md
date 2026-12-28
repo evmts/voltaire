@@ -336,6 +336,6 @@ See `StateManager.test.ts` for comprehensive test examples.
 ## See Also
 
 - [FFI-BOUNDARY.md](./FFI-BOUNDARY.md) - Detailed FFI documentation
-- [StateManager.zig](../StateManager.zig) - Zig implementation
-- [c_api.zig](../c_api.zig) - FFI exports
-- [RPC vtable pattern](../ForkBackend.zig) - RPC client abstraction
+- [StateManager.zig](../../../../voltaire-zig/src/state-manager/StateManager.zig) - Zig implementation
+- [c_api.zig](../../../../voltaire-zig/src/state-manager/c_api.zig) - FFI exports
+- [RPC vtable pattern](../../../../voltaire-zig/src/state-manager/ForkBackend.zig) - RPC client abstraction

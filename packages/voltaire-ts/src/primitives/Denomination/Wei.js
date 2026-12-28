@@ -130,7 +130,7 @@ export function toEther(wei) {
  * @returns {Uint.Type}
  */
 export function toU256(wei) {
-	return /** @type {Uint.Type} */ (/** @type {unknown} */ (wei));
+	return Uint.from(wei);
 }
 
 /**
