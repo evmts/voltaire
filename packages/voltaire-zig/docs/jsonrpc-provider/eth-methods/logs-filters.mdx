@@ -4,7 +4,7 @@ description: Query event logs and create filters for monitoring
 ---
 
 <Warning>
-TypeScript-first: In Zig, build JSON payloads with `std.json` and POST via `std.http.Client`. Use `primitives.EventSignature` and `primitives.EventLog.parseEventLog` to work with topics and decode logs.
+TypeScript-first: In Zig, call `request` on a client from the `provider` module with the method name and parameters. Use `primitives.EventSignature` and `primitives.EventLog.parseEventLog` to work with topics and decode logs.
 </Warning>
 
 Query historical event logs and create filters to monitor new blocks, transactions, and events.
