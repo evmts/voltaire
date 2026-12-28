@@ -1,8 +1,11 @@
 # Zig 0.17.1 CI matrix
 name: CI
 
+# Pull requests run the pull_request event only. A push run for the same branch
+# would repeat every job, including four macOS jobs in the shared runner queue.
 on:
   push:
+    branches: [main]
   pull_request:
   schedule:
     - cron: '0 0 * * 0'
