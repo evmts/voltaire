@@ -1,261 +1,232 @@
 #!/usr/bin/env node
-import { spawn } from "node:child_process";
-/**
- * Generate ghost docs from all test sources across the repo.
- * - TypeScript/JavaScript: every *.(test|spec).{ts,tsx,js,jsx}
- * - Swift: every file under swift/Tests/** (Swift test files)
- * - Zig: extracts all `test "..." { ... }` blocks from .zig and .zig.md files
- * Outputs MDX files under docs/ghosts/tests/<language>/...
- */
-import { promises as fs } from "node:fs";
+/** Check all ghost fixtures or refresh an explicit list of repository-relative test sources. */
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 
-const REPO_ROOT = process.cwd();
-const OUTPUT_ROOT = path.join(REPO_ROOT, "docs", "ghosts", "tests");
+const root = path.resolve(import.meta.dirname, "..");
+const ts = "packages/voltaire-ts/";
+const zig = "packages/voltaire-zig/";
+const output = `${ts}docs/ghosts/tests/`;
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
-function run(cmd, args, opts = {}) {
-	return new Promise((resolve, reject) => {
-		const child = spawn(cmd, args, {
-			stdio: ["ignore", "pipe", "pipe"],
-			...opts,
-		});
-		let out = "";
-		let err = "";
-		child.stdout.on("data", (d) => {
-			out += d.toString();
-		});
-		child.stderr.on("data", (d) => {
-			err += d.toString();
-		});
-		child.on("close", (code) => {
-			if (code === 0) resolve(out);
-			else reject(new Error(err || `Command failed: ${cmd} ${args.join(" ")}`));
-		});
-	});
-}
-
-async function safeRmDir(dir) {
-	try {
-		await fs.rm(dir, { recursive: true, force: true });
-	} catch {}
-}
-
-async function ensureDir(dir) {
-	await fs.mkdir(dir, { recursive: true });
-}
-
-function _rel(p) {
-	return path.relative(REPO_ROOT, p).split(path.sep).join("/");
-}
-
-function mdxEscapeTitle(title) {
-	return title.replace(/"/g, '\\"');
-}
-
-function codeFenceLangByExt(ext) {
-	switch (ext) {
-		case ".ts":
-		case ".tsx":
-			return "typescript";
-		case ".js":
-		case ".jsx":
-			return "javascript";
-		case ".swift":
-			return "swift";
-		default:
-			return "zig";
+function trackedFiles() {
+	// Ask once, without a shell. Keep whitespace and reject conflicts and symlinks.
+	const listing = execFileSync(
+		"jj",
+		[
+			"--no-pager", "file", "list", "-T",
+			'if(conflict, "conflict", normal_value.file_type()) ++ "\\0" ++ path ++ "\\0"',
+		],
+		{ cwd: root, maxBuffer: 32 * 1024 * 1024 },
+	);
+	const fields = utf8.decode(listing).split("\0");
+	if (fields.pop() !== "" || !fields.length || fields.length % 2) {
+		throw new Error("Incomplete jj file listing");
 	}
-}
-
-function _mdxPathFromRel(relFile, languageRoot) {
-	// Keep directory structure under languageRoot, convert filename to .mdx
-	const parsed = path.parse(relFile);
-	const mdxFile = `${parsed.name.replace(/\.+/g, "-")}.mdx`;
-	return path.join(languageRoot, parsed.dir, mdxFile);
-}
-
-async function writeMdxFile(targetPath, frontmatter, body) {
-	const dir = path.dirname(targetPath);
-	await ensureDir(dir);
-	const content = `---\n${Object.entries(frontmatter)
-		.map(([k, v]) => `${k}: ${v}`)
-		.join("\n")}\n---\n\n${body}`;
-	await fs.writeFile(targetPath, content, "utf8");
-}
-
-async function gatherGitFiles(patternRegex) {
-	const out = await run("bash", ["-lc", "git ls-files"]);
-	const files = out
-		.split("\n")
-		.map((s) => s.trim())
-		.filter((s) => s.length > 0 && patternRegex.test(s));
+	const files = new Map();
+	for (let i = 0; i < fields.length; i += 2) {
+		files.set(fields[i + 1], fields[i]);
+	}
 	return files;
 }
 
-async function handleTSJSTests() {
-	const languageRoot = path.join(OUTPUT_ROOT, "typescript");
-	const testRegex = /\.(test|spec)\.(t|j)sx?$/;
-	const files = await gatherGitFiles(testRegex);
-	let count = 0;
-	for (const file of files) {
-		const abs = path.join(REPO_ROOT, file);
-		try {
-			await fs.stat(abs);
-		} catch {
-			// Skip files that no longer exist in working tree
-			continue;
-		}
-		const src = await fs.readFile(abs, "utf8");
-		const ext = path.extname(file);
-		const lang = codeFenceLangByExt(ext);
-		const body = [
-			`> Auto-generated from test file: ${file}`,
-			"",
-			`\`\`\`${lang}`,
-			src,
-			"```",
-			"",
-		].join("\n");
-		const title = mdxEscapeTitle(`[TS/JS] ${file}`);
-		const target = path.join(languageRoot, `${file}.mdx`);
-		await writeMdxFile(
-			target,
-			{ title: `'${title}'`, source: `'${file}'` },
-			body,
-		);
-		count++;
+function format(file) {
+	if (/\.(test|spec)\.[tj]sx?$/.test(file)) {
+		return {
+			dir: "typescript", title: "TS/JS", label: "test file",
+			fence: /\.tsx?$/.test(file) ? "typescript" : "javascript",
+		};
 	}
-	return count;
+	if (/^swift\/Tests\/.*\.swift$/.test(file)) {
+		return { dir: "swift", title: "Swift", label: "Swift test file", fence: "swift" };
+	}
+	if (/\.zig(\.md)?$/.test(file)) {
+		return { dir: "zig", title: "Zig", label: "Zig tests in", fence: "zig" };
+	}
 }
 
-async function handleSwiftTests() {
-	const languageRoot = path.join(OUTPUT_ROOT, "swift");
-	const swiftRegex = /^swift\/Tests\/.*\.swift$/;
-	const files = await gatherGitFiles(swiftRegex);
-	let count = 0;
-	for (const file of files) {
-		const abs = path.join(REPO_ROOT, file);
-		try {
-			await fs.stat(abs);
-		} catch {
-			continue;
+function candidates(files) {
+	const targets = new Map();
+	const sources = new Map();
+	for (const [file, type] of files) {
+		const language = format(file);
+		if (!language || file.startsWith(output)) continue;
+		if (type !== "file" || /[\r\n\\]/.test(file)) {
+			throw new Error(`Unsupported source (${type}): ${file}`);
 		}
-		const src = await fs.readFile(abs, "utf8");
-		const body = [
-			`> Auto-generated from Swift test file: ${file}`,
-			"",
-			"```swift",
-			src,
-			"```",
-			"",
-		].join("\n");
-		const title = mdxEscapeTitle(`[Swift] ${file}`);
-		const target = path.join(
-			languageRoot,
-			`${file.replace(/^swift\//, "")}.mdx`,
-		);
-		await writeMdxFile(
-			target,
-			{ title: `'${title}'`, source: `'${file}'` },
-			body,
-		);
-		count++;
+		// Keep package-local URLs. Give a colliding Zig mirror its own namespace.
+		const local = file.replace(/^packages\/voltaire-(ts|zig)\//, "");
+		const mirror = file.startsWith(zig) && files.has(ts + local);
+		const relative = mirror ? file : local;
+		const name = language.dir === "swift" ? relative.replace(/^swift\//, "") : relative;
+		const page = `${output}${language.dir}/${name}.mdx`;
+		const key = page.normalize().toLowerCase();
+		if (targets.has(key)) {
+			throw new Error(`Output collision: ${file} and ${targets.get(key)} -> ${page}`);
+		}
+		targets.set(key, file);
+		sources.set(file, { page, language, local });
 	}
-	return count;
+	return sources;
 }
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: zig parsing logic
-function* extractZigTestBlocks(content) {
-	// Finds test "name" { ...balanced braces... }
-	const lines = content.split(/\r?\n/);
-	const startRegex = /^\s*test\s*"([^"]+)"\s*\{\s*$/;
-	for (let i = 0; i < lines.length; i++) {
-		const m = lines[i].match(startRegex);
-		if (!m) continue;
-		const name = m[1];
-		let block = `${lines[i]}\n`;
-		let brace = 0;
-		// Count braces starting on this line from the first '{'
-		const restOfLine = lines[i].slice(lines[i].indexOf("{"));
-		for (const ch of restOfLine) {
-			if (ch === "{") brace++;
-			else if (ch === "}") brace--;
+// A named Zig test ends at its matching brace. Exclude quoted literals,
+// line comments and multiline string lines from the structural count.
+function zigBlocks(file, source) {
+	const lines = source.split(/\r?\n/);
+	const blocks = [];
+	let depth = 0;
+	let start;
+	let name;
+	for (const [i, line] of lines.entries()) {
+		if (/^\s*test\s*"/.test(line)) {
+			const match = line.match(/^\s*test\s*"((?:[^"\\]|\\.)+)"\s*\{/);
+			if (!match || depth) throw new Error(`Malformed Zig test at ${file}:${i + 1}`);
+			start = i;
+			name = match[1];
+		} else if (!depth || /^\s*\\\\/.test(line)) {
+			continue;
 		}
-		let j = i + 1;
-		while (j < lines.length && brace > 0) {
-			const line = lines[j];
-			for (const ch of line) {
-				if (ch === "{") brace++;
-				else if (ch === "}") brace--;
+		const syntax = line.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\/\/.*$/g, "");
+		if (/["']/.test(syntax)) throw new Error(`Unclosed literal at ${file}:${i + 1}`);
+		for (let j = 0; j < syntax.length; j++) {
+			if (syntax[j] === "{") depth++;
+			if (syntax[j] !== "}") continue;
+			depth--;
+			if (depth !== 0) continue;
+			if (syntax.slice(j + 1).trim()) throw new Error(`Trailing text at ${file}:${i + 1}`);
+			blocks.push({ name, text: lines.slice(start, i + 1).join("\n") });
+			break;
+		}
+	}
+	if (depth) throw new Error(`Unclosed Zig test at ${file}:${start + 1}`);
+	return blocks;
+}
+
+function header(file, language, legacy = false) {
+	const value = file.replaceAll("'", "''");
+	return [
+		"---",
+		`title: '[${language.title}] ${value}'`,
+		...(legacy ? [] : [`description: 'Test examples from ${value}'`]),
+		`source: '${value}'`,
+		"---", "",
+		`> Auto-generated from ${language.label}: ${file}`, "", "",
+	].join("\n");
+}
+
+function readText(file) {
+	const bytes = fs.readFileSync(path.join(root, file));
+	try {
+		return utf8.decode(bytes);
+	} catch {
+		throw new Error(`Invalid UTF-8: ${file}`);
+	}
+}
+
+function renderBody(file, language) {
+	const source = readText(file);
+	if (!source.trim() || source.includes("\0")) {
+		throw new Error(`Invalid or empty source: ${file}`);
+	}
+	const blocks = language.dir === "zig" ? zigBlocks(file, source) : [{ text: source }];
+	return blocks.map(({ name, text }) => {
+		const heading = name ? `### ${name}\n\n` : "";
+		let delimiter = "```";
+		for (const [run] of text.matchAll(/`{3,}/g)) {
+			if (run.length >= delimiter.length) delimiter = run + "`";
+		}
+		return `${heading}${delimiter}${language.fence}\n${text}\n${delimiter}\n`;
+	}).join("\n");
+}
+
+function currentPage(page) {
+	// Never follow a symlink through an output directory, including for new pages.
+	let target = root;
+	for (const part of page.split("/")) {
+		target = path.join(target, part);
+		const info = fs.lstatSync(target, { throwIfNoEntry: false });
+		if (!info) return;
+		if (info.isSymbolicLink()) throw new Error(`Symlink in output path: ${page}`);
+	}
+	return readText(page);
+}
+
+function plan(files, selected) {
+	const sources = candidates(files);
+	const pages = new Set(
+		[...files.keys()].filter((p) => p.startsWith(output) && p.endsWith(".mdx")),
+	);
+	const changes = [];
+	let total = 0;
+	for (const file of selected.size ? selected : sources.keys()) {
+		const item = sources.get(file);
+		if (!item) throw new Error(`Expected a tracked test source: ${file}`);
+		const { page, language, local } = item;
+		const body = renderBody(file, language);
+		if (!body && selected.size) throw new Error(`No named Zig tests in ${file}`);
+		if (!body) continue;
+		total++;
+		pages.delete(page);
+		const before = currentPage(page);
+		const prefix = header(file, language);
+		const after = prefix + body;
+		if (before === after) continue;
+		const legacy = header(local, language, true);
+		let status = "missing";
+		if (before !== undefined) {
+			const recognized = before.startsWith(prefix) || before.startsWith(legacy);
+			if (!recognized || !/\n`{3,}\n$/.test(before)) {
+				throw new Error(`Refusing to replace unrecognized page: ${page}`);
 			}
-			block += `${line}\n`;
-			j++;
+			status = before === legacy + body ? "metadata" : "changed";
 		}
-		// Advance i to end of block
-		i = j - 1;
-		yield { name, block };
+		changes.push({ file, page, before, after, status });
+	}
+	if (!total) throw new Error("No test sources produced pages");
+	return { changes, total, unmatched: selected.size ? [] : [...pages] };
+}
+
+function publish(changes) {
+	if (!changes.length) return;
+	const parent = path.dirname(path.join(root, output));
+	fs.mkdirSync(parent, { recursive: true });
+	const stage = fs.mkdtempSync(path.join(parent, ".ghost-tests-"));
+	try {
+		for (const [i, change] of changes.entries()) {
+			fs.writeFileSync(path.join(stage, String(i)), change.after);
+		}
+		for (const [i, { page, before }] of changes.entries()) {
+			if (currentPage(page) !== before) throw new Error(`Concurrent edit: ${page}`);
+			const target = path.join(root, page);
+			fs.mkdirSync(path.dirname(target), { recursive: true });
+			fs.renameSync(path.join(stage, String(i)), target);
+		}
+	} finally {
+		fs.rmSync(stage, { recursive: true, force: true });
 	}
 }
 
-async function handleZigTests() {
-	const languageRoot = path.join(OUTPUT_ROOT, "zig");
-	const zigRegex = /\.(zig|zig\.md)$/;
-	const files = await gatherGitFiles(zigRegex);
-	// Filter to only files containing 'test "'
-	const filtered = [];
-	for (const file of files) {
-		const abs = path.join(REPO_ROOT, file);
-		try {
-			await fs.stat(abs);
-		} catch {
-			continue;
-		}
-		const src = await fs.readFile(abs, "utf8");
-		if (src.includes('test "')) filtered.push({ file, src });
+function main([mode = "--check", ...paths]) {
+	if (!["--check", "--write"].includes(mode) || (mode === "--write" && !paths.length)) {
+		throw new Error("Usage: node scripts/generate-ghost-tests.mjs [--check [source ...] | --write source ...]");
 	}
-	let docCount = 0;
-	for (const { file, src } of filtered) {
-		const blocks = Array.from(extractZigTestBlocks(src));
-		if (blocks.length === 0) continue;
-		const parts = [];
-		parts.push(`> Auto-generated from Zig tests in: ${file}`);
-		parts.push("");
-		for (const { name, block } of blocks) {
-			parts.push(`### ${name}`);
-			parts.push("");
-			parts.push("```zig");
-			parts.push(block.trimEnd());
-			parts.push("```");
-			parts.push("");
-		}
-		const body = parts.join("\n");
-		const title = mdxEscapeTitle(`[Zig] ${file}`);
-		const target = path.join(languageRoot, `${file}.mdx`);
-		await writeMdxFile(
-			target,
-			{ title: `'${title}'`, source: `'${file}'` },
-			body,
-		);
-		docCount++;
+	const { changes, total, unmatched } = plan(trackedFiles(), new Set(paths));
+	for (const { status, file, page } of changes) console.log(`${status} ${page} <- ${file}`);
+	for (const page of unmatched) console.log(`unmatched ${page}`);
+	if (mode === "--write") {
+		publish(changes);
+		console.log(`Updated ${changes.length} of ${total} selected test pages`);
+	} else {
+		console.log(`Checked ${total} test pages, ${changes.length} differences, ${unmatched.length} unmatched`);
+		if (changes.length || unmatched.length) process.exitCode = 1;
 	}
-	return docCount;
 }
 
-async function main() {
-	const start = Date.now();
-	await ensureDir(path.join(REPO_ROOT, "docs", "ghosts"));
-	await safeRmDir(OUTPUT_ROOT);
-	await ensureDir(OUTPUT_ROOT);
-
-	const [_tsjs, _swift, _zig] = await Promise.all([
-		handleTSJSTests(),
-		handleSwiftTests(),
-		handleZigTests(),
-	]);
-
-	const _dur = ((Date.now() - start) / 1000).toFixed(1);
+try {
+	main(process.argv.slice(2));
+} catch (error) {
+	console.error(error.message);
+	process.exitCode = 1;
 }
-
-main().catch((_err) => {
-	process.exit(1);
-});
