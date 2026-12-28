@@ -12,7 +12,7 @@
 ;; Method  : assert hypotheses and NOT(claim). Expected `unsat`: no
 ;;           counterexample exists over the whole input space.
 ;; Modelled production source (pinned in verify/smt/model_pins.json):
-;; --- [zig] packages/voltaire-zig/src/crypto/modexp.zig:276 (exponentHeadBitLength)
+;; --- [zig] packages/voltaire-zig/src/crypto/modexp.zig:733 (exponentHeadBitLength)
 ;;   | fn exponentHeadBitLength(exp_bytes: []const u8, head_len: usize) u64 {
 ;;   |     std.debug.assert(head_len <= 32);
 ;;   |     const present = exp_bytes[0..@min(exp_bytes.len, head_len)];
@@ -28,7 +28,7 @@
 ;;   |     const first_byte_bits: u64 = 8 - @as(u64, @intCast(@clz(first_non_zero)));
 ;;   |     return @as(u64, @intCast((head_len - leading_zeros - 1) * 8)) + first_byte_bits;
 ;;   | }
-;; --- [zig] packages/voltaire-zig/src/crypto/modexp.zig:292 (calculateModexpIterations)
+;; --- [zig] packages/voltaire-zig/src/crypto/modexp.zig:749 (calculateModexpIterations)
 ;;   | fn calculateModexpIterations(exp_len: usize, exp_bytes: []const u8, long_byte_cost: u64) u64 {
 ;;   |     const effective_head_len = @min(exp_len, 32);
 ;;   |     const head_bits = exponentHeadBitLength(exp_bytes, effective_head_len);

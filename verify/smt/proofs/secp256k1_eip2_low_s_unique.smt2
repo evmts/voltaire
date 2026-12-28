@@ -9,7 +9,7 @@
 ;; Method  : assert hypotheses and NOT(claim). Expected `unsat`: no
 ;;           counterexample exists over the whole input space.
 ;; Modelled production source (pinned in verify/smt/model_pins.json):
-;; --- [zig] packages/voltaire-zig/src/crypto/secp256k1.zig:158 (validateSignature)
+;; --- [zig] packages/voltaire-zig/src/crypto/secp256k1.zig:159 (validateSignature)
 ;;   | fn validateSignature(r: u256, s: u256, enforce_low_s: bool) bool {
 ;;   |     // r and s must be in [1, n-1]
 ;;   |     const r_is_zero = constant_time.constantTimeIsZeroU256(r);
@@ -25,7 +25,7 @@
 ;;   |     const invalid = r_is_zero | r_gte_n | s_is_zero | s_gte_n | if (enforce_low_s) s_gt_half_n else 0;
 ;;   |     return invalid == 0;
 ;;   | }
-;; --- [zig] packages/voltaire-zig/src/crypto/secp256k1.zig:176 (recoverPubkey)
+;; --- [zig] packages/voltaire-zig/src/crypto/secp256k1.zig:177 (recoverPubkey)
 ;;   | pub fn recoverPubkey(
 ;;   |     hash: []const u8,
 ;;   |     r: []const u8,
@@ -34,7 +34,7 @@
 ;;   | ) ![64]u8 {
 ;;   |     return recoverPubkeyWithOptions(hash, r, s, v, true);
 ;;   | }
-;; --- [zig] packages/voltaire-zig/src/crypto/secp256k1.zig:187 (recoverPubkeyAllowHighS)
+;; --- [zig] packages/voltaire-zig/src/crypto/secp256k1.zig:188 (recoverPubkeyAllowHighS)
 ;;   | pub fn recoverPubkeyAllowHighS(
 ;;   |     hash: []const u8,
 ;;   |     r: []const u8,

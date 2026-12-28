@@ -19,7 +19,7 @@
   "packages/voltaire-zig/src/crypto/bn254_wrapper.rs::bls12_381_g2_multiexp": "2d992b84641560a6",
   "packages/voltaire-zig/src/crypto/bn254_wrapper.rs::bls12_381_pairing": "b0118580f8f757bf",
   "packages/voltaire-zig/src/crypto/bn254_wrapper.rs::bls_fp": "4d3a12763fc9f843",
-  "packages/voltaire-zig/src/crypto/bn254_wrapper.rs::bn254_ecmul": "c392a9818014e4af",
+  "packages/voltaire-zig/src/crypto/bn254_wrapper.rs::bn254_ecmul": "22f9befb2efde8b7",
   "packages/voltaire-zig/src/crypto/bn254_wrapper.rs::bn254_ecpairing": "aaf8ecbaac2458cf",
   "packages/voltaire-zig/src/crypto/bn254_wrapper.rs::bn254_ecpairing_validate_input": "4f35982b7c9ab28c",
   "packages/voltaire-zig/src/crypto/bn254_wrapper.rs::bn254_fq": "694ac3ce7e569a8f",

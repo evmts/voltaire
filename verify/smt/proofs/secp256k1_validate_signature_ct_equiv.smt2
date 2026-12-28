@@ -13,11 +13,11 @@
 ;; Method  : assert hypotheses and NOT(claim). Expected `unsat`: no
 ;;           counterexample exists over the whole input space.
 ;; Modelled production source (pinned in verify/smt/model_pins.json):
-;; --- [zig] packages/voltaire-zig/src/crypto/secp256k1.zig:154 (unauditedValidateSignature)
+;; --- [zig] packages/voltaire-zig/src/crypto/secp256k1.zig:155 (unauditedValidateSignature)
 ;;   | pub fn unauditedValidateSignature(r: u256, s: u256) bool {
 ;;   |     return validateSignature(r, s, true);
 ;;   | }
-;; --- [zig] packages/voltaire-zig/src/crypto/secp256k1.zig:158 (validateSignature)
+;; --- [zig] packages/voltaire-zig/src/crypto/secp256k1.zig:159 (validateSignature)
 ;;   | fn validateSignature(r: u256, s: u256, enforce_low_s: bool) bool {
 ;;   |     // r and s must be in [1, n-1]
 ;;   |     const r_is_zero = constant_time.constantTimeIsZeroU256(r);
