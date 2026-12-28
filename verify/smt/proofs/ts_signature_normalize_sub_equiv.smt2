@@ -13,7 +13,7 @@
 ;; Method  : assert hypotheses and NOT(claim). Expected `unsat`: no
 ;;           counterexample exists over the whole input space.
 ;; Modelled production source (pinned in verify/smt/model_pins.json):
-;; --- [ts] packages/voltaire-ts/src/primitives/Signature/normalize.js:19 (normalize)
+;; --- [ts] packages/voltaire-ts/src/primitives/Signature/normalize.js:21 (normalize)
 ;;   | export function normalize(signature) {
 ;;   | 	// Ed25519 signatures are always canonical
 ;;   | 	if (signature.algorithm === "ed25519") {
