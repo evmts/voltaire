@@ -142,7 +142,7 @@ export interface BlockchainOptions {
  * ```
  */
 export declare class Blockchain {
-    private handle;
+    private readonly nativeHandle;
     private forkCacheHandle;
     private destroyed;
     private forkProcessingPromise;
@@ -162,7 +162,16 @@ export declare class Blockchain {
      * Cleanup resources (idempotent; prevents double-free)
      */
     destroy(): void;
+    /** Native handle; throws once destroy() has freed it. */
+    private get handle();
     private assertActive;
+    /**
+     * Answer every queued request, then throw if the one that loads `target`
+     * failed. Reads share the queue, so a failure belongs only to the reads
+     * waiting on that request.
+     */
+    private resolveForkRequest;
+    /** Drain the native queue. Returns the errors, keyed by `forkTarget`. */
     private processForkRequests;
     private readForkRequest;
     /**

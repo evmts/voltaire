@@ -359,7 +359,7 @@ export fn state_manager_get_balance_sync(
     return STATE_MANAGER_SUCCESS;
 }
 
-/// Set balance (always sync)
+/// Set balance. Returns STATE_MANAGER_ERROR_RPC_PENDING until a fork account is loaded.
 export fn state_manager_set_balance(
     handle: ?StateManagerHandle,
     address_hex: ?[*:0]const u8,
@@ -427,7 +427,7 @@ export fn state_manager_get_nonce_sync(
     return STATE_MANAGER_SUCCESS;
 }
 
-/// Set nonce (always sync)
+/// Set nonce. Returns STATE_MANAGER_ERROR_RPC_PENDING until a fork account is loaded.
 export fn state_manager_set_nonce(
     handle: ?StateManagerHandle,
     address_hex: ?[*:0]const u8,

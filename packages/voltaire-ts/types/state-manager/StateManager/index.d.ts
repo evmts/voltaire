@@ -125,7 +125,7 @@ export interface StateManagerOptions {
  * ```
  */
 export declare class StateManager {
-    private handle;
+    private readonly nativeHandle;
     private forkBackendHandle;
     private destroyed;
     private forkProcessingPromise;
@@ -141,6 +141,8 @@ export declare class StateManager {
      * Cleanup resources (idempotent; prevents double-free)
      */
     destroy(): void;
+    /** Native handle; throws once destroy() has freed it. */
+    private get handle();
     private assertActive;
     /**
      * Encode string as null-terminated buffer for FFI
@@ -148,6 +150,13 @@ export declare class StateManager {
      */
     private encodeCString;
     private decodeCString;
+    /**
+     * Answer every queued request, then throw if the one that loads `target`
+     * failed. Reads share the queue, so a failure belongs only to the reads
+     * waiting on that request.
+     */
+    private resolveForkRequest;
+    /** Drain the native queue. Returns the errors, keyed by `forkTarget`. */
     private processForkRequests;
     private createForkRequestBuffers;
     private readForkRequest;

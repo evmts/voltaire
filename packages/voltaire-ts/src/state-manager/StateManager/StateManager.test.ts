@@ -1123,6 +1123,108 @@ describe("StateManager fork mode async continuation", () => {
 		manager.destroy();
 	});
 
+	it("rejects only the reads whose RPC calls failed", async () => {
+		let failing = true;
+		const getProof = vi.fn(
+			async (address: typeof ALICE, slots: readonly Hex[]) => {
+				const isAlice = Address.toHex(address) === Address.toHex(ALICE);
+				if (failing && isAlice && slots.length === 0) {
+					throw new Error("rate limited");
+				}
+				return {
+					nonce: 1n,
+					balance: 5n,
+					codeHash: `0x${"00".repeat(32)}` as Hex,
+					storageRoot: `0x${"00".repeat(32)}` as Hex,
+					storageProof: slots.map((key) => ({
+						key,
+						value: "0x7" as Hex,
+						proof: [],
+					})),
+				};
+			},
+		);
+		const getCode = vi.fn(async () => {
+			if (failing) throw new Error("no code");
+			return "0x6000" as Hex;
+		});
+		const manager = new StateManager({
+			ffi: createStateManagerFFISimulator().ffi,
+			rpcClient: { getProof, getCode },
+		});
+
+		const [balance, code, storage, other] = await Promise.allSettled([
+			manager.getBalance(ALICE),
+			manager.getCode(ALICE),
+			manager.getStorage(ALICE, SLOT_0),
+			manager.getBalance(CONTRACT),
+		]);
+		expect(balance).toMatchObject({ reason: new Error("rate limited") });
+		expect(code).toMatchObject({ reason: new Error("no code") });
+		expect(storage).toMatchObject({ value: expect.stringMatching(/7$/) });
+		expect(other).toMatchObject({ value: 5n });
+
+		failing = false;
+		expect(await manager.getBalance(ALICE)).toBe(5n);
+		expect(await manager.getCode(ALICE)).toBe("0x6000");
+		manager.destroy();
+	});
+
+	it("rejects a storage read by its slot value, however the slot is written", async () => {
+		const { ffi } = createStateManagerFFISimulator();
+		const read = ffi.state_manager_get_storage_sync;
+		// The native side pads the slot to 32 bytes before it queues the request.
+		ffi.state_manager_get_storage_sync = (handle, address, _slot, out, len) =>
+			read(
+				handle,
+				address,
+				new TextEncoder().encode(`${SLOT_1}\0`) as unknown as string,
+				out,
+				len,
+			);
+		const request = vi.fn().mockRejectedValue(new Error("rate limited"));
+		const manager = new StateManager({
+			ffi,
+			rpcClient: { request } as unknown as Provider,
+		});
+
+		await expect(manager.getStorage(ALICE, "0x1" as Hex)).rejects.toThrow(
+			"rate limited",
+		);
+		expect(request).toHaveBeenCalledTimes(1);
+		manager.destroy();
+	});
+
+	it("rejects every call after destroy instead of passing a freed handle", async () => {
+		const { ffi } = createStateManagerFFISimulator();
+		const manager = new StateManager({ ffi });
+		manager.destroy();
+		const native = Object.keys(ffi).map((name) =>
+			vi.spyOn(ffi, name as keyof typeof ffi),
+		);
+
+		for (const call of [
+			() => manager.getBalance(ALICE),
+			() => manager.setBalance(ALICE, 1n),
+			() => manager.getNonce(ALICE),
+			() => manager.setNonce(ALICE, 1n),
+			() => manager.getStorage(ALICE, SLOT_0),
+			() => manager.setStorage(ALICE, SLOT_0, "0x1" as Hex),
+			() => manager.getCode(ALICE),
+			() => manager.setCode(ALICE, "0x60" as Hex),
+			() => manager.checkpoint(),
+			() => manager.snapshot(),
+			() => manager.revertToSnapshot(0n),
+			async () => manager.revert(),
+			async () => manager.commit(),
+			async () => manager.clearCaches(),
+			async () => manager.clearForkCache(),
+		]) {
+			await expect(call()).rejects.toThrow("has been destroyed");
+		}
+		for (const spy of native) expect(spy).not.toHaveBeenCalled();
+	});
+
 	it("throws on unsupported fork method, next_request failure, continue failure, and retry exhaustion", async () => {
 		const sim = createStateManagerFFISimulator();
 		const rpcClient: RpcClient = {
@@ -1139,7 +1241,7 @@ describe("StateManager fork mode async continuation", () => {
 			fb?.pending.push({
 				requestId: 1n,
 				method: "debug_traceCall",
-				params: [],
+				params: [Address.toHex(ALICE), [], "latest"],
 				onResponse: () => {},
 			});
 			return STATE_MANAGER_ERROR_RPC_PENDING;

@@ -694,6 +694,31 @@ test "ForkBackend - non-string proof fields return InvalidResponse" {
     if (backend.storage_cache.get(address)) |slots| try std.testing.expect(slots.get(1) == null);
 }
 
+test "ForkBackend - a rejected request is queued again by the next read" {
+    var backend = try ForkBackend.init(std.testing.allocator, "latest", .{});
+    defer backend.deinit();
+    const address = Address.Address{ .bytes = @as([20]u8, @splat(0x11)) };
+
+    // Hosts answer a failed RPC call with `false`.
+    try std.testing.expectError(error.RpcPending, backend.fetchAccount(address));
+    try std.testing.expectError(error.RpcPending, backend.fetchStorage(address, 1));
+    try std.testing.expectError(error.RpcPending, backend.fetchCode(address));
+    while (backend.nextRequest()) |request|
+        try std.testing.expectError(error.InvalidResponse, backend.continueRequest(request.id, "false"));
+
+    try std.testing.expectError(error.RpcPending, backend.fetchAccount(address));
+    try backend.continueRequest(backend.nextRequest().?.id, "{\"nonce\":\"0x1\",\"balance\":\"0x5\",\"storageProof\":[]}");
+    try std.testing.expectEqual(@as(u256, 5), (try backend.fetchAccount(address)).balance);
+
+    try std.testing.expectError(error.RpcPending, backend.fetchStorage(address, 1));
+    try backend.continueRequest(backend.nextRequest().?.id, "{\"nonce\":\"0x1\",\"balance\":\"0x5\",\"storageProof\":[{\"key\":\"0x1\",\"value\":\"0x7\"}]}");
+    try std.testing.expectEqual(@as(u256, 7), try backend.fetchStorage(address, 1));
+
+    try std.testing.expectError(error.RpcPending, backend.fetchCode(address));
+    try backend.continueRequest(backend.nextRequest().?.id, "\"0x6000\"");
+    try std.testing.expectEqualSlices(u8, &.{ 0x60, 0x00 }, try backend.fetchCode(address));
+}
+
 test "ForkBackend - repeated storage proofs keep one access_order entry per account" {
     var backend = try ForkBackend.init(std.testing.allocator, "latest", .{});
     defer backend.deinit();
