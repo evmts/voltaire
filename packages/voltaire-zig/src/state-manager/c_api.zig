@@ -768,6 +768,7 @@ test "state-manager C API - NULL arguments are rejected, not dereferenced" {
     fork_backend_clear_cache(null);
     try std.testing.expectEqual(@as(?ForkBackendHandle, null), fork_backend_create(null, null, null, 10));
     try std.testing.expectEqual(STATE_MANAGER_ERROR_INVALID_INPUT, fork_backend_continue(null, 1, "x", 1));
+    try std.testing.expectEqual(STATE_MANAGER_ERROR_INVALID_INPUT, state_manager_clear_caches(null));
     try std.testing.expectEqual(STATE_MANAGER_ERROR_INVALID_INPUT, state_manager_get_balance_sync(null, "0x00", &out, out.len));
 
     const manager = state_manager_create() orelse return error.TestUnexpectedResult;

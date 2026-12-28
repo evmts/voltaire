@@ -35,7 +35,7 @@ export interface StateManagerFFIExports {
     state_manager_commit(handle: bigint): void;
     state_manager_snapshot(handle: bigint, outSnapshotId: BigUint64Array): number;
     state_manager_revert_to_snapshot(handle: bigint, snapshotId: bigint): number;
-    state_manager_clear_caches(handle: bigint): void;
+    state_manager_clear_caches(handle: bigint): number;
     state_manager_clear_fork_cache(handle: bigint): void;
 }
 /**
@@ -226,6 +226,8 @@ export declare class StateManager {
     revertToSnapshot(snapshotId: bigint): Promise<void>;
     /**
      * Clear all caches (normal + fork)
+     *
+     * @throws {Error} If an open checkpoint needs memory that cannot be allocated. The caches are unchanged.
      */
     clearCaches(): void;
     /**
