@@ -1432,6 +1432,7 @@
                   "primitives/transaction/eip1559",
                   "primitives/transaction/eip4844",
                   "primitives/transaction/eip7702",
+                  "tempo/index",
                   "primitives/accesslist",
                   "primitives/authorization/index",
                   "primitives/blob/index",
