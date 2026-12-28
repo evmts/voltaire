@@ -5,6 +5,7 @@ import { InvalidHexFormatError, InvalidHexStringError } from "./errors.js";
 /**
  * Parse hex string to Address (standard form)
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param {string} hex - Hex string with 0x prefix
  * @returns {import('./AddressType.js').AddressType} Address bytes
  * @throws {InvalidHexFormatError} If invalid format or length

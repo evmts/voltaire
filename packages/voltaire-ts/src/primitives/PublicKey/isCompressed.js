@@ -3,8 +3,10 @@
  *
  * Returns true for 33 bytes with 0x02/0x03 prefix, false otherwise
  *
+ * @see https://voltaire.tevm.sh/primitives/public-key for PublicKey documentation
  * @param {Uint8Array} bytes - Public key bytes
  * @returns {boolean} True if compressed format
+ * @throws {never}
  *
  * @example
  * ```javascript

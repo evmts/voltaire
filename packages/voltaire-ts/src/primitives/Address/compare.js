@@ -3,9 +3,11 @@ import { SIZE } from "./constants.js";
 /**
  * Compare two addresses lexicographically
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param {import('./AddressType.js').AddressType} address - First address
  * @param {import('./AddressType.js').AddressType} other - Address to compare with
  * @returns {number} -1 if address < other, 0 if equal, 1 if address > other
+ * @throws {never}
  *
  * @example
  * ```typescript

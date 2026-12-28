@@ -9,6 +9,7 @@ import type { HexType } from "../HexType.js";
  * @since 0.0.0
  * @param value - Hex value to check
  * @param size - Expected size in bytes
+ * @returns Nothing
  * @throws {InvalidLengthError} If hex value doesn't have the specified size
  * @example
  * ```typescript

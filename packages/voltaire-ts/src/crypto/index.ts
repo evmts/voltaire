@@ -86,4 +86,6 @@ export type {
 	SHA256Hash as SHA256HashType,
 } from "./SHA256/SHA256HashType.js";
 export * as Signers from "./signers/index.js";
+export * as WebAuthnP256 from "./WebAuthnP256/index.js";
+export * as WebCryptoP256 from "./WebCryptoP256/index.js";
 export { X25519 } from "./X25519/X25519.js";

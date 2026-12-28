@@ -64,13 +64,16 @@ function parseAccessListItem(itemData) {
 /**
  * Decode RLP bytes to access list (EIP-2930)
  *
+ * @see https://voltaire.tevm.sh/primitives/accesslist for AccessList documentation
  * @param {Uint8Array} bytes - RLP-encoded access list
  * @returns {import('./AccessListType.js').BrandedAccessList} Decoded access list
+ * @throws {import('../Rlp/RlpError.js').RlpDecodingError} If bytes is not one complete, canonical RLP item
  * @throws {InvalidFormatError} If structure is invalid
- * @throws {InvalidLengthError} If address or storage key length is invalid
+ * @throws {InvalidLengthError} If an address is not a 20-byte string or a storage key is not a 32-byte string
  *
  * @example
  * ```typescript
+ * import { AccessList } from './primitives/AccessList/index.js';
  * const list = AccessList.fromBytes(bytes);
  * ```
  */

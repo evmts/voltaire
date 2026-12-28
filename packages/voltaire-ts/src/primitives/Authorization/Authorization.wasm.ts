@@ -63,12 +63,27 @@ function mapAuthorizationError(
  * Validate authorization structure using WASM
  *
  * @param auth - Authorization to validate
- * @throws {InvalidChainIdError} if chainId is zero
- * @throws {InvalidAddressError} if address is zero address
- * @throws {InvalidYParityError} if yParity is not 0 or 1
- * @throws {InvalidSignatureComponentError} if r or s is zero
- * @throws {InvalidSignatureRangeError} if r >= curve order
- * @throws {MalleableSignatureError} if s > N/2 (malleable signature)
+ * @returns Nothing. The function returns normally when the authorization is valid
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
+ * @throws {InvalidAddressError} If address is not 20 bytes
+ * @throws {RangeError} If yParity is not an integer
+ * @throws {Error} If the WASM module rejects the authorization. The error does not say which field is invalid
+ * @see https://voltaire.tevm.sh/primitives/authorization for Authorization documentation
+ * @example
+ * ```typescript
+ * import type { AuthorizationType } from './primitives/Authorization/AuthorizationType.js';
+ * import { validateWasm } from './primitives/Authorization/Authorization.wasm.js';
+ * import { loadWasm } from './wasm-loader/loader.js';
+ * await loadWasm();
+ * function isValid(auth: AuthorizationType): boolean {
+ *   try {
+ *     validateWasm(auth);
+ *     return true;
+ *   } catch {
+ *     return false;
+ *   }
+ * }
+ * ```
  */
 export function validateWasm(auth: AuthorizationType): void {
 	try {
@@ -96,6 +111,18 @@ export function validateWasm(auth: AuthorizationType): void {
  * @param address - Target address
  * @param nonce - Nonce
  * @returns Signing hash
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
+ * @throws {Error} If address is not 20 bytes or the WASM call fails
+ * @see https://voltaire.tevm.sh/primitives/authorization for Authorization documentation
+ * @example
+ * ```typescript
+ * import * as Address from './primitives/Address/index.js';
+ * import { signingHashWasm } from './primitives/Authorization/Authorization.wasm.js';
+ * import { loadWasm } from './wasm-loader/loader.js';
+ * await loadWasm();
+ * const address = Address.fromHex('0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed');
+ * const hash = signingHashWasm(1n, address, 0n); // 32 bytes
+ * ```
  */
 export function signingHashWasm(
 	chainId: bigint,
@@ -109,6 +136,20 @@ export function signingHashWasm(
  * Recover authority (signer) from authorization
  * @param auth - Authorization to recover from
  * @returns Recovered authority address
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
+ * @throws {RangeError} If yParity is not an integer
+ * @throws {Error} If address is not 20 bytes or the WASM module cannot recover the signer
+ * @see https://voltaire.tevm.sh/primitives/authorization for Authorization documentation
+ * @example
+ * ```typescript
+ * import type { AuthorizationType } from './primitives/Authorization/AuthorizationType.js';
+ * import { authorityWasm } from './primitives/Authorization/Authorization.wasm.js';
+ * import { loadWasm } from './wasm-loader/loader.js';
+ * await loadWasm();
+ * function recoverSigner(auth: AuthorizationType) {
+ *   return authorityWasm(auth); // 20-byte address
+ * }
+ * ```
  */
 export function authorityWasm(auth: AuthorizationType): BrandedAddress {
 	return loader.authorizationAuthority({
@@ -126,6 +167,15 @@ export function authorityWasm(auth: AuthorizationType): BrandedAddress {
  * @param authCount - Number of authorizations
  * @param emptyAccounts - Number of empty accounts
  * @returns Gas cost as bigint
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
+ * @see https://voltaire.tevm.sh/primitives/authorization for Authorization documentation
+ * @example
+ * ```javascript
+ * import { gasCostWasm } from './primitives/Authorization/Authorization.wasm.js';
+ * import { loadWasm } from './wasm-loader/loader.js';
+ * await loadWasm();
+ * const gas = gasCostWasm(1, 1); // 37500n (12500 per authorization, 25000 per empty account)
+ * ```
  */
 export function gasCostWasm(authCount: number, emptyAccounts: number): bigint {
 	return loader.authorizationGasCost(authCount, emptyAccounts);

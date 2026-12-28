@@ -4,7 +4,7 @@ description: Query blocks, receipts, and transaction counts (8 methods)
 ---
 
 <Warning>
-TypeScript-first: In Zig, build these JSON-RPC payloads with `std.json` and POST with `std.http.Client`. Quantities are hex strings; parse with `std.fmt.parseInt` after trimming `0x`.
+TypeScript-first: In Zig, use `BlockFetcher` to fetch blocks and receipts, and `BlockStream` to backfill a range or watch the chain. Both are in the `block` module.
 </Warning>
 
 

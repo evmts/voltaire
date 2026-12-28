@@ -248,8 +248,15 @@ function normalizeDomainValue(key, value) {
  * @param {Object} deps - Crypto dependencies
  * @param {(primaryType: string, data: import('../EIP712Type.js').Message, types: import('../EIP712Type.js').TypeDefinitions) => import('../../../primitives/Hash/index.js').HashType} deps.hashStruct - Hash struct function
  * @returns {(domain: import('../EIP712Type.js').Domain) => import('../../../primitives/Hash/index.js').HashType} Function that hashes domain
- * @throws {Eip712InvalidDomainError} If domain field has invalid type
- * @throws {Eip712TypeNotFoundError} If domain type encoding fails
+ * @throws {Eip712InvalidDomainError} If domain field is unknown, or has an invalid type, length or hex string
+ * @throws {Eip712EncodingError} If a field value cannot be encoded, for example a negative or fractional chainId (thrown by deps.hashStruct)
+ * @example
+ * ```javascript
+ * import { HashDomain, hashStruct } from './crypto/EIP712/index.js';
+ * const hashDomain = HashDomain({ hashStruct });
+ * const domainSeparator = hashDomain({ name: 'MyApp', version: '1', chainId: 1n });
+ * console.log(domainSeparator.length); // 32
+ * ```
  */
 export function Hash({ hashStruct }) {
 	return function hash(domain) {

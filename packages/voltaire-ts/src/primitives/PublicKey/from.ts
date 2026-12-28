@@ -11,9 +11,10 @@ const HEX_REGEX = /^[0-9a-fA-F]+$/;
 /**
  * Create PublicKey from hex string
  *
+ * @see https://voltaire.tevm.sh/primitives/public-key for PublicKey documentation
  * @param hex - Hex string (64 bytes uncompressed)
  * @returns Public key
- * @throws {InvalidFormatError} If hex string format is invalid
+ * @throws {InvalidFormatError} If hex string format is invalid, or the key is not a point on the secp256k1 curve
  * @throws {InvalidLengthError} If hex is not 64 bytes
  *
  * @example

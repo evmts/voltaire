@@ -1,11 +1,14 @@
 /**
  * Type guard: Check if value is AccessListItem (EIP-2930)
  *
+ * @see https://voltaire.tevm.sh/primitives/accesslist for AccessList documentation
  * @param {unknown} value - Value to check
  * @returns {value is import('./AccessListType.js').Item} true if value is AccessListItem
+ * @throws {never}
  *
  * @example
  * ```typescript
+ * import { AccessList } from './primitives/AccessList/index.js';
  * if (AccessList.isItem(value)) {
  *   console.log(value.address, value.storageKeys);
  * }

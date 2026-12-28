@@ -4,7 +4,7 @@ description: Standard Ethereum JSON-RPC methods (40 methods)
 ---
 
 <Warning>
-TypeScript-first: Examples use an EIP-1193 provider. Zig does not ship one; use `std.json` to build payloads and `std.http.Client` to POST them. For calldata, use `primitives.AbiEncoding`.
+TypeScript-first: Examples use an EIP-1193 provider. In Zig, call `request` on a client from the `provider` module with the method name and parameters. For calldata, use `primitives.AbiEncoding`.
 </Warning>
 
 
@@ -12,33 +12,24 @@ The `eth` namespace provides 40 standard Ethereum JSON-RPC methods for blocks, t
 
 ## Overview
 
-Access eth methods by building JSON-RPC payloads in Zig:
+Access eth methods from Zig with a client from the `provider` module:
 
 ```zig
-const std = @import("std");
+const provider = @import("provider");
 
-fn buildRequest(allocator: std.mem.Allocator, method: []const u8, params: anytype) ![]u8 {
-    var s = std.json.Stringify.init(allocator);
-    defer s.deinit();
-    try s.beginObject();
-    try s.field("jsonrpc", "2.0");
-    try s.field("id", 1);
-    try s.field("method", method);
-    try s.field("params", params);
-    try s.endObject();
-    return allocator.dupe(u8, s.buf.*);
-}
+var http = try provider.HttpProvider.init(gpa, io, .{ .url = "https://eth.example.com" });
+defer http.deinit();
+const node = http.provider();
 
-// Examples:
-// eth_blockNumber
-const blockReq = try buildRequest(gpa, "eth_blockNumber", &[_]u8{});
+// Common methods have typed helpers.
+const number = try node.getBlockNumber(gpa);
+const balance = try node.getBalance(gpa, address, .latest);
+const code = try node.getCode(gpa, address, .latest);
+defer gpa.free(code);
 
-// eth_getBalance
-const addr = "0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb0";
-const balReq = try buildRequest(gpa, "eth_getBalance", .{ addr, "latest" });
-
-// eth_getCode
-const codeReq = try buildRequest(gpa, "eth_getCode", .{ addr, "latest" });
+// `request` calls any method.
+const response = try node.request(gpa, "eth_feeHistory", .{ "0x5", "latest", [_]u32{ 25, 75 } });
+defer response.deinit();
 ```
 
 ## Block Methods

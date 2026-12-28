@@ -84,6 +84,8 @@
   "packages/voltaire-zig/src/primitives/Rlp/Rlp.zig::getItemLength": "dc14e401233f3a99",
   "packages/voltaire-zig/src/primitives/Rlp/Rlp.zig::isCanonicalRecursive": "3744711cbb39788d",
   "packages/voltaire-zig/src/primitives/Rlp/Rlp.zig::readLongLength": "6ad8d021054e9718",
+  "packages/voltaire-zig/src/primitives/Standards/abi.zig::call": "aa92aa728886fab8",
+  "packages/voltaire-zig/src/primitives/Standards/abi.zig::readNumbers": "e00410d240ad788f",
   "packages/voltaire-zig/src/primitives/Uint/numeric.zig::safeAdd": "654e6d2b3c10fd3f",
   "packages/voltaire-zig/src/primitives/Uint/numeric.zig::safeMul": "3c6a314adaad577a",
   "packages/voltaire-zig/src/primitives/Uint/numeric.zig::safeSub": "b1d8679edb93a60e"

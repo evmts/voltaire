@@ -36,6 +36,19 @@ function nonceToBytes(nonce: bigint): Uint8Array {
 
 /**
  * Hash raw bytes with Keccak-256 using native Zig FFI.
+ *
+ * @see https://voltaire.tevm.sh/crypto/keccak256 for Keccak256 documentation
+ * @param data - Bytes to hash
+ * @returns 32-byte hash
+ * @throws {NativeUnsupportedRuntimeError} When the runtime is not Bun or Node.js
+ * @throws {NativeUnsupportedPlatformError} When the OS or CPU has no native build and `VOLTAIRE_NATIVE_LIB` is not set
+ * @throws {NativeLibraryNotFoundError} When the native library cannot be found or loaded
+ * @throws {NativeError} When the native call returns a non-zero status code
+ * @example
+ * ```typescript
+ * import { hash } from '@tevm/voltaire/Keccak256/native';
+ * const digest = hash(new Uint8Array([1, 2, 3]));
+ * ```
  */
 export function hash(data: Uint8Array): Keccak256HashType {
 	const lib = loadNativeSync();
@@ -51,6 +64,19 @@ export function hash(data: Uint8Array): Keccak256HashType {
 
 /**
  * Synchronous hash alias (retained for backward compatibility).
+ *
+ * @see https://voltaire.tevm.sh/crypto/keccak256 for Keccak256 documentation
+ * @param data - Bytes to hash
+ * @returns 32-byte hash
+ * @throws {NativeUnsupportedRuntimeError} When the runtime is not Bun or Node.js
+ * @throws {NativeUnsupportedPlatformError} When the OS or CPU has no native build and `VOLTAIRE_NATIVE_LIB` is not set
+ * @throws {NativeLibraryNotFoundError} When the native library cannot be found or loaded
+ * @throws {NativeError} When the native call returns a non-zero status code
+ * @example
+ * ```typescript
+ * import { hashSync } from '@tevm/voltaire/Keccak256/native';
+ * const digest = hashSync(new Uint8Array([1, 2, 3]));
+ * ```
  */
 export function hashSync(data: Uint8Array): Keccak256HashType {
 	return hash(data);
@@ -58,6 +84,20 @@ export function hashSync(data: Uint8Array): Keccak256HashType {
 
 /**
  * Hash hex string (with or without 0x prefix) with Keccak-256 using native FFI.
+ *
+ * @see https://voltaire.tevm.sh/crypto/keccak256 for Keccak256 documentation
+ * @param hex - Hex string to decode and hash
+ * @returns 32-byte hash of the decoded bytes
+ * @throws {InvalidFormatError} When hex has a non-hex character or an odd number of digits
+ * @throws {NativeUnsupportedRuntimeError} When the runtime is not Bun or Node.js
+ * @throws {NativeUnsupportedPlatformError} When the OS or CPU has no native build and `VOLTAIRE_NATIVE_LIB` is not set
+ * @throws {NativeLibraryNotFoundError} When the native library cannot be found or loaded
+ * @throws {NativeError} When the native call returns a non-zero status code
+ * @example
+ * ```typescript
+ * import { hashHex } from '@tevm/voltaire/Keccak256/native';
+ * const digest = hashHex('0x1234');
+ * ```
  */
 export function hashHex(hex: string): Keccak256HashType {
 	const normalized = hex.startsWith("0x") ? hex.slice(2) : hex;
@@ -86,6 +126,19 @@ export function hashHex(hex: string): Keccak256HashType {
 
 /**
  * Hash UTF-8 string with Keccak-256 using native FFI.
+ *
+ * @see https://voltaire.tevm.sh/crypto/keccak256 for Keccak256 documentation
+ * @param str - String to encode as UTF-8 and hash
+ * @returns 32-byte hash
+ * @throws {NativeUnsupportedRuntimeError} When the runtime is not Bun or Node.js
+ * @throws {NativeUnsupportedPlatformError} When the OS or CPU has no native build and `VOLTAIRE_NATIVE_LIB` is not set
+ * @throws {NativeLibraryNotFoundError} When the native library cannot be found or loaded
+ * @throws {NativeError} When the native call returns a non-zero status code
+ * @example
+ * ```typescript
+ * import { hashString } from '@tevm/voltaire/Keccak256/native';
+ * const digest = hashString('hello');
+ * ```
  */
 export function hashString(str: string): Keccak256HashType {
 	return hash(utf8Encoder.encode(str));
@@ -93,6 +146,27 @@ export function hashString(str: string): Keccak256HashType {
 
 /**
  * Universal constructor - accepts hex string, UTF-8 string, or Uint8Array.
+ *
+ * A string is read as hex when it starts with 0x or has only hex digits.
+ * Any other string is encoded as UTF-8. Use `hashString` to hash text that
+ * can look like hex.
+ *
+ * @see https://voltaire.tevm.sh/crypto/keccak256 for Keccak256 documentation
+ * @param input - Bytes, hex string, or text to hash
+ * @returns 32-byte hash
+ * @throws {TypeError} When input is not a Uint8Array or string
+ * @throws {InvalidFormatError} When a string read as hex has a non-hex character or an odd number of digits
+ * @throws {NativeUnsupportedRuntimeError} When the runtime is not Bun or Node.js
+ * @throws {NativeUnsupportedPlatformError} When the OS or CPU has no native build and `VOLTAIRE_NATIVE_LIB` is not set
+ * @throws {NativeLibraryNotFoundError} When the native library cannot be found or loaded
+ * @throws {NativeError} When the native call returns a non-zero status code
+ * @example
+ * ```typescript
+ * import { from } from '@tevm/voltaire/Keccak256/native';
+ * const hash1 = from('0x1234'); // Hex
+ * const hash2 = from('hello'); // UTF-8 text
+ * const hash3 = from(new Uint8Array([1, 2, 3])); // Bytes
+ * ```
  */
 export function from(input: Uint8Array | string): Keccak256HashType {
 	if (input instanceof Uint8Array) {
@@ -110,7 +184,21 @@ export function from(input: Uint8Array | string): Keccak256HashType {
 }
 
 /**
- * Hash multiple byte chunks sequentially.
+ * Hash the concatenation of multiple byte chunks.
+ *
+ * @see https://voltaire.tevm.sh/crypto/keccak256 for Keccak256 documentation
+ * @param chunks - Byte chunks, joined in order before hashing
+ * @returns 32-byte hash
+ * @throws {NativeUnsupportedRuntimeError} When the runtime is not Bun or Node.js
+ * @throws {NativeUnsupportedPlatformError} When the OS or CPU has no native build and `VOLTAIRE_NATIVE_LIB` is not set
+ * @throws {NativeLibraryNotFoundError} When the native library cannot be found or loaded
+ * @throws {NativeError} When the native call returns a non-zero status code
+ * @example
+ * ```typescript
+ * import { hashMultiple } from '@tevm/voltaire/Keccak256/native';
+ * // Same result as hash(new Uint8Array([1, 2, 3]))
+ * const digest = hashMultiple([new Uint8Array([1, 2]), new Uint8Array([3])]);
+ * ```
  */
 export function hashMultiple(chunks: readonly Uint8Array[]): Keccak256HashType {
 	let totalLength = 0;
@@ -128,6 +216,20 @@ export function hashMultiple(chunks: readonly Uint8Array[]): Keccak256HashType {
 
 /**
  * Compute 4-byte Ethereum function selector (first 4 bytes of keccak256(signature)).
+ *
+ * @see https://voltaire.tevm.sh/crypto/keccak256 for Keccak256 documentation
+ * @param signature - Function signature, hashed as given without normalization
+ * @returns 4-byte selector
+ * @throws {NativeUnsupportedRuntimeError} When the runtime is not Bun or Node.js
+ * @throws {NativeUnsupportedPlatformError} When the OS or CPU has no native build and `VOLTAIRE_NATIVE_LIB` is not set
+ * @throws {NativeLibraryNotFoundError} When the native library cannot be found or loaded
+ * @throws {NativeError} When the native call returns a non-zero status code
+ * @example
+ * ```typescript
+ * import { selector } from '@tevm/voltaire/Keccak256/native';
+ * const sel = selector('transfer(address,uint256)');
+ * // Uint8Array(4) [0xa9, 0x05, 0x9c, 0xbb]
+ * ```
  */
 export function selector(signature: string): Uint8Array {
 	return hashString(signature).slice(0, 4);
@@ -135,6 +237,19 @@ export function selector(signature: string): Uint8Array {
 
 /**
  * Compute 32-byte Ethereum event topic hash.
+ *
+ * @see https://voltaire.tevm.sh/crypto/keccak256 for Keccak256 documentation
+ * @param signature - Event signature, hashed as given without normalization
+ * @returns 32-byte topic
+ * @throws {NativeUnsupportedRuntimeError} When the runtime is not Bun or Node.js
+ * @throws {NativeUnsupportedPlatformError} When the OS or CPU has no native build and `VOLTAIRE_NATIVE_LIB` is not set
+ * @throws {NativeLibraryNotFoundError} When the native library cannot be found or loaded
+ * @throws {NativeError} When the native call returns a non-zero status code
+ * @example
+ * ```typescript
+ * import { topic } from '@tevm/voltaire/Keccak256/native';
+ * const transferTopic = topic('Transfer(address,address,uint256)');
+ * ```
  */
 export function topic(signature: string): Keccak256HashType {
 	return hashString(signature);
@@ -142,6 +257,23 @@ export function topic(signature: string): Keccak256HashType {
 
 /**
  * Compute CREATE contract address from deployer address and nonce.
+ *
+ * @see https://voltaire.tevm.sh/crypto/keccak256 for Keccak256 documentation
+ * @param sender - Deployer address (20 bytes)
+ * @param nonce - Deployer nonce (not negative)
+ * @returns Contract address (20 bytes)
+ * @throws {InvalidLengthError} When sender is not 20 bytes
+ * @throws {RangeError} When nonce is negative
+ * @throws {NativeUnsupportedRuntimeError} When the runtime is not Bun or Node.js
+ * @throws {NativeUnsupportedPlatformError} When the OS or CPU has no native build and `VOLTAIRE_NATIVE_LIB` is not set
+ * @throws {NativeLibraryNotFoundError} When the native library cannot be found or loaded
+ * @throws {NativeError} When the native call returns a non-zero status code
+ * @example
+ * ```typescript
+ * import { contractAddress } from '@tevm/voltaire/Keccak256/native';
+ * const sender = new Uint8Array(20);
+ * const address = contractAddress(sender, 0n);
+ * ```
  */
 export function contractAddress(sender: Uint8Array, nonce: bigint): Uint8Array {
 	if (sender.length !== 20) {
@@ -169,6 +301,25 @@ export function contractAddress(sender: Uint8Array, nonce: bigint): Uint8Array {
 
 /**
  * Compute CREATE2 contract address from sender, 32-byte salt, and 32-byte initCodeHash.
+ *
+ * @see https://voltaire.tevm.sh/crypto/keccak256 for Keccak256 documentation
+ * @param sender - Deployer address (20 bytes)
+ * @param salt - Salt (32 bytes)
+ * @param initCodeHash - Keccak-256 hash of the init code (32 bytes)
+ * @returns Contract address (20 bytes)
+ * @throws {InvalidLengthError} When sender is not 20 bytes, or salt or initCodeHash is not 32 bytes
+ * @throws {NativeUnsupportedRuntimeError} When the runtime is not Bun or Node.js
+ * @throws {NativeUnsupportedPlatformError} When the OS or CPU has no native build and `VOLTAIRE_NATIVE_LIB` is not set
+ * @throws {NativeLibraryNotFoundError} When the native library cannot be found or loaded
+ * @throws {NativeError} When the native call returns a non-zero status code
+ * @example
+ * ```typescript
+ * import { create2Address, hash } from '@tevm/voltaire/Keccak256/native';
+ * const sender = new Uint8Array(20);
+ * const salt = new Uint8Array(32);
+ * const initCode = new Uint8Array([0x00]);
+ * const address = create2Address(sender, salt, hash(initCode));
+ * ```
  */
 export function create2Address(
 	sender: Uint8Array,

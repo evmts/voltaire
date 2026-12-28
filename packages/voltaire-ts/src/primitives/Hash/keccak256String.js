@@ -2,9 +2,19 @@ import { Keccak256 } from "./keccak256.js";
 
 /**
  * Factory: Hash string with Keccak-256
+ *
+ * @see https://voltaire.tevm.sh/primitives/hash for Hash documentation
  * @param {Object} deps - Crypto dependencies
  * @param {(data: Uint8Array) => Uint8Array} deps.keccak256 - Keccak256 hash function
  * @returns {(str: string) => import('./HashType.js').HashType} Function that hashes strings
+ * @throws {Error} The returned function throws if deps.keccak256 throws. It passes the error through unchanged
+ * @example
+ * ```javascript
+ * import { _Keccak256StringFactory as Keccak256String } from './primitives/Hash/index.js';
+ * import { hash as keccak256 } from './crypto/Keccak256/hash.js';
+ * const hashString = Keccak256String({ keccak256 });
+ * const result = hashString('hello');
+ * ```
  */
 export function Keccak256String({ keccak256 }) {
 	const hash = Keccak256({ keccak256 });
@@ -19,7 +29,7 @@ export function Keccak256String({ keccak256 }) {
 	 * @throws {never}
 	 * @example
 	 * ```javascript
-	 * import { Keccak256String } from './primitives/Hash/index.js';
+	 * import { _Keccak256StringFactory as Keccak256String } from './primitives/Hash/index.js';
 	 * import { hash as keccak256 } from './crypto/Keccak256/hash.js';
 	 * const hashString = Keccak256String({ keccak256 });
 	 * const result = hashString('hello');

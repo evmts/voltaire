@@ -13,11 +13,12 @@ import { fromCompact } from "./fromCompact.js";
  * - 128 hex chars (64 bytes): ECDSA r+s or Ed25519 signature
  * - 130 hex chars (65 bytes): ECDSA r+s+v
  *
+ * @see https://voltaire.tevm.sh/primitives/signature for Signature documentation
  * @param {string} value - Hex string (with or without 0x prefix)
  * @param {import('./SignatureType.js').SignatureAlgorithm} [algorithm='secp256k1'] - Signature algorithm
  * @returns {import('./SignatureType.js').SignatureType} Signature
- * @throws {InvalidSignatureFormatError} If value is not a string
- * @throws {InvalidSignatureLengthError} If hex length is invalid
+ * @throws {InvalidSignatureFormatError} If value is not a string or contains a non-hex character
+ * @throws {InvalidSignatureLengthError} If hex length is invalid for the algorithm, or the algorithm is unknown
  *
  * @example
  * ```typescript
