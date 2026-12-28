@@ -9,6 +9,7 @@ import { getV } from "./getV.js";
 /**
  * Convert Signature to tuple format [yParity, r, s] for transaction envelopes
  *
+ * @see https://voltaire.tevm.sh/primitives/signature for Signature documentation
  * @param {import('./SignatureType.js').SignatureType} signature - Signature to convert
  * @returns {[number, Uint8Array, Uint8Array]} Tuple [yParity, r, s]
  * @throws {InvalidAlgorithmError} If signature is not secp256k1
@@ -18,7 +19,7 @@ import { getV } from "./getV.js";
  * ```javascript
  * import * as Signature from './primitives/Signature/index.js';
  * const sig = Signature.fromSecp256k1(r, s, 27);
- * const [yParity, r, s] = Signature.toTuple(sig);
+ * const [yParity, rOut, sOut] = Signature.toTuple(sig);
  * ```
  */
 export function toTuple(signature) {

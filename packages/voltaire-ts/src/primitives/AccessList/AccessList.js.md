@@ -22,11 +22,11 @@ Creates AccessList instance from array of items or RLP bytes.
 
 ## Static Constructors
 
-### [AccessList.from(value)](./BrandedAccessList/from.js.md)
+### [AccessList.from(value)](./from.js.md)
 
 Loose constructor accepting items array or bytes. Same as factory.
 
-### [AccessList.fromBytes(value)](./BrandedAccessList/fromBytes.js.md)
+### [AccessList.fromBytes(value)](./fromBytes.js.md)
 
 ```typescript
 fromBytes(value: Uint8Array): BrandedAccessList
@@ -35,7 +35,7 @@ Decodes RLP bytes to AccessList.
 
 **Throws:** Error if invalid RLP structure
 
-### [AccessList.create()](./BrandedAccessList/create.js.md)
+### [AccessList.create()](./create.js.md)
 
 ```typescript
 create(): BrandedAccessList
@@ -44,14 +44,14 @@ Returns empty access list.
 
 ## Type Guards
 
-### [AccessList.is(value)](./BrandedAccessList/is.js.md)
+### [AccessList.is(value)](./is.js.md)
 
 ```typescript
 is(value: unknown): value is BrandedAccessList
 ```
 Type guard checking if value is valid AccessList.
 
-### [AccessList.isItem(value)](./BrandedAccessList/isItem.js.md)
+### [AccessList.isItem(value)](./isItem.js.md)
 
 ```typescript
 isItem(value: unknown): value is Item
@@ -60,7 +60,7 @@ Type guard checking if value is valid AccessList.Item.
 
 ## Validation
 
-### [AccessList.assertValid(list)](./BrandedAccessList/assertValid.js.md)
+### [AccessList.assertValid(list)](./assertValid.js.md)
 
 ```typescript
 assertValid(list: unknown): asserts list is BrandedAccessList
@@ -71,42 +71,42 @@ Validates access list structure.
 
 ## Query Operations
 
-### [AccessList.includesAddress(list, address)](./BrandedAccessList/includesAddress.js.md)
+### [AccessList.includesAddress(list, address)](./includesAddress.js.md)
 
 ```typescript
 includesAddress(list: BrandedAccessList, address: AddressType): boolean
 ```
 Checks if address exists in access list.
 
-### [AccessList.includesStorageKey(list, address, key)](./BrandedAccessList/includesStorageKey.js.md)
+### [AccessList.includesStorageKey(list, address, key)](./includesStorageKey.js.md)
 
 ```typescript
 includesStorageKey(list: BrandedAccessList, address: AddressType, key: HashType): boolean
 ```
 Checks if storage key exists for address in access list.
 
-### [AccessList.keysFor(list, address)](./BrandedAccessList/keysFor.js.md)
+### [AccessList.keysFor(list, address)](./keysFor.js.md)
 
 ```typescript
 keysFor(list: BrandedAccessList, address: AddressType): readonly HashType[] | undefined
 ```
 Returns all storage keys for address, or undefined if address not in list.
 
-### [AccessList.addressCount(list)](./BrandedAccessList/addressCount.js.md)
+### [AccessList.addressCount(list)](./addressCount.js.md)
 
 ```typescript
 addressCount(list: BrandedAccessList): number
 ```
 Returns total number of addresses in list.
 
-### [AccessList.storageKeyCount(list)](./BrandedAccessList/storageKeyCount.js.md)
+### [AccessList.storageKeyCount(list)](./storageKeyCount.js.md)
 
 ```typescript
 storageKeyCount(list: BrandedAccessList): number
 ```
 Returns total number of storage keys across all addresses.
 
-### [AccessList.isEmpty(list)](./BrandedAccessList/isEmpty.js.md)
+### [AccessList.isEmpty(list)](./isEmpty.js.md)
 
 ```typescript
 isEmpty(list: BrandedAccessList): boolean
@@ -115,28 +115,28 @@ Checks if access list is empty.
 
 ## Manipulation Operations
 
-### [AccessList.deduplicate(list)](./BrandedAccessList/deduplicate.js.md)
+### [AccessList.deduplicate(list)](./deduplicate.js.md)
 
 ```typescript
 deduplicate(list: BrandedAccessList): BrandedAccessList
 ```
 Returns new list with duplicate addresses and storage keys removed.
 
-### [AccessList.withAddress(list, address)](./BrandedAccessList/withAddress.js.md)
+### [AccessList.withAddress(list, address)](./withAddress.js.md)
 
 ```typescript
 withAddress(list: BrandedAccessList, address: AddressType): BrandedAccessList
 ```
 Returns new list with address added (if not already present).
 
-### [AccessList.withStorageKey(list, address, key)](./BrandedAccessList/withStorageKey.js.md)
+### [AccessList.withStorageKey(list, address, key)](./withStorageKey.js.md)
 
 ```typescript
 withStorageKey(list: BrandedAccessList, address: AddressType, key: HashType): BrandedAccessList
 ```
 Returns new list with storage key added for address (adds address if needed).
 
-### [AccessList.merge(...lists)](./BrandedAccessList/merge.js.md)
+### [AccessList.merge(...lists)](./merge.js.md)
 
 ```typescript
 merge(...lists: readonly BrandedAccessList[]): BrandedAccessList
@@ -145,21 +145,21 @@ Combines multiple access lists with automatic deduplication.
 
 ## Gas Optimization
 
-### [AccessList.gasCost(list)](./BrandedAccessList/gasCost.js.md)
+### [AccessList.gasCost(list)](./gasCost.js.md)
 
 ```typescript
 gasCost(list: BrandedAccessList): bigint
 ```
 Calculates total gas cost for including access list in transaction.
 
-### [AccessList.gasSavings(list)](./BrandedAccessList/gasSavings.js.md)
+### [AccessList.gasSavings(list)](./gasSavings.js.md)
 
 ```typescript
 gasSavings(list: BrandedAccessList): bigint
 ```
 Calculates potential gas savings from warm vs cold access.
 
-### [AccessList.hasSavings(list)](./BrandedAccessList/hasSavings.js.md)
+### [AccessList.hasSavings(list)](./hasSavings.js.md)
 
 ```typescript
 hasSavings(list: BrandedAccessList): boolean
@@ -168,7 +168,7 @@ Checks if access list provides net gas savings (savings > cost).
 
 ## Conversions
 
-### [AccessList.toBytes(list)](./BrandedAccessList/toBytes.js.md)
+### [AccessList.toBytes(list)](./toBytes.js.md)
 
 ```typescript
 toBytes(list: BrandedAccessList): Uint8Array
@@ -206,7 +206,7 @@ AccessList.COLD_STORAGE_ACCESS_COST = 2100n; // Cold storage access
 AccessList.WARM_STORAGE_ACCESS_COST = 100n; // Warm access
 ```
 
-See [constants.js.md](./BrandedAccessList/constants.js.md)
+See [constants.js.md](./constants.js.md)
 
 ## Implementation
 

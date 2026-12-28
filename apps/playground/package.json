@@ -4,17 +4,20 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "build:docs": "vite build --base=/playground/",
+    "build:editor-types": "node editor-types.mjs",
+    "dev": "pnpm run build:editor-types && vite",
+    "build": "pnpm run build:editor-types && vite build",
+    "build:docs": "pnpm run build:editor-types && vite build --base=/playground/",
     "typecheck": "echo 'Playground typecheck skipped - examples use loose types for documentation'",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:run": "vitest run"
   },
   "devDependencies": {
     "@tevm/tsconfig": "1.0.0-next.142",
     "jsdom": "^27.4.0",
     "typescript": "~5.9.3",
-    "vite": "^7.3.8"
+    "vite": "^7.3.8",
+    "vitest": "5.1.2"
   },
   "dependencies": {
     "@tevm/voltaire": "workspace:*",

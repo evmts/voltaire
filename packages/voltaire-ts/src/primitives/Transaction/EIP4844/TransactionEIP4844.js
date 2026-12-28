@@ -53,9 +53,10 @@ export {
  * Factory function for creating EIP-4844 Transaction instances
  *
  * @type {TransactionEIP4844Constructor}
- * @param {Parameters<TransactionEIP4844Constructor>[0]} tx
  */
-export function TransactionEIP4844(tx) {
+export function TransactionEIP4844(
+	/** @type {Parameters<TransactionEIP4844Constructor>[0]} */ tx,
+) {
 	// Validate maxPriorityFeePerGas <= maxFeePerGas
 	if (tx.maxPriorityFeePerGas > tx.maxFeePerGas) {
 		throw new InvalidRangeError(
@@ -91,7 +92,7 @@ export function TransactionEIP4844(tx) {
 	});
 }
 
-TransactionEIP4844.deserialize = (bytes) =>
+TransactionEIP4844.deserialize = (/** @type {Uint8Array} */ bytes) =>
 	TransactionEIP4844(deserialize(bytes));
 TransactionEIP4844.deserialize.prototype = TransactionEIP4844.prototype;
 

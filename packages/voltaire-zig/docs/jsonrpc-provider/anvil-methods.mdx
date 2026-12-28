@@ -8,7 +8,7 @@ description: "Anvil/Foundry RPC methods for local development and testing"
 Anvil-specific RPC methods for controlling local test networks. These methods enable advanced testing scenarios like state manipulation, time travel, and account impersonation.
 
 <Warning>
-TypeScript-oriented page. In Zig, post the same JSON-RPC payloads to your Anvil node with `std.http.Client`.
+TypeScript-oriented page. In Zig, connect `HttpProvider` from the `provider` module to your Anvil node, and call `request` with the same method names and parameters.
 </Warning>
 
 ## Snapshot & Revert

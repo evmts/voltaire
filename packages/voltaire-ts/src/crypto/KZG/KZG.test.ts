@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import {
 	BYTES_PER_BLOB,
 	BYTES_PER_COMMITMENT,
@@ -14,26 +14,15 @@ import {
 } from "./errors.js";
 import { KZG } from "./KZG.js";
 
-// KZG requires native bindings (c-kzg-4844 compiled via Zig)
-// Skip entire test suite if native bindings are not available
-const canLoadTrustedSetup = (): boolean => {
-	try {
-		KZG.loadTrustedSetup();
-		return true;
-	} catch {
-		return false;
-	}
-};
-
-const hasNativeKzg = canLoadTrustedSetup();
+import { blobBatch, hasNativeKzg } from "./test-utils.js";
 
 describe.skipIf(!hasNativeKzg)("KZG - EIP-4844 Blob Commitments", () => {
-	beforeAll(() => {
-		// Load trusted setup once for all tests
+	beforeEach(() => {
+		// A test may release the shared setup. Restore it before the next case.
 		if (!KZG.isInitialized()) {
 			KZG.loadTrustedSetup();
 		}
-	});
+	}, 60000);
 
 	afterAll(() => {
 		// Cleanup after all tests
@@ -467,25 +456,18 @@ describe.skipIf(!hasNativeKzg)("KZG - EIP-4844 Blob Commitments", () => {
 	});
 
 	describe("Batch Verification", () => {
-		it("should verify batch of valid proofs", () => {
-			const numBlobs = 3;
-			const blobs: Uint8Array[] = [];
-			const commitments: Uint8Array[] = [];
-			const proofs: Uint8Array[] = [];
+		it("checks every blob proof, including the last one", () => {
+			const { blobs, commitments, proofs } = blobBatch(3);
 
-			for (let i = 0; i < numBlobs; i++) {
-				const blob = KZG.generateRandomBlob();
-				const commitment = KZG.Commitment(blob);
-				const z = new Uint8Array(32).fill(i);
-				const { proof } = KZG.Proof(blob, z);
+			expect(KZG.verifyBlobKzgProofBatch(blobs, commitments, proofs)).toBe(
+				true,
+			);
 
-				blobs.push(blob);
-				commitments.push(commitment);
-				proofs.push(proof);
-			}
-
-			// Batch verification is more efficient than individual verification
-			// In practice, this would use verifyBlobKzgProofBatch
+			// Keep the first two proofs valid and repeat the first one in the final slot.
+			const mismatched = proofs.slice().copyWithin(-1, 0, 1);
+			expect(KZG.verifyBlobKzgProofBatch(blobs, commitments, mismatched)).toBe(
+				false,
+			);
 		});
 
 		it("should reject batch with mismatched array lengths", () => {
@@ -496,12 +478,6 @@ describe.skipIf(!hasNativeKzg)("KZG - EIP-4844 Blob Commitments", () => {
 			expect(() =>
 				KZG.verifyBlobKzgProofBatch(blobs, commitments, proofs),
 			).toThrow(KzgError);
-		});
-
-		it("should reject empty batch", () => {
-			// Should handle empty batch gracefully
-			// Behavior depends on c-kzg implementation
-			expect(true).toBe(true);
 		});
 	});
 
@@ -549,20 +525,10 @@ describe.skipIf(!hasNativeKzg)("KZG - EIP-4844 Blob Commitments", () => {
 			const blob = KZG.createEmptyBlob();
 
 			expect(() => KZG.Commitment(blob)).toThrow(KzgNotInitializedError);
-			// Note: beforeAll of next test suite will reload trusted setup
 		});
 	});
 
 	describe("Performance Characteristics", () => {
-		beforeAll(
-			() => {
-				if (!KZG.isInitialized()) {
-					KZG.loadTrustedSetup();
-				}
-			},
-			{ timeout: 60000 },
-		);
-
 		it("should compute commitment in reasonable time", () => {
 			const blob = KZG.generateRandomBlob();
 
@@ -602,15 +568,6 @@ describe.skipIf(!hasNativeKzg)("KZG - EIP-4844 Blob Commitments", () => {
 	});
 
 	describe("Security Properties", () => {
-		beforeAll(
-			() => {
-				if (!KZG.isInitialized()) {
-					KZG.loadTrustedSetup();
-				}
-			},
-			{ timeout: 60000 },
-		);
-
 		it("should produce cryptographically binding commitments", () => {
 			// Two different blobs should produce different commitments
 			const blob1 = KZG.createEmptyBlob();
@@ -638,15 +595,6 @@ describe.skipIf(!hasNativeKzg)("KZG - EIP-4844 Blob Commitments", () => {
 	});
 
 	describe("Additional Error Coverage", () => {
-		beforeAll(
-			() => {
-				if (!KZG.isInitialized()) {
-					KZG.loadTrustedSetup();
-				}
-			},
-			{ timeout: 60000 },
-		);
-
 		it("should reject invalid y value size in verifyKzgProof", () => {
 			const blob = KZG.generateRandomBlob();
 			const commitment = KZG.Commitment(blob);
@@ -766,15 +714,6 @@ describe.skipIf(!hasNativeKzg)("KZG - EIP-4844 Blob Commitments", () => {
 	});
 
 	describe("Factory Pattern Tests", () => {
-		beforeAll(
-			() => {
-				if (!KZG.isInitialized()) {
-					KZG.loadTrustedSetup();
-				}
-			},
-			{ timeout: 60000 },
-		);
-
 		it("should support tree-shakeable factory imports", () => {
 			const blob = KZG.generateRandomBlob();
 
@@ -805,15 +744,6 @@ describe.skipIf(!hasNativeKzg)("KZG - EIP-4844 Blob Commitments", () => {
 	});
 
 	describe("EIP-4844 Compliance", () => {
-		beforeAll(
-			() => {
-				if (!KZG.isInitialized()) {
-					KZG.loadTrustedSetup();
-				}
-			},
-			{ timeout: 60000 },
-		);
-
 		it("should produce blobs with correct field element constraints", () => {
 			const blob = KZG.generateRandomBlob();
 
@@ -874,17 +804,8 @@ describe.skipIf(!hasNativeKzg)("KZG - EIP-4844 Blob Commitments", () => {
 	});
 
 	describe("Trusted Setup Edge Cases", () => {
-		beforeAll(
-			() => {
-				if (!KZG.isInitialized()) {
-					KZG.loadTrustedSetup();
-				}
-			},
-			{ timeout: 60000 },
-		);
-
 		it("should handle loadTrustedSetup with already loaded state", () => {
-			// Setup already loaded in beforeAll
+			// Setup already loaded in beforeEach
 			expect(KZG.isInitialized()).toBe(true);
 
 			// Should not throw when already loaded
@@ -912,11 +833,12 @@ describe.skipIf(!hasNativeKzg)("KZG - EIP-4844 Blob Commitments", () => {
 	describe("Error Classes", () => {
 		it("should create KzgVerificationError with correct properties", () => {
 			const error = new KzgVerificationError("Verification failed", {
-				code: "CUSTOM_CODE",
+				code: -32001,
 				context: { test: "data" },
 				docsPath: "/custom/path",
 			});
 
+			expect(error.code).toBe(-32001);
 			expect(error.name).toBe("KzgVerificationError");
 			expect(error.message).toContain("Verification failed");
 			expect(error).toBeInstanceOf(KzgVerificationError);
@@ -941,10 +863,11 @@ describe.skipIf(!hasNativeKzg)("KZG - EIP-4844 Blob Commitments", () => {
 
 		it("should create KzgInvalidBlobError with correct properties", () => {
 			const error = new KzgInvalidBlobError("Invalid blob", {
-				code: "CUSTOM_CODE",
+				code: -32001,
 				context: { blobSize: 1000 },
 			});
 
+			expect(error.code).toBe(-32001);
 			expect(error.name).toBe("KzgInvalidBlobError");
 			expect(error.message).toContain("Invalid blob");
 			expect(error).toBeInstanceOf(KzgInvalidBlobError);

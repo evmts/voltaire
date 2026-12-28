@@ -45,10 +45,13 @@ function decodeCompactEcdsa(bytes, algorithm, explicitV) {
 /**
  * Create Signature from compact format (EIP-2098: supports yParity in bit 255 of s)
  *
+ * For 64-byte secp256k1 and p256 input, bit 255 of s is always cleared.
+ *
+ * @see https://voltaire.tevm.sh/primitives/signature for Signature documentation
  * @param {Uint8Array} bytes - Compact signature bytes (64 or 65 bytes)
  * @param {import('./SignatureType.js').SignatureAlgorithm | number} algorithmOrV - Algorithm or explicit v value
  * @returns {import('./SignatureType.js').SignatureType} Signature
- * @throws {InvalidSignatureLengthError} If bytes length is invalid
+ * @throws {InvalidSignatureLengthError} If bytes is not a Uint8Array, its length is invalid for the algorithm, or the algorithm is unknown
  *
  * @example
  * ```typescript

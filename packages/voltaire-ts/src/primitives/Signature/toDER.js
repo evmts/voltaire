@@ -4,6 +4,7 @@ import { InvalidAlgorithmError } from "./errors.js";
 /**
  * Convert ECDSA signature to DER encoding
  *
+ * @see https://voltaire.tevm.sh/primitives/signature for Signature documentation
  * @param {import('./SignatureType.js').SignatureType} signature - Signature to convert
  * @returns {Uint8Array} DER-encoded signature
  * @throws {InvalidAlgorithmError} If signature is not ECDSA (secp256k1 or p256)

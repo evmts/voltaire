@@ -105,8 +105,19 @@ export {
 /**
  * Factory function for creating Uint instances
  *
- * @param {bigint | number | string} value
- * @returns {Uint256Type}
+ * @see https://voltaire.tevm.sh/primitives/uint for Uint documentation
+ * @param {bigint | number | string} value - bigint, integer number, or decimal/hex string
+ * @returns {Uint256Type} Uint256 value
+ * @throws {import('../errors/index.js').InvalidFormatError} If value is not a valid integer
+ * @throws {import('../errors/index.js').IntegerUnderflowError} If value is negative
+ * @throws {import('../errors/index.js').IntegerOverflowError} If value exceeds 2^256-1
+ * @example
+ * ```javascript
+ * import { Uint } from './primitives/Uint/Uint.js';
+ * const a = Uint(255n);
+ * const b = Uint('0xff');
+ * Uint.equals(a, b); // true
+ * ```
  */
 export function Uint(value) {
 	return from(value);

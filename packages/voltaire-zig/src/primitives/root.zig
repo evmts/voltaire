@@ -269,6 +269,11 @@ pub const ContractSignature = @import("ContractSignature/contract_signature.zig"
 pub const logs = @import("EventLog/logs.zig");
 
 // Standards
+const standards = @import("Standards/root.zig");
+pub const ERC20 = standards.ERC20;
+pub const ERC165 = standards.ERC165;
+pub const ERC721 = standards.ERC721;
+pub const ERC1155 = standards.ERC1155;
 pub const Siwe = @import("Siwe/siwe.zig");
 pub const Ens = @import("Ens/ens.zig");
 

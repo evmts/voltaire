@@ -3,8 +3,7 @@ import { Node } from "@smthrs/plan"
 import { CiJob } from "@smthrs/sandbox"
 import { Schema } from "effect"
 
-// Post-merge publishing & verification flow triggered when Smithers Cloud lands
-// on main and mirrors to GitHub. Verifies Mintlify docs & llms.txt parity,
+// Post-merge publishing and verification for main on GitHub. Verifies Mintlify docs & llms.txt parity,
 // builds the live playground bundle, refreshes the Obsidian wiki + Mythical
 // History feed payload, and publishes to Smithers Cloud feeds when authorized.
 

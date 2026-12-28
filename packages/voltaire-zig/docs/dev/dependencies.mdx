@@ -7,57 +7,21 @@ All external dependencies used by Voltaire and their purposes.
 
 ## Zig Dependencies
 
-From `build.zig.zon`:
+The repository root `build.zig.zon` pins the archive URLs and content hashes.
+Use its entries when reproducing a build.
 
-### zbench
-Performance benchmarking framework.
+| Dependency | Purpose |
+| --- | --- |
+| `zbench` | Zig benchmarks |
+| `clap` | Command-line argument parsing |
+| `z_ens_normalize` | ENS name normalization |
 
-```zig
-.zbench = .{
-    .url = "https://github.com/hendriknielaender/zBench/archive/refs/heads/main.tar.gz",
-}
-```
-
-**Used for**: Zig benchmarks in `*.bench.zig` files
-
-### clap
-Command-line argument parsing.
-
-```zig
-.clap = .{
-    .url = "https://github.com/Hejsil/zig-clap/archive/refs/heads/master.tar.gz",
-}
-```
-
-**Used for**: CLI tools and examples
-
-### z_ens_normalize
-ENS name normalization (ENSIP-15).
-
-```zig
-.z_ens_normalize = .{
-    .url = "git+https://github.com/evmts/z-ens-normalize#...",
-}
-```
-
-**Used for**: `Ens.normalize()` in primitives
-
-### libwally-core
-Wallet utilities (BIP39, BIP32).
-
-```zig
-.libwally_core = .{
-    .path = "lib/libwally-core",
-}
-```
-
-**Used for**: Mnemonic generation, HD wallet derivation
-
----
+The optional C API also uses the `packages/voltaire-zig/lib/libwally-core`
+submodule. Initialize it before enabling `-Dwith-c-api=true`.
 
 ## Rust Dependencies
 
-From `Cargo.toml`. Compiled to `libcrypto_wrappers.a` static library.
+The default build runs without Cargo. Use `zig build -Dwith-rust=true` to build and link the optional Rust wrappers from `Cargo.toml`.
 
 ### arkworks (ark-*)
 Elliptic curve cryptography.
@@ -206,7 +170,7 @@ pnpm install
 # Git submodules (libwally-core)
 git submodule update --init --recursive
 
-# Full build (includes C/Rust libs)
+# Default build with vendored C libraries
 zig build
 ```
 
@@ -222,7 +186,7 @@ zig build
 Edit `Cargo.toml`, then:
 ```bash
 cargo update
-zig build
+zig build -Dwith-rust=true
 ```
 
 ### Node.js
@@ -236,7 +200,7 @@ pnpm -r update
 
 | Tool | Minimum Version |
 |------|-----------------|
-| Zig | 0.15.1 |
+| Zig | 0.17.1 |
 | Bun | 1.0+ |
 | Node.js | 18+ (for native modules) |
 | Rust | 1.70+ (for arkworks) |
@@ -246,11 +210,11 @@ pnpm -r update
 ## Vendored vs External
 
 ### Vendored (in repo)
-- `lib/blst/` - BLS12-381
-- `lib/c-kzg-4844/` - KZG
+- `packages/voltaire-zig/lib/c-kzg-4844/blst/` - BLS12-381
+- `packages/voltaire-zig/lib/c-kzg-4844/` - KZG
 
 ### Git Submodule
-- `lib/libwally-core/` - Wallet utils
+- `packages/voltaire-zig/lib/libwally-core/` - Wallet utilities
 
 ### Fetched by Zig
 - zbench, clap, z_ens_normalize

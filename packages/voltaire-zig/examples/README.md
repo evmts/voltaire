@@ -312,8 +312,8 @@ The `typescript/` subdirectory contains a structured learning path. See [typescr
 ### Prerequisites
 
 **For Zig examples:**
-- Zig 0.15.1+ ([download](https://ziglang.org/download/))
-- Rust/Cargo for crypto dependencies
+- Zig 0.17.1 ([download](https://ziglang.org/download/))
+- Cargo only for the optional `-Dwith-rust=true` build
 
 **For TypeScript examples:**
 - Node.js 18+ or Bun
@@ -322,7 +322,7 @@ The `typescript/` subdirectory contains a structured learning path. See [typescr
 ### Build Commands
 
 ```bash
-# Build everything
+# Build from the repository root
 zig build
 
 # Run one example (zig build -l lists every example-* step)

@@ -4,8 +4,10 @@ import { equals } from "./equals.js";
  * Remove duplicate addresses from array
  * Preserves first occurrence of each unique address
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param {import('./AddressType.js').AddressType[]} addresses - Addresses to deduplicate
  * @returns {import('./AddressType.js').AddressType[]} Deduplicated addresses (new array)
+ * @throws {never}
  *
  * @example
  * ```typescript

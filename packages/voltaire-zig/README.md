@@ -8,7 +8,7 @@ Voltaire's Zig core (published to npm as `@tevm/zig`) serves both as a standalon
 
 ```mermaid
 flowchart LR
-    Core["Zig Core\n(primitives, crypto, precompiles,\nstate-manager, blockchain, jsonrpc)"]
+    Core["Zig Core\n(primitives, crypto, precompiles,\nstate-manager, blockchain, jsonrpc,\nprovider, block)"]
     Deps["Native Crypto Backends\n(blst, c-kzg-4844, optional Rust crypto_wrappers)"]
 
     Deps --> Core
@@ -25,7 +25,7 @@ flowchart LR
 
 ## Exported Zig Modules
 
-`build.zig` exports seven modules (plus `*_wasm` variants for WASM builds) from the repository root (`build.zig.zon` package `.voltaire`, version `0.5.0`, `minimum_zig_version = "0.17.1"`):
+`build.zig` exports nine modules (plus `*_wasm` variants for WASM builds) from the repository root (`build.zig.zon` package `.voltaire`, version `0.5.0`, `minimum_zig_version = "0.17.1"`):
 
 | Module | Root Source | Contents |
 | :--- | :--- | :--- |
@@ -35,6 +35,8 @@ flowchart LR
 | `state-manager` | `packages/voltaire-zig/src/state-manager/root.zig` | Account, storage, snapshot/revert, and fork state backend |
 | `blockchain` | `packages/voltaire-zig/src/blockchain/root.zig` | Block store, canonical chain tracking, and reorg handling |
 | `jsonrpc` | `packages/voltaire-zig/src/jsonrpc/root.zig` | Self-contained Ethereum JSON-RPC request/response types |
+| `provider` | `packages/voltaire-zig/src/provider/root.zig` | JSON-RPC clients: `HttpProvider` (pooling, timeouts, retries), `WebSocketProvider` (subscriptions, reconnection) and the `Provider` interface they share |
+| `block` | `packages/voltaire-zig/src/block/root.zig` | `BlockFetcher` and `BlockStream`: fetch blocks and receipts, backfill ranges, and watch the chain with reorg detection |
 | `c_kzg` | `packages/voltaire-zig/lib/c-kzg-4844/bindings/zig/root.zig` | EIP-4844 KZG bindings over `c-kzg-4844` and `blst` |
 
 ## Prerequisites
@@ -136,6 +138,60 @@ pub fn main() !void {
     std.debug.print("RLP len:  {d} bytes\n", .{encoded.len});
 }
 ```
+
+## Token standards
+
+The `primitives` module exports `ERC20`, `ERC165`, `ERC721` and `ERC1155`. Encoders write calldata into a caller-owned buffer and return only the initialized prefix. Supply a separate buffer from all input slices. Addresses are 20 bytes, matching `Address.bytes`, and integer amounts and token IDs use `u256`.
+
+```zig
+const primitives = @import("primitives");
+
+pub fn transfer(out: []u8, recipient: [20]u8, amount: u256) ![]const u8 {
+    return primitives.ERC20.encodeTransfer(out, recipient, amount);
+}
+```
+
+A transfer needs 68 bytes. Short buffers return `error.BufferTooSmall` before writing. The ERC-721 safe transfer overload takes `null` for the three-argument form and a byte slice, even an empty one, for the four-argument form. ERC-1155 batch calls require equal-length arrays.
+
+Result decoders expect canonical ABI output, including padding. Boolean results require a full zero or one word. An empty ERC-20 transfer result is an error. ERC-721 and ERC-1155 safe transfers return no data. A decoded URI or batch view borrows its input. Read batch elements with `len()` and `get(index)`, which returns null past the end.
+
+Event decoders take all topics, including the signature, as a slice of 32-byte words and the separate raw data bytes. ERC-20 and ERC-721 share Transfer and Approval signature topics. The number of topics and the position of the value distinguish them.
+
+From the repository root, run `zig test packages/voltaire-zig/src/primitives/Standards/root.zig` for the focused cases. After installing the workspace dependencies, run `node verify/diff/erc.mjs` to compare calldata against ethers. The two SMT models check dynamic tail capacity and array length arithmetic on 32-bit and 64-bit targets.
+
+## Read from a node
+
+`provider` and `block` take a `std.Io`, so the caller chooses threads or an event loop. Native targets only: they are not part of the WASM builds.
+
+```zig
+const provider = @import("provider");
+const block = @import("block");
+
+var http = try provider.HttpProvider.init(gpa, io, .{ .url = "https://eth.example.com" });
+defer http.deinit();
+const node = http.provider();
+
+const balance = try node.getBalance(gpa, address, .latest); // u256
+
+var stream = block.BlockStream.init(gpa, io, node);
+var watch = stream.watch(.{ .include = .receipts });
+defer watch.deinit();
+while (true) {
+    const event = try watch.next();
+    defer event.deinit(gpa);
+    switch (event) {
+        .blocks => |batch| apply(batch.blocks),
+        .reorg => |reorg| {
+            revert(reorg.removed); // newest first
+            apply(reorg.added); // oldest first
+        },
+    }
+}
+```
+
+`Watch.next` returns `error.UnrecoverableReorg` when a reorg goes deeper than the blocks it remembers. Start again from a block you trust. A new watch remembers only its first block, so start a few blocks below the head if a reorg there matters. `next` returns a node failure after `max_failures` failed polls in a row, or at once before the first event or if the node lacks a method. Call it again to continue.
+
+`HttpProvider` retries read requests. It sends a request that can change state, such as `eth_sendRawTransaction`, again only after HTTP 429.
 
 ## Build & Test Commands
 

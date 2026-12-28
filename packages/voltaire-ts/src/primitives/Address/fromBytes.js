@@ -4,9 +4,10 @@ import { InvalidAddressLengthError } from "./errors.js";
 /**
  * Create Address from raw bytes (standard form)
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param {Uint8Array} bytes - Raw 20-byte array
  * @returns {import('./AddressType.js').AddressType} Address
- * @throws {InvalidAddressLengthError} If length is not 20 bytes
+ * @throws {InvalidAddressLengthError} If bytes is not a Uint8Array or its length is not 20
  *
  * @example
  * ```typescript

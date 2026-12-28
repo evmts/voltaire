@@ -4,12 +4,14 @@ import { isItem } from "./isItem.js";
 /**
  * Validate access list structure (EIP-2930)
  *
+ * @see https://voltaire.tevm.sh/primitives/accesslist for AccessList documentation
  * @param {import('./AccessListType.js').BrandedAccessList} list - Access list to validate
- * @throws {InvalidFormatError} If invalid structure
- * @throws {InvalidLengthError} If invalid address or storage key length
+ * @returns {void} Nothing. The function returns normally when the list is valid
+ * @throws {InvalidFormatError} If list is not an array, or an item does not have a 20-byte address and an array of 32-byte storage keys
  *
  * @example
  * ```typescript
+ * import { AccessList } from './primitives/AccessList/index.js';
  * try {
  *   AccessList.assertValid(list);
  *   console.log('Valid access list');

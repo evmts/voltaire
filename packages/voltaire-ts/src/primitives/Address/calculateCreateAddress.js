@@ -32,15 +32,19 @@ function encodeNonce(num) {
 /**
  * Factory for CREATE contract address calculation with injected dependencies
  *
+ * @see https://voltaire.tevm.sh/primitives/address/calculate-create-address for CREATE address documentation
  * @param {Object} deps - Dependencies
  * @param {(data: Uint8Array) => Uint8Array} deps.keccak256 - Keccak256 hash function
  * @param {(items: any[]) => Uint8Array} deps.rlpEncode - RLP encode function
- * @returns {(address: import('./AddressType.js').AddressType, nonce: bigint) => import('./AddressType.js').AddressType}
+ * @returns {(address: import('./AddressType.js').AddressType, nonce: bigint) => import('./AddressType.js').AddressType} Function that calculates a CREATE contract address
+ * @throws {InvalidValueError} If the returned function receives a negative nonce
  *
  * @example
  * ```typescript
- * import { hash } from '../../../crypto/Keccak256/hash.js'
- * import { encode } from '../../Rlp/encode.js'
+ * import { CalculateCreateAddress } from '@tevm/voltaire/Address/functional'
+ * import { hash } from '@tevm/voltaire/Keccak256'
+ * import { encode } from '@tevm/voltaire/Rlp'
+ *
  * const calculateCreateAddress = CalculateCreateAddress({
  *   keccak256: hash,
  *   rlpEncode: encode

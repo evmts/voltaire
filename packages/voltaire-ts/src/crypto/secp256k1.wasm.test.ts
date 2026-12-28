@@ -12,20 +12,31 @@
 
 import { describe, expect, it } from "vitest";
 import type { HashType } from "../primitives/Hash/HashType.js";
-import { keccak256String } from "../primitives/Hash/index.js";
+import {
+	fromBytes as hashBytes,
+	keccak256String,
+} from "../primitives/Hash/index.js";
+import { fromBytes as privateKey } from "../primitives/PrivateKey/fromBytes.js";
 import { loadWasm } from "../wasm-loader/loader.js";
 import { Secp256k1 as NobleSecp256k1 } from "./Secp256k1/index.js";
+import { fromBytes as publicKeyBytes } from "./Secp256k1/PublicKey/fromBytes.js";
 import { Secp256k1Wasm } from "./secp256k1.wasm.js";
 
 // Load WASM before running tests
 await loadWasm(new URL("../wasm-loader/primitives.wasm", import.meta.url));
 
 // Test vectors
-const TEST_PRIVATE_KEY = new Uint8Array([
-	0xac, 0x0c, 0x3e, 0x9c, 0xd8, 0x4b, 0x8d, 0x8d, 0x8d, 0x0c, 0x3e, 0x9c, 0xd8,
-	0x4b, 0x8d, 0x8d, 0xac, 0x0c, 0x3e, 0x9c, 0xd8, 0x4b, 0x8d, 0x8d, 0x8d, 0x0c,
-	0x3e, 0x9c, 0xd8, 0x4b, 0x8d, 0x8d,
-]);
+const TEST_PRIVATE_KEY = privateKey(
+	new Uint8Array([
+		0xac, 0x0c, 0x3e, 0x9c, 0xd8, 0x4b, 0x8d, 0x8d, 0x8d, 0x0c, 0x3e, 0x9c,
+		0xd8, 0x4b, 0x8d, 0x8d, 0xac, 0x0c, 0x3e, 0x9c, 0xd8, 0x4b, 0x8d, 0x8d,
+		0x8d, 0x0c, 0x3e, 0x9c, 0xd8, 0x4b, 0x8d, 0x8d,
+	]),
+);
+
+function asNobleSignature({ r, s, v }: ReturnType<typeof Secp256k1Wasm.sign>) {
+	return { r: hashBytes(r), s: hashBytes(s), v };
+}
 
 const TEST_MESSAGE_HASH = keccak256String("Hello, Ethereum!");
 
@@ -148,9 +159,13 @@ describe("Secp256k1 WASM Implementation", () => {
 			const publicKey = Secp256k1Wasm.derivePublicKey(TEST_PRIVATE_KEY);
 
 			// WASM signature should verify with Noble
-			expect(NobleSecp256k1.verify(wasmSig, TEST_MESSAGE_HASH, publicKey)).toBe(
-				true,
-			);
+			expect(
+				NobleSecp256k1.verify(
+					asNobleSignature(wasmSig),
+					TEST_MESSAGE_HASH,
+					publicKeyBytes(publicKey),
+				),
+			).toBe(true);
 		});
 
 		it("signs empty message hash", () => {
@@ -370,7 +385,11 @@ describe("Secp256k1 WASM Implementation", () => {
 
 			// Also verify with Noble
 			expect(
-				NobleSecp256k1.verify(signature, TEST_MESSAGE_HASH, recovered),
+				NobleSecp256k1.verify(
+					asNobleSignature(signature),
+					TEST_MESSAGE_HASH,
+					publicKeyBytes(recovered),
+				),
 			).toBe(true);
 
 			// Note: Due to implementation differences, recovered key may differ
@@ -380,69 +399,27 @@ describe("Secp256k1 WASM Implementation", () => {
 			expect(Secp256k1Wasm.isValidPublicKey(recovered)).toBe(true);
 		});
 
-		it("handles v = 27", () => {
-			const signature = Secp256k1Wasm.sign(TEST_MESSAGE_HASH, TEST_PRIVATE_KEY);
-			const sig27 = { ...signature, v: 27 };
-
-			// Should either succeed or throw (depending on correct v)
-			try {
-				const recovered = Secp256k1Wasm.recoverPublicKey(
-					sig27,
+		it.each([0, 1])(
+			"recovers the same key for parity %i and its Ethereum v",
+			(parity) => {
+				const signature = Secp256k1Wasm.sign(
+					TEST_MESSAGE_HASH,
+					TEST_PRIVATE_KEY,
+				);
+				const expected = NobleSecp256k1.recoverPublicKey(
+					{ ...signature, v: parity + 27 },
 					TEST_MESSAGE_HASH,
 				);
-				expect(recovered.length).toBe(64);
-			} catch (_error) {
-				expect(signature.v).toBe(28);
-			}
-		});
-
-		it("handles v = 28", () => {
-			const signature = Secp256k1Wasm.sign(TEST_MESSAGE_HASH, TEST_PRIVATE_KEY);
-			const sig28 = { ...signature, v: 28 };
-
-			// Should either succeed or throw (depending on correct v)
-			try {
-				const recovered = Secp256k1Wasm.recoverPublicKey(
-					sig28,
-					TEST_MESSAGE_HASH,
-				);
-				expect(recovered.length).toBe(64);
-			} catch (_error) {
-				expect(signature.v).toBe(27);
-			}
-		});
-
-		it("handles v = 0 (converted to 27)", () => {
-			const signature = Secp256k1Wasm.sign(TEST_MESSAGE_HASH, TEST_PRIVATE_KEY);
-			const sig0 = { ...signature, v: 0 };
-
-			try {
-				const recovered = Secp256k1Wasm.recoverPublicKey(
-					sig0,
-					TEST_MESSAGE_HASH,
-				);
-				expect(recovered.length).toBe(64);
-			} catch {
-				// May fail if wrong v
-				expect(true).toBe(true);
-			}
-		});
-
-		it("handles v = 1 (converted to 28)", () => {
-			const signature = Secp256k1Wasm.sign(TEST_MESSAGE_HASH, TEST_PRIVATE_KEY);
-			const sig1 = { ...signature, v: 1 };
-
-			try {
-				const recovered = Secp256k1Wasm.recoverPublicKey(
-					sig1,
-					TEST_MESSAGE_HASH,
-				);
-				expect(recovered.length).toBe(64);
-			} catch {
-				// May fail if wrong v
-				expect(true).toBe(true);
-			}
-		});
+				for (const v of [parity, parity + 27]) {
+					expect(
+						Secp256k1Wasm.recoverPublicKey(
+							{ ...signature, v },
+							TEST_MESSAGE_HASH,
+						),
+					).toEqual(expected);
+				}
+			},
+		);
 
 		it("throws on invalid v values", () => {
 			const signature = Secp256k1Wasm.sign(TEST_MESSAGE_HASH, TEST_PRIVATE_KEY);
@@ -880,9 +857,8 @@ describe("Secp256k1 WASM Implementation", () => {
 			];
 
 			for (const pk of testKeys) {
-				pk[31] = (pk[31] ?? 0) | 0x01;
 				const wasmPk = Secp256k1Wasm.derivePublicKey(pk);
-				const noblePk = NobleSecp256k1.derivePublicKey(pk);
+				const noblePk = NobleSecp256k1.derivePublicKey(privateKey(pk));
 				expect(wasmPk).toEqual(noblePk);
 			}
 		});
@@ -902,9 +878,17 @@ describe("Secp256k1 WASM Implementation", () => {
 
 				// Each implementation's signatures should verify with both
 				expect(Secp256k1Wasm.verify(wasmSig, msg, publicKey)).toBe(true);
-				expect(NobleSecp256k1.verify(wasmSig, msg, publicKey)).toBe(true);
+				expect(
+					NobleSecp256k1.verify(
+						asNobleSignature(wasmSig),
+						msg,
+						publicKeyBytes(publicKey),
+					),
+				).toBe(true);
 				expect(Secp256k1Wasm.verify(nobleSig, msg, publicKey)).toBe(true);
-				expect(NobleSecp256k1.verify(nobleSig, msg, publicKey)).toBe(true);
+				expect(
+					NobleSecp256k1.verify(nobleSig, msg, publicKeyBytes(publicKey)),
+				).toBe(true);
 			}
 		});
 
@@ -918,7 +902,13 @@ describe("Secp256k1 WASM Implementation", () => {
 			const noblePk = NobleSecp256k1.derivePublicKey(TEST_PRIVATE_KEY);
 
 			expect(Secp256k1Wasm.verify(nobleSig, msg, noblePk)).toBe(true);
-			expect(NobleSecp256k1.verify(wasmSig, msg, wasmPk)).toBe(true);
+			expect(
+				NobleSecp256k1.verify(
+					asNobleSignature(wasmSig),
+					msg,
+					publicKeyBytes(wasmPk),
+				),
+			).toBe(true);
 		});
 
 		it("cross-recovery works", () => {
@@ -928,7 +918,10 @@ describe("Secp256k1 WASM Implementation", () => {
 			const nobleSig = NobleSecp256k1.sign(msg, TEST_PRIVATE_KEY);
 
 			const wasmFromWasm = Secp256k1Wasm.recoverPublicKey(wasmSig, msg);
-			const nobleFromWasm = NobleSecp256k1.recoverPublicKey(wasmSig, msg);
+			const nobleFromWasm = NobleSecp256k1.recoverPublicKey(
+				asNobleSignature(wasmSig),
+				msg,
+			);
 			const wasmFromNoble = Secp256k1Wasm.recoverPublicKey(nobleSig, msg);
 			const nobleFromNoble = NobleSecp256k1.recoverPublicKey(nobleSig, msg);
 

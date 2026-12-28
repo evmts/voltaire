@@ -32,9 +32,22 @@ function hashMerkleLevel(level, hash, combined64) {
 
 /**
  * Factory: Calculate Merkle root of hash array
+ *
+ * The returned function gives 32 zero bytes for an empty array and the hash
+ * itself for a single hash. An unpaired node moves up a level without hashing.
+ *
+ * @see https://voltaire.tevm.sh/primitives/hash for Hash documentation
  * @param {Object} deps - Crypto dependencies
  * @param {(data: Uint8Array) => Uint8Array} deps.keccak256 - Keccak256 hash function
  * @returns {(hashes: import('./HashType.js').HashType[]) => import('./HashType.js').HashType} Function that calculates Merkle root
+ * @throws {Error} The returned function throws if deps.keccak256 throws. It passes the error through unchanged
+ * @example
+ * ```javascript
+ * import { _MerkleRootFactory as MerkleRoot } from './primitives/Hash/index.js';
+ * import { hash as keccak256 } from './crypto/Keccak256/hash.js';
+ * const getMerkleRoot = MerkleRoot({ keccak256 });
+ * const root = getMerkleRoot([hash1, hash2, hash3]);
+ * ```
  */
 export function MerkleRoot({ keccak256 }) {
 	const hash = Keccak256({ keccak256 });
@@ -50,7 +63,7 @@ export function MerkleRoot({ keccak256 }) {
 	 * @throws {never}
 	 * @example
 	 * ```javascript
-	 * import { MerkleRoot } from './primitives/Hash/index.js';
+	 * import { _MerkleRootFactory as MerkleRoot } from './primitives/Hash/index.js';
 	 * import { hash as keccak256 } from './crypto/Keccak256/hash.js';
 	 * const getMerkleRoot = MerkleRoot({ keccak256 });
 	 * const root = getMerkleRoot([hash1, hash2, hash3]);

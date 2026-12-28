@@ -12,8 +12,19 @@ import {
 
 /**
  * Convert hex string to U256 (32-byte big-endian)
- * @param hex - Hex string (with or without 0x prefix)
+ * @param hex - Hex string with 0x prefix
  * @returns 32-byte U256 value
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
+ * @throws {Error} If the WASM module rejects hex, for example when the 0x prefix is missing
+ * @throws {Error} If WASM memory cannot grow to fit the string
+ * @see https://voltaire.tevm.sh/primitives/uint for Uint documentation
+ * @example
+ * ```javascript
+ * import { u256FromHex } from './primitives/Uint/Uint256.wasm.js';
+ * import { loadWasm } from './wasm-loader/loader.js';
+ * await loadWasm();
+ * const value = u256FromHex('0xff'); // 32 bytes, the last byte is 0xff
+ * ```
  */
 export function u256FromHex(hex: string): Uint8Array {
 	return loader.u256FromHex(hex);
@@ -24,6 +35,16 @@ export function u256FromHex(hex: string): Uint8Array {
  * @param value - 32-byte U256 value (big-endian)
  * @returns Hex string with 0x prefix
  * @throws {UintInvalidLengthError} If value is not 32 bytes
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
+ * @throws {Error} If the WASM call fails
+ * @see https://voltaire.tevm.sh/primitives/uint for Uint documentation
+ * @example
+ * ```javascript
+ * import { u256ToHex } from './primitives/Uint/Uint256.wasm.js';
+ * import { loadWasm } from './wasm-loader/loader.js';
+ * await loadWasm();
+ * const hex = u256ToHex(new Uint8Array(32)); // "0x" followed by 64 zeros
+ * ```
  */
 export function u256ToHex(value: Uint8Array): string {
 	if (value.length !== 32) {
@@ -42,6 +63,16 @@ export function u256ToHex(value: Uint8Array): string {
  * @returns 32-byte U256 value
  * @throws {UintNegativeError} If value is negative
  * @throws {UintOverflowError} If value exceeds maximum
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
+ * @throws {Error} If the WASM call fails
+ * @see https://voltaire.tevm.sh/primitives/uint for Uint documentation
+ * @example
+ * ```javascript
+ * import { u256FromBigInt } from './primitives/Uint/Uint256.wasm.js';
+ * import { loadWasm } from './wasm-loader/loader.js';
+ * await loadWasm();
+ * const value = u256FromBigInt(255n); // 32 bytes, the last byte is 0xff
+ * ```
  */
 export function u256FromBigInt(value: bigint): Uint8Array {
 	if (value < 0n) {
@@ -66,6 +97,18 @@ export function u256FromBigInt(value: bigint): Uint8Array {
  * @param value - 32-byte U256 value
  * @returns BigInt value
  * @throws {UintInvalidLengthError} If value is not 32 bytes
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
+ * @throws {Error} If the WASM call fails
+ * @see https://voltaire.tevm.sh/primitives/uint for Uint documentation
+ * @example
+ * ```javascript
+ * import { u256ToBigInt } from './primitives/Uint/Uint256.wasm.js';
+ * import { loadWasm } from './wasm-loader/loader.js';
+ * await loadWasm();
+ * const bytes = new Uint8Array(32);
+ * bytes[31] = 255;
+ * const value = u256ToBigInt(bytes); // 255n
+ * ```
  */
 export function u256ToBigInt(value: Uint8Array): bigint {
 	if (value.length !== 32) {

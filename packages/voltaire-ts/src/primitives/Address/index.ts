@@ -70,11 +70,13 @@ export interface AddressWithFullCrypto extends AddressWithKeccak {
  * @since 0.0.0
  * @param value - Value to convert (hex string, bytes, or number)
  * @returns Address instance with prototype methods
- * @throws {Error} If value format is invalid
+ * @throws {InvalidValueError} If a number is negative or not an integer, or the value type is unsupported
+ * @throws {InvalidHexFormatError} If a string is not a 0x-prefixed 20-byte hex string
+ * @throws {InvalidAddressLengthError} If bytes do not have length 20
  * @example
  * ```typescript
  * import { Address } from './primitives/Address/index.js';
- * const addr = Address('0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb');
+ * const addr = Address('0x742d35Cc6634C0532925a3b844Bc9e7595f251e3');
  * console.log(addr.toHex());
  * ```
  */
@@ -85,9 +87,20 @@ export function Address(
 /**
  * Creates Address with keccak256 support
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param value - Value to convert
  * @param crypto - Crypto dependencies with keccak256
  * @returns Address with checksum methods
+ * @throws {InvalidValueError} If a number is negative or not an integer, or the value type is unsupported
+ * @throws {InvalidHexFormatError} If a string is not a 0x-prefixed 20-byte hex string
+ * @throws {InvalidAddressLengthError} If bytes do not have length 20
+ * @example
+ * ```typescript
+ * import { Address } from '@tevm/voltaire/Address';
+ * import { hash as keccak256 } from '@tevm/voltaire/Keccak256';
+ * const addr = Address('0x742d35cc6634c0532925a3b844bc9e7595f251e3', { keccak256 });
+ * addr.toChecksummed(); // '0x742d35Cc6634c0532925a3b844bc9e7595F251E3'
+ * ```
  */
 export function Address(
 	value: number | bigint | string | Uint8Array,
@@ -97,9 +110,24 @@ export function Address(
 /**
  * Creates Address with full crypto support
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param value - Value to convert
  * @param crypto - Crypto dependencies with keccak256 and rlpEncode
  * @returns Address with all contract address methods
+ * @throws {InvalidValueError} If a number is negative or not an integer, or the value type is unsupported
+ * @throws {InvalidHexFormatError} If a string is not a 0x-prefixed 20-byte hex string
+ * @throws {InvalidAddressLengthError} If bytes do not have length 20
+ * @example
+ * ```typescript
+ * import { Address } from '@tevm/voltaire/Address';
+ * import { hash as keccak256 } from '@tevm/voltaire/Keccak256';
+ * import { encode } from '@tevm/voltaire/Rlp';
+ * const deployer = Address('0x742d35cc6634c0532925a3b844bc9e7595f251e3', {
+ *   keccak256,
+ *   rlpEncode: (items) => encode(items as Uint8Array[]),
+ * });
+ * const contractAddr = deployer.calculateCreateAddress(0n);
+ * ```
  */
 export function Address(
 	value: number | bigint | string | Uint8Array,
@@ -109,6 +137,23 @@ export function Address(
 	},
 ): AddressWithFullCrypto;
 
+/**
+ * Implementation of the Address() overloads
+ *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
+ * @param value - Value to convert (hex string, bytes, or number)
+ * @param crypto - Optional crypto dependencies, stored on the instance for its crypto methods
+ * @returns Address instance with prototype methods
+ * @throws {InvalidValueError} If a number is negative or not an integer, or the value type is unsupported
+ * @throws {InvalidHexFormatError} If a string is not a 0x-prefixed 20-byte hex string
+ * @throws {InvalidAddressLengthError} If bytes do not have length 20
+ * @example
+ * ```typescript
+ * import { Address } from '@tevm/voltaire/Address';
+ * const addr = Address('0x742d35cc6634c0532925a3b844bc9e7595f251e3');
+ * addr.toHex(); // '0x742d35cc6634c0532925a3b844bc9e7595f251e3'
+ * ```
+ */
 export function Address(
 	value: number | bigint | string | Uint8Array,
 	crypto?: AddressCrypto,

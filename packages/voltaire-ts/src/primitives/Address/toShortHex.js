@@ -3,17 +3,20 @@ import { toHex } from "./toHex.js";
 /**
  * Format address with shortened display
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param {import('./AddressType.js').AddressType} address - Address to format
- * @param {number} [prefixLength=6] - Number of chars to show at start
- * @param {number} [suffixLength=4] - Number of chars to show at end
- * @returns {string} Shortened address like "0x742d...51e3"
+ * @param {number} [prefixLength=6] - Number of hex digits to show after the 0x prefix
+ * @param {number} [suffixLength=4] - Number of hex digits to show at end
+ * @returns {string} Shortened address like "0x742d35...51e3", or the full hex string if prefixLength + suffixLength is 40 or more
+ * @throws {never}
  *
  * @example
  * ```typescript
+ * const addr = Address.fromHex("0x742d35cc6634c0532925a3b844bc9e7595f251e3");
  * const short = Address.toShortHex(addr);
- * // "0x742d...51e3"
+ * // "0x742d35...51e3"
  * const custom = Address.toShortHex(addr, 8, 6);
- * // "0x742d35...251e3"
+ * // "0x742d35cc...f251e3"
  * ```
  */
 export function toShortHex(address, prefixLength, suffixLength) {

@@ -49,6 +49,7 @@ import {
  * @param {number | bigint | string | Uint8Array} value - Value to convert
  * @returns {BrandedAddress} Address bytes
  * @throws {InvalidValueError} If value type is unsupported
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
  * @example
  * ```javascript
  * import * as Address from './primitives/Address/Address.wasm.js';
@@ -80,8 +81,8 @@ export function from(value) {
  * @since 0.0.0
  * @param {string} hex - Hex string with 0x prefix
  * @returns {BrandedAddress} Address bytes
- * @throws {InvalidHexFormatError} If invalid format or length
- * @throws {InvalidHexStringError} If hex contains invalid characters
+ * @throws {InvalidHexStringError} If hex has the wrong length or contains invalid characters
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
  * @example
  * ```javascript
  * import * as Address from './primitives/Address/Address.wasm.js';
@@ -142,7 +143,7 @@ export function fromBytes(bytes) {
  * @since 0.0.0
  * @param {number | bigint} value - Numeric value
  * @returns {BrandedAddress} Address bytes
- * @throws {never} Never throws
+ * @throws {RangeError} If value is a number that is not an integer
  * @example
  * ```javascript
  * import * as Address from './primitives/Address/Address.wasm.js';
@@ -170,6 +171,7 @@ export function fromNumber(value) {
  * @returns {BrandedAddress} Address bytes
  * @throws {InvalidAddressLengthError} If Uint8Array public key is not 64 bytes
  * @throws {InvalidValueError} If x is bigint without bigint y
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
  * @example
  * ```javascript
  * import * as Address from './primitives/Address/Address.wasm.js';
@@ -260,7 +262,8 @@ export function fromAbiEncoded(value) {
  * @since 0.0.0
  * @param {BrandedAddress} address - Address to convert
  * @returns {import('../Hex/index.js').HexType} Lowercase hex string with 0x prefix
- * @throws {never} Never throws
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
+ * @throws {Error} If address is not 20 bytes
  * @example
  * ```javascript
  * import * as Address from './primitives/Address/Address.wasm.js';
@@ -281,12 +284,13 @@ export function toHex(address) {
  * @since 0.0.0
  * @param {BrandedAddress} address - Address to convert
  * @returns {import('./ChecksumAddress.js').Checksummed} Checksummed hex string
- * @throws {never} Never throws
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
+ * @throws {Error} If address is not 20 bytes
  * @example
  * ```javascript
  * import * as Address from './primitives/Address/Address.wasm.js';
  * const checksummed = Address.toChecksummed(addr);
- * // "0x742d35Cc6634C0532925a3b844Bc9e7595f251e3"
+ * // "0x742d35Cc6634c0532925a3b844bc9e7595F251E3"
  * ```
  */
 export function toChecksummed(address) {
@@ -302,7 +306,8 @@ export function toChecksummed(address) {
  * @since 0.0.0
  * @param {BrandedAddress} address - Address to convert
  * @returns {import('./LowercaseAddress.js').Lowercase} Lowercase hex string
- * @throws {never} Never throws
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
+ * @throws {Error} If address is not 20 bytes
  * @example
  * ```javascript
  * import * as Address from './primitives/Address/Address.wasm.js';
@@ -322,7 +327,8 @@ export function toLowercase(address) {
  * @since 0.0.0
  * @param {BrandedAddress} address - Address to convert
  * @returns {import('./UppercaseAddress.js').Uppercase} Uppercase hex string
- * @throws {never} Never throws
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
+ * @throws {Error} If address is not 20 bytes
  * @example
  * ```javascript
  * import * as Address from './primitives/Address/Address.wasm.js';
@@ -341,8 +347,8 @@ export function toUppercase(address) {
  * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @since 0.0.0
  * @param {BrandedAddress} address - Address to convert
- * @returns {import('../Uint/index.js').Uint256Type} Uint256 bytes
- * @throws {never} Never throws
+ * @returns {import('../Uint/Uint256Type.js').Uint256Type} Branded unsigned integer
+ * @throws {TypeError} If address is shorter than 20 bytes
  * @example
  * ```javascript
  * import * as Address from './primitives/Address/Address.wasm.js';
@@ -355,7 +361,7 @@ export function toU256(address) {
 	for (let i = 0; i < SIZE; i++) {
 		value = (value << 8n) + BigInt(/** @type {number} */ (address[i]));
 	}
-	return /** @type {import('../Uint/index.js').Uint256Type} */ (value);
+	return /** @type {import('../Uint/Uint256Type.js').Uint256Type} */ (value);
 }
 
 /**
@@ -365,7 +371,7 @@ export function toU256(address) {
  * @since 0.0.0
  * @param {BrandedAddress} address - Address to encode
  * @returns {Uint8Array} ABI-encoded address (32 bytes)
- * @throws {never} Never throws
+ * @throws {RangeError} If address is longer than 20 bytes
  * @example
  * ```javascript
  * import * as Address from './primitives/Address/Address.wasm.js';
@@ -385,7 +391,8 @@ export function toAbiEncoded(address) {
  * @since 0.0.0
  * @param {BrandedAddress} address - Address to format
  * @returns {string} Abbreviated hex string
- * @throws {never} Never throws
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
+ * @throws {Error} If address is not 20 bytes
  * @example
  * ```javascript
  * import * as Address from './primitives/Address/Address.wasm.js';
@@ -410,8 +417,20 @@ export function toShortHex(address, sliceLength = 4, endLength = sliceLength) {
  * Mirrors the behavior of format() in the TS implementation and is
  * equivalent to toChecksummed(address).
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param {BrandedAddress} address - Address to format
  * @returns {import('./ChecksumAddress.js').Checksummed} Checksummed hex string
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
+ * @throws {Error} If address is not 20 bytes or the WASM call fails
+ * @example
+ * ```javascript
+ * import * as Address from './primitives/Address/Address.wasm.js';
+ * import { loadWasm } from './wasm-loader/loader.js';
+ * await loadWasm();
+ * const addr = Address.fromHex("0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed");
+ * const formatted = Address.format(addr);
+ * // "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"
+ * ```
  */
 export function format(address) {
 	return toChecksummed(address);
@@ -428,7 +447,8 @@ export function format(address) {
  * @since 0.0.0
  * @param {BrandedAddress} address - Address to check
  * @returns {boolean} True if zero address
- * @throws {never} Never throws
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
+ * @throws {Error} If address is not 20 bytes
  * @example
  * ```javascript
  * import * as Address from './primitives/Address/Address.wasm.js';
@@ -447,7 +467,8 @@ export function isZero(address) {
  * @param {BrandedAddress} a - First address
  * @param {BrandedAddress} b - Second address
  * @returns {boolean} True if equal
- * @throws {never} Never throws
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
+ * @throws {Error} If a or b is not 20 bytes
  * @example
  * ```javascript
  * import * as Address from './primitives/Address/Address.wasm.js';
@@ -595,7 +616,9 @@ export function greaterThan(a, b) {
  * @param {BrandedAddress} sender - Deployer address
  * @param {number} nonce - Account nonce
  * @returns {BrandedAddress} Computed contract address
- * @throws {never} Never throws
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
+ * @throws {Error} If sender is not 20 bytes or the WASM call fails
+ * @throws {RangeError} If nonce is a number that is not an integer
  * @example
  * ```javascript
  * import * as Address from './primitives/Address/Address.wasm.js';
@@ -617,7 +640,8 @@ export function calculateCreateAddress(sender, nonce) {
  * @param {Uint8Array} salt - 32-byte salt
  * @param {Uint8Array} initCode - Contract initialization code
  * @returns {BrandedAddress} Computed contract address
- * @throws {never} Never throws
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
+ * @throws {Error} If sender is not 20 bytes, salt is not 32 bytes, or the WASM call fails
  * @example
  * ```javascript
  * import * as Address from './primitives/Address/Address.wasm.js';
@@ -664,10 +688,11 @@ export function zero() {
  * @param {number | bigint | string | Uint8Array} value - Value to convert
  * @returns {BrandedAddress} Address instance
  * @throws {Error} If value format is invalid
+ * @throws {WasmNotInitializedError} If the WASM module is not loaded
  * @example
  * ```javascript
  * import { Address } from './primitives/Address/Address.wasm.js';
- * const addr = Address('0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb');
+ * const addr = Address('0x742d35Cc6634C0532925a3b844Bc9e7595f251e3');
  * ```
  */
 export function Address(value) {
