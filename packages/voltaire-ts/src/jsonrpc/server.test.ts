@@ -1,7 +1,9 @@
 import { once } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createJsonRpcServer } from "./server.js";
+import { createJsonRpcServer, type JsonRpcServerConfig } from "./server.js";
 import { JsonRpcErrorCode, type RpcHandler } from "./types.js";
+
+type RpcObserver = NonNullable<JsonRpcServerConfig["onRpcComplete"]>;
 
 describe("createJsonRpcServer", () => {
 	let closeServer: (() => Promise<void>) | undefined;
@@ -15,12 +17,12 @@ describe("createJsonRpcServer", () => {
 
 	async function startServer(
 		handler: RpcHandler,
-		maxRequestSize?: number,
+		config: JsonRpcServerConfig = {},
 	): Promise<{ url: string; port: number }> {
 		const instance = createJsonRpcServer(handler, {
+			...config,
 			port: 0,
 			host: "127.0.0.1",
-			maxRequestSize,
 		});
 		closeServer = instance.close;
 		await once(instance.server, "listening");
@@ -152,11 +154,150 @@ describe("createJsonRpcServer", () => {
 		]);
 	});
 
-	it("returns HTTP 413 when payload exceeds maxRequestSize and 405 on GET", async () => {
-		const { url } = await startServer({ handle: async () => "ok" }, 64);
+	it("reports only bounded outcomes and timing per dispatched batch member", async () => {
+		const onRpcComplete = vi.fn<RpcObserver>();
+		const error = { code: -32001, message: "private", data: ["detail"] };
+		const { url } = await startServer(
+			{
+				async handle(method) {
+					if (method === "fail") throw error;
+					return "private result";
+				},
+			},
+			{ onRpcComplete },
+		);
+		const call = { jsonrpc: "2.0", method: "echo", params: ["private input"] };
+		const response = await fetch(url, {
+			method: "POST",
+			body: JSON.stringify([
+				{ ...call, id: null },
+				{ ...call, method: "fail", id: "private id" },
+				call,
+				{ ...call, method: "fail" },
+				null,
+			]),
+		});
+		expect(await response.json()).toEqual([
+			{ jsonrpc: "2.0", id: null, result: "private result" },
+			{ jsonrpc: "2.0", id: "private id", error },
+			{
+				jsonrpc: "2.0",
+				id: null,
+				error: { code: -32600, message: "Invalid request format" },
+			},
+		]);
+
+		const calls = onRpcComplete.mock.calls;
+		expect(calls).toHaveLength(4);
+		for (const [event] of calls) {
+			expect(Number.isFinite(event.durationMs)).toBe(true);
+			expect(event.durationMs).toBeGreaterThanOrEqual(0);
+		}
+		const durationMs = expect.any(Number);
+		expect(calls).toEqual(
+			expect.arrayContaining([
+				[{ notification: false, outcome: "success", durationMs }],
+				[{ notification: false, outcome: "error", durationMs }],
+				[{ notification: true, outcome: "success", durationMs }],
+				[{ notification: true, outcome: "error", durationMs }],
+			]),
+		);
+	});
+
+	it("measures handler time through async settlement, excluding observer work", async () => {
+		let now = 100;
+		const observe = vi.fn<RpcObserver>(() => {
+			now += 50;
+		});
+		const { url } = await startServer(
+			{
+				async handle() {
+					await Promise.resolve();
+					now += 3.25;
+					return "ok";
+				},
+			},
+			{ onRpcComplete: observe },
+		);
+		const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+		try {
+			const response = await fetch(url, {
+				method: "POST",
+				body: JSON.stringify({ jsonrpc: "2.0", method: "echo", id: 1 }),
+			});
+			expect(await response.json()).toEqual({
+				jsonrpc: "2.0",
+				id: 1,
+				result: "ok",
+			});
+			expect(observe).toHaveBeenCalledExactlyOnceWith({
+				notification: false,
+				outcome: "success",
+				durationMs: 3.25,
+			});
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
+	it("isolates throwing, rejecting and pending observers from RPC responses", async () => {
+		const onRpcComplete = vi
+			.fn<RpcObserver>()
+			.mockImplementationOnce(() => {
+				throw new Error("observer threw");
+			})
+			.mockRejectedValueOnce(new Error("observer rejected"))
+			.mockImplementationOnce(() => Promise.race([]));
+		const { url } = await startServer(
+			{
+				async handle(method) {
+					if (method === "fail") throw new Error("handler failed");
+					return "ok";
+				},
+			},
+			{ onRpcComplete },
+		);
+		const post = (method: string, id?: number) =>
+			fetch(url, {
+				method: "POST",
+				body: JSON.stringify({ jsonrpc: "2.0", method, id }),
+			});
+		const success = await post("echo", 1);
+		expect(await success.json()).toEqual({
+			jsonrpc: "2.0",
+			id: 1,
+			result: "ok",
+		});
+		const failure = await post("fail", 2);
+		expect(await failure.json()).toEqual({
+			jsonrpc: "2.0",
+			id: 2,
+			error: {
+				code: JsonRpcErrorCode.INTERNAL_ERROR,
+				message: "handler failed",
+			},
+		});
+		const notification = await post("fail");
+		expect(notification.status).toBe(204);
+		expect(await notification.text()).toBe("");
+		expect(onRpcComplete).toHaveBeenCalledTimes(3);
+	});
+
+	it("does not report requests rejected before dispatch", async () => {
+		const onRpcComplete = vi.fn();
+		const { url } = await startServer(
+			{ handle: async () => "ok" },
+			{ maxRequestSize: 64, onRpcComplete },
+		);
 
 		const getRes = await fetch(url, { method: "GET" });
 		expect(getRes.status).toBe(405);
+		expect((await fetch(url, { method: "OPTIONS" })).status).toBe(204);
+		for (const body of ["{", "[]", '{"jsonrpc":"2.0","method":""}']) {
+			const response = await fetch(url, { method: "POST", body });
+			expect(response.status).toBe(200);
+			await response.text();
+		}
 
 		const bigRes = await fetch(url, {
 			method: "POST",
@@ -168,5 +309,6 @@ describe("createJsonRpcServer", () => {
 			}),
 		});
 		expect(bigRes.status).toBe(413);
+		expect(onRpcComplete).not.toHaveBeenCalled();
 	});
 });

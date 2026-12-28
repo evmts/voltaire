@@ -61,6 +61,27 @@ const calldata = erc20.encode("transfer", [recipient.toHex(), amount]);
 - **Cryptography:** `Keccak256`, `SHA256`, `Blake2`, `Ripemd160`, `HMAC`, `Secp256k1`, `P256`, `Ed25519`, `Bls12381`, `BN254`, `X25519`, `MlDsa` (`MlDsa44`/`65`/`87`), `MlKem` (`MlKem512`/`768`/`1024`), `LeanSphincs`, `EIP712`, `KZG`, `Bip39`, `HDWallet`, `Keystore`, `AesGcm`, `ChaCha20Poly1305`
 - **EVM & JSON-RPC:** `evm`, `precompiles`, `jsonrpc`, `provider`, `contract`, `stream`, `utils`
 
+## JSON-RPC handler metrics
+
+In Node.js, pass `onRpcComplete` to `createJsonRpcServer` to collect local counters and total handler time. With your existing RPC handler, you can aggregate calls without retaining request data.
+
+```typescript
+import { createJsonRpcServer } from "@tevm/voltaire/jsonrpc";
+
+const totals = { success: 0, error: 0, notifications: 0, durationMs: 0 };
+const rpc = createJsonRpcServer(handler, {
+	host: "127.0.0.1",
+	onRpcComplete({ notification, outcome, durationMs }) {
+		totals[outcome]++;
+		if (notification) totals.notifications++;
+		totals.durationMs += durationMs;
+	},
+});
+// At shutdown, call await rpc.close().
+```
+
+The optional hook runs once per completed handler call, including each dispatched batch member and failed notifications. It receives only the three fields shown. Requests rejected before dispatch produce no event. The server ignores observer errors and does not await returned promises. Keep synchronous work brief and let the host flush any exports at shutdown.
+
 ## Tevm Ecosystem
 
 Voltaire is the primitives and cryptography foundation for the [Tevm](https://tevm.sh) Ethereum stack: [Guillotine](https://guillotine.tevm.sh), [guillotine-mini](https://mini.tevm.sh), [ZEVM](https://zevm.sh), [Tevm](https://tevm.sh), [`tevm-effect`](https://github.com/evmts/tevm-effect), [Stax](https://stack.tevm.sh), and [Tevm Games](https://games.tevm.sh).
