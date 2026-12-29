@@ -30,11 +30,9 @@ const loadPublicModule = async (specifier: string): Promise<unknown> => {
 };
 
 type Example = { line: number; imports: string; body: string };
-type Logged = { line: number; actual: unknown; documented: unknown };
 
 const EXCERPT = /from ['"](?:\.|vitest)|^export |^describe\(/m;
 const IMPORT = /^import [^;]*;$/gm;
-const LOG = /^([ \t]*)console\.log\((.*)\);(?:[ \t]*\/\/ (.+))?$/gm;
 
 /**
  * Lists the examples of a page. An example may use the imports of an earlier
@@ -86,27 +84,56 @@ const readings = (comment: string) => {
 	return [...new Set(texts)].filter(isExpression);
 };
 
-/**
- * Runs an example and passes each logged value with its documented value to
- * `check`. It calls `check` at once because later code can change the value.
- */
-const runExample = async (
-	{ line, imports, body }: Example,
-	check: (logged: Logged) => void,
-): Promise<void> => {
+/** Instrument standalone calls, including those in branches that never run. */
+const instrumentLogs = ({ body, line }: Example) => {
+	const source = ts.createSourceFile(
+		"example.ts",
+		body,
+		ts.ScriptTarget.ES2022,
+	);
+	const lines = body.split("\n");
+	let count = 0;
+	const visit = (node: ts.Node): void => {
+		if (
+			ts.isCallExpression(node) &&
+			ts.isPropertyAccessExpression(node.expression) &&
+			ts.isIdentifier(node.expression.expression) &&
+			node.expression.expression.text === "console" &&
+			node.expression.name.text === "log"
+		) {
+			const start = source.getLineAndCharacterOfPosition(node.getStart(source));
+			const end = source.getLineAndCharacterOfPosition(node.end);
+			const at = line + start.line;
+			const text = lines[start.line] ?? "";
+			const tail = /^;\s*(?:\/\/\s*(.*))?$/.exec(text.slice(end.character));
+			if (
+				start.line !== end.line ||
+				text.slice(0, start.character).trim() ||
+				!tail
+			)
+				throw new Error(`line ${at}: write the call on one line, with \`;\``);
+			// Evaluate comments in place because they may use the example's names.
+			const documented = readings(tail[1] ?? "").map(
+				(text) => `() => [${text}]`,
+			);
+			const args = node.arguments.map((arg) => arg.getText(source));
+			lines[start.line] = `$log(${at}, [${documented}], [${args}]);`;
+			count++;
+		}
+		ts.forEachChild(node, visit);
+	};
+	visit(source);
+	return { checked: lines.join("\n"), count };
+};
+
+const runExample = async (example: Example): Promise<void> => {
+	const { line, imports } = example;
+	const { checked, count } = instrumentLogs(example);
+	expect(count, `logs at line ${line}`).toBeGreaterThan(0);
 	const modules = new Map<string, unknown>();
 	for (const [, specifier = ""] of imports.matchAll(/from ['"]([^'"]+)['"]/g))
 		modules.set(specifier, await loadPublicModule(specifier));
 
-	// Comments are evaluated in place because they may use the example's names.
-	const checked = body.replace(
-		LOG,
-		(_, indent, args, comment = "", offset: number) => {
-			const at = line + body.slice(0, offset).split("\n").length - 1;
-			const documented = readings(comment).map((text) => `() => [${text}]`);
-			return `${indent}$log(${at}, [${documented}], [${args}]);`;
-		},
-	);
 	const { outputText, diagnostics = [] } = compile(
 		`${imports}\n{\n${checked}\n}`,
 	);
@@ -116,6 +143,7 @@ const runExample = async (
 			`line ${line}: ${ts.flattenDiagnosticMessageText(invalid.messageText, " ")}`,
 		);
 
+	const visited = new Set<number>();
 	const log = (at: number, documented: (() => unknown)[], actual: unknown) => {
 		for (const read of documented) {
 			let value: unknown;
@@ -125,7 +153,9 @@ const runExample = async (
 				// Prose can parse as code: `MAX (copied)` is a call. Try without it.
 				continue;
 			}
-			check({ line: at, actual, documented: value });
+			// Later code may mutate the value, so compare immediately.
+			expect(actual, `line ${at}: logged value`).toStrictEqual(value);
+			visited.add(at);
 			return;
 		}
 		throw new Error(`line ${at}: the comment does not document a value`);
@@ -134,24 +164,15 @@ const runExample = async (
 		(specifier: string) => modules.get(specifier),
 		{},
 		log,
-		// LOG did not match this call, so nothing would check it.
-		{ log: () => expect.unreachable("write the call on one line, with `;`") },
+		// Indirect calls cannot be checked against a source comment.
+		{ log: () => expect.unreachable(`line ${line}: use console.log directly`) },
 	);
+	expect(visited.size, `logs checked at line ${line}`).toBe(count);
 };
 
 /** Every example must log something, and each value must match its comment. */
 export const expectExamplesToRun = async (page: string): Promise<void> => {
 	const examples = examplesOf(page);
 	expect(examples.length, "examples on the page").toBeGreaterThan(0);
-	for (const example of examples) {
-		// Count only the calls the runner instruments, ignoring literal text.
-		const logCount = example.body.match(LOG)?.length ?? 0;
-		expect(logCount, `logs at line ${example.line}`).toBeGreaterThan(0);
-		const checked = new Set<number>();
-		await runExample(example, ({ line, actual, documented }) => {
-			expect(actual, `line ${line}`).toStrictEqual(documented);
-			checked.add(line);
-		});
-		expect(checked.size, `logs checked at line ${example.line}`).toBe(logCount);
-	}
+	for (const example of examples) await runExample(example);
 };
