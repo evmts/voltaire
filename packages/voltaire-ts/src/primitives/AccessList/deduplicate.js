@@ -6,17 +6,19 @@ import { encodeHexDigits } from "../Hex/encodeHexDigits.js";
  * Merges duplicate addresses and removes duplicate storage keys (including
  * duplicates within the first occurrence of an address) in O(N + K) time.
  *
+ * @see https://voltaire.tevm.sh/primitives/accesslist for AccessList documentation
  * @param {import('./AccessListType.js').BrandedAccessList} list - Access list to deduplicate
  * @returns {import('./AccessListType.js').BrandedAccessList} Deduplicated access list
+ * @throws {never}
  *
  * @example
  * ```typescript
- * const list = AccessList([
+ * import { AccessList } from './primitives/AccessList/index.js';
+ * const list = AccessList.from([
  *   { address: addr1, storageKeys: [key1] },
  *   { address: addr1, storageKeys: [key2, key1] },
  * ]);
- * const deduped = AccessList.deduplicate(list); // Static call
- * const deduped2 = list.deduplicate(); // Instance call
+ * const deduped = AccessList.deduplicate(list);
  * // Result: [{ address: addr1, storageKeys: [key1, key2] }]
  * ```
  */

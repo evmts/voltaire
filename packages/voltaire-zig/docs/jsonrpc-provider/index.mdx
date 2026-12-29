@@ -4,7 +4,7 @@ description: EIP-1193 compliant Ethereum JSON-RPC provider with branded primitiv
 ---
 
 <Warning>
-TypeScript-first: Examples reference an EIP-1193 provider. Zig currently does not include one; build JSON-RPC requests with `std.json` and send them via `std.http.Client`. Use `primitives.AbiEncoding` for calldata and result decoding.
+TypeScript-first: Examples reference an EIP-1193 provider. In Zig, use `HttpProvider` or `WebSocketProvider` from the `provider` module. They have typed helpers and a `request` method for the rest. Use `primitives.AbiEncoding` for calldata and result decoding.
 </Warning>
 
 
@@ -27,29 +27,34 @@ JSONRPCProvider implements the EIP-1193 provider interface for interacting with 
 ### Provider Interface
 
 ```zig
-// Zig: Build JSON and POST with std.http.Client
 const std = @import("std");
-pub fn requestExample(allocator: std.mem.Allocator) !void {
-    var s = std.json.Stringify.init(allocator);
-    defer s.deinit();
-    try s.beginObject();
-    try s.field("jsonrpc", "2.0");
-    try s.field("id", 1);
-    try s.field("method", "eth_blockNumber");
-    try s.field("params", &[_]u8{});
-    try s.endObject();
-    const body = s.buf.*; // POST to node URL
-    _ = body;
+const provider = @import("provider");
+
+pub fn requestExample(gpa: std.mem.Allocator, io: std.Io) !void {
+    var http = try provider.HttpProvider.init(gpa, io, .{ .url = "https://eth.example.com" });
+    defer http.deinit();
+    const node = http.provider();
+
+    // Typed helper
+    const number = try node.getBlockNumber(gpa);
+
+    // Any other method
+    const response = try node.request(gpa, "eth_getBlockByNumber", .{ "latest", false });
+    defer response.deinit();
+    switch (response.outcome) {
+        .result => |block| use(number, block),
+        .err => |err| report(err.code, err.message),
+    }
 }
 ```
 
 ### Request Arguments
 
-Create requests using request builders:
+`request` takes a method name and a tuple. `std.json` writes the tuple as the `params` array:
 
 ```zig
-// Zig: Use the same structure: {"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}
-// Parse result with std.json.parse and handle errors with try/catch.
+const response = try node.request(gpa, "eth_getStorageAt", .{ "0x…", "0x0", "latest" });
+defer response.deinit();
 ```
 
 ## Key Features

@@ -1,0 +1,156 @@
+---
+title: Tempo
+description: Build, sign, encode and decode Tempo transactions, access keys and fee sponsorship.
+---
+
+`@tevm/voltaire/tempo` handles transactions for [Tempo](https://tempo.com/docs/), a payments chain with its own transaction type, `0x76`. One transaction can run several calls, pay its fee in a token, let another account pay the fee, and carry a P256 or passkey signature.
+
+The main entry point does not include these modules. Import them from `@tevm/voltaire/tempo`.
+
+## Quick Start
+
+```typescript
+import { Address, Secp256k1 } from '@tevm/voltaire';
+import { TxEnvelopeTempo } from '@tevm/voltaire/tempo';
+
+const envelope = TxEnvelopeTempo.from({
+  calls: [
+    { to: Address('0x20c0000000000000000000000000000000000001'), data: approve },
+    { to: Address('0x742d35cc6634c0532925a3b844bc9e7595f251e3'), data: deposit },
+  ],
+  chainId: 4217n,
+  gasLimit: 200_000n,
+  maxFeePerGas: 20_000_000_000n,
+});
+
+const payload = TxEnvelopeTempo.getSignPayload(envelope);
+const signed = TxEnvelopeTempo.from(envelope, {
+  signature: Secp256k1.signHash(payload, privateKey),
+});
+
+const raw = TxEnvelopeTempo.serialize(signed); // Uint8Array for eth_sendRawTransaction
+```
+
+If one call fails, none of them takes effect.
+
+## API
+
+| Module | Purpose |
+| --- | --- |
+| `TxEnvelopeTempo` | Transactions: `from`, `serialize`, `deserialize`, `getSignPayload`, `getFeePayerSignPayload`, `getSender`, `hash`, `assert`, `validate` |
+| `SignatureEnvelope` | Signatures by secp256k1, P256, WebAuthn and access keys: `from`, `serialize`, `deserialize`, `extractAddress`, `extractPublicKey`, `assert` |
+| `KeyAuthorization` | Permission for an access key: `from`, `serialize`, `deserialize`, `getSignPayload` |
+| `AuthorizationTempo` | EIP-7702 delegations that any key type can sign: `from`, `getSignPayload` |
+| `TokenId` | TIP-20 token IDs and addresses: `from`, `fromAddress`, `toAddress`, `compute` |
+
+Addresses, hashes, data and encoded transactions are `Uint8Array` values. Integers are `bigint` values.
+
+### Transaction fields
+
+`calls` and `chainId` are required. Omitted integers are zero.
+
+| Field | Meaning |
+| --- | --- |
+| `calls` | `{ to, value, data }` operations. Omit `to` to create a contract, in the first call only. |
+| `nonceKey`, `nonce` | Nonce sequence, and the position in it. Transactions with different keys do not wait for each other. |
+| `validAfter`, `validBefore` | Unix times, in seconds, between which the transaction may run. |
+| `feeToken` | Token that pays the fee. |
+| `feePayerSignature` | Signature of the account that pays the fee. `null` means that a fee payer signs later. |
+| `keyAuthorization` | Access key to authorize before the calls run. |
+| `authorizationList` | EIP-7702 delegations. |
+
+## Passkeys and P256 keys
+
+Add the public key to the signature. The network reads the sender from it.
+
+```typescript
+import { WebAuthnP256 } from '@tevm/voltaire';
+
+const { metadata, signature } = await WebAuthnP256.sign({
+  challenge: TxEnvelopeTempo.getSignPayload(envelope),
+  credentialId: credential.id,
+});
+const signed = TxEnvelopeTempo.from(envelope, {
+  signature: { metadata, publicKey: credential.publicKey, signature },
+});
+```
+
+For a `P256` signature, pass `{ publicKey, signature }`. Add `prehash: true` for a `WebCryptoP256` signature, because Web Crypto hashes its input.
+
+## Fee sponsorship
+
+The sender signs first, with `feePayerSignature: null`. The fee payer then chooses the token and signs with secp256k1.
+
+```typescript
+import { TokenId } from '@tevm/voltaire/tempo';
+
+const request = { ...envelope, feePayerSignature: null };
+const signedBySender = TxEnvelopeTempo.from(request, {
+  signature: Secp256k1.signHash(TxEnvelopeTempo.getSignPayload(request), senderKey),
+});
+
+const sponsored = { ...signedBySender, feeToken: TokenId.toAddress(1n) };
+const final = TxEnvelopeTempo.from(sponsored, {
+  feePayerSignature: Secp256k1.signHash(
+    TxEnvelopeTempo.getFeePayerSignPayload(sponsored),
+    feePayerKey,
+  ),
+});
+```
+
+To ask a fee payer service to sign, send `TxEnvelopeTempo.serialize(signedBySender, { format: 'feePayer' })`. The service reads it with `deserialize`, which rejects a `from` that differs from the signer. The service must also require `signature`, because `from` is only a claim without it. For P256, passkey and access key signatures it must verify the signature too.
+
+## Access keys
+
+An access key signs for an account within limits that the account sets.
+
+```typescript
+import { KeyAuthorization, TokenId } from '@tevm/voltaire/tempo';
+
+const authorization = KeyAuthorization.from({
+  address: accessKeyAddress,
+  chainId: 4217n,
+  expiry: 1798761600n,
+  limits: [{ token: TokenId.toAddress(1n), limit: 10_000_000n }],
+  type: 'secp256k1',
+});
+const keyAuthorization = KeyAuthorization.from(authorization, {
+  signature: Secp256k1.signHash(KeyAuthorization.getSignPayload(authorization), rootKey),
+});
+```
+
+Include `keyAuthorization` in the first transaction that uses the key. To sign with the key, pass the account to `getSignPayload` and wrap the signature:
+
+```typescript
+const payload = TxEnvelopeTempo.getSignPayload(envelope, { from: account });
+const signed = TxEnvelopeTempo.from(envelope, {
+  signature: {
+    inner: { signature: Secp256k1.signHash(payload, accessKey) },
+    userAddress: account,
+  },
+});
+```
+
+Omitting `limits` or `allowedCalls` allows everything. An empty list allows nothing.
+
+## Limits
+
+- **Decoding does not verify signatures.** Only secp256k1 recovery proves who signed. Check P256 and passkey signatures with `P256.verify` or `WebAuthnP256.verify`.
+- **Configurable accounts and post-quantum keys are not supported.** `deserialize` rejects them.
+- **Tempo does not accept passkey signatures with extensions.** `SignatureEnvelope` rejects authenticator data that is not 37 bytes.
+- **`TxEnvelopeTempo.deserialize` and `KeyAuthorization.deserialize` reject encodings that they would write differently**, so a hash always matches the bytes you read. This includes transactions whose secp256k1 signature has a `v` of 0 or 1. `SignatureEnvelope.deserialize` reads those and writes 27 or 28.
+- **Signature values are not range-checked.** A signature with a high `s` is accepted here, and the network decides.
+
+## Error Handling
+
+`from`, `serialize` and `assert` throw `InvalidLengthError`, `InvalidFormatError` or `InvalidRangeError` for a bad field, and `TxEnvelopeTempo.InvalidTxEnvelopeError` for fields that contradict each other. `deserialize` also throws `DecodingError`. Use `validate` to get a boolean.
+
+```typescript
+TxEnvelopeTempo.validate({ calls: [], chainId: 4217n }); // false
+```
+
+## Related
+
+- [Tempo transaction specification](https://tempo.com/docs/protocol/transactions/spec-tempo-transaction/)
+- [WebAuthnP256](/crypto/webauthn-p256)
+- [Transaction](/primitives/transaction)

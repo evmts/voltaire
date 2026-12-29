@@ -5,8 +5,10 @@ import type { PublicKeyType } from "./PublicKeyType.js";
 /**
  * Derive Ethereum address from public key
  *
+ * @see https://voltaire.tevm.sh/primitives/public-key for PublicKey documentation
  * @param this - Public key
  * @returns Ethereum address (20 bytes)
+ * @throws {Error} If the public key is not a Uint8Array
  *
  * @example
  * ```typescript

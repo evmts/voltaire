@@ -404,6 +404,21 @@
 			"types": "./types/crypto/X25519/index.d.ts",
 			"import": "./dist/crypto/X25519/index.js",
 			"require": "./dist/crypto/X25519/index.cjs"
+		},
+		"./WebAuthnP256": {
+			"types": "./types/crypto/WebAuthnP256/index.d.ts",
+			"import": "./dist/crypto/WebAuthnP256/index.js",
+			"require": "./dist/crypto/WebAuthnP256/index.cjs"
+		},
+		"./WebCryptoP256": {
+			"types": "./types/crypto/WebCryptoP256/index.d.ts",
+			"import": "./dist/crypto/WebCryptoP256/index.js",
+			"require": "./dist/crypto/WebCryptoP256/index.cjs"
+		},
+		"./tempo": {
+			"types": "./types/tempo/index.d.ts",
+			"import": "./dist/tempo/index.js",
+			"require": "./dist/tempo/index.cjs"
 		}
 	},
 	"main": "dist/index.cjs",
@@ -629,6 +644,15 @@
 			],
 			"X25519": [
 				"./types/crypto/X25519/index.d.ts"
+			],
+			"WebAuthnP256": [
+				"./types/crypto/WebAuthnP256/index.d.ts"
+			],
+			"WebCryptoP256": [
+				"./types/crypto/WebCryptoP256/index.d.ts"
+			],
+			"tempo": [
+				"./types/tempo/index.d.ts"
 			]
 		}
 	},

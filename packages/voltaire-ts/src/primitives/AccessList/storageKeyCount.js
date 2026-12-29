@@ -1,14 +1,16 @@
 /**
  * Count total storage keys across all addresses (EIP-2930)
  *
+ * @see https://voltaire.tevm.sh/primitives/accesslist for AccessList documentation
  * @param {import('./AccessListType.js').BrandedAccessList} list - Access list to count
  * @returns {number} Total number of storage keys
+ * @throws {never}
  *
  * @example
  * ```typescript
- * const list = AccessList([{ address, storageKeys: [key1, key2] }]);
- * const keyCount = AccessList.storageKeyCount(list); // Static call
- * const keyCount2 = list.storageKeyCount(); // Instance call
+ * import { AccessList } from './primitives/AccessList/index.js';
+ * const list = AccessList.from([{ address, storageKeys: [key1, key2] }]);
+ * const keyCount = AccessList.storageKeyCount(list); // 2
  * ```
  */
 export function storageKeyCount(list) {

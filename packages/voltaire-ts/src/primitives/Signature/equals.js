@@ -7,9 +7,11 @@ import { equalsConstantTime } from "../Bytes/equalsConstantTime.js";
  * signature data. The algorithm and v value comparisons are also timing-safe
  * as they branch on fixed, public metadata.
  *
+ * @see https://voltaire.tevm.sh/primitives/signature for Signature documentation
  * @param {import('./SignatureType.js').SignatureType} a - First signature
  * @param {import('./SignatureType.js').SignatureType} b - Second signature
  * @returns {boolean} True if signatures are equal
+ * @throws {never}
  *
  * @example
  * ```typescript

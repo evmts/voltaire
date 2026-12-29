@@ -127,7 +127,7 @@
 ;;   | 
 ;;   | 	return total;
 ;;   | }
-;; --- [ts] packages/voltaire-ts/src/primitives/Rlp/getRlpItemLength.js:153 (getRlpItemLength)
+;; --- [ts] packages/voltaire-ts/src/primitives/Rlp/getRlpItemLength.js:160 (getRlpItemLength)
 ;;   | export function getRlpItemLength(bytes) {
 ;;   | 	if (bytes.length === 0) {
 ;;   | 		throw new RlpDecodingError("Cannot decode empty input", {

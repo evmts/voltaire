@@ -63,11 +63,12 @@ function parseDerInteger(der, offset, label) {
 /**
  * Create Signature from DER-encoded ECDSA signature
  *
+ * @see https://voltaire.tevm.sh/primitives/signature for Signature documentation
  * @param {Uint8Array} der - DER-encoded signature
  * @param {import('./SignatureType.js').SignatureAlgorithm} algorithm - Algorithm (secp256k1 or p256)
  * @param {number} [v] - Optional recovery ID for secp256k1
  * @returns {import('./SignatureType.js').SignatureType} Signature
- * @throws {InvalidDERError} If DER encoding is invalid
+ * @throws {InvalidDERError} If DER encoding is invalid, or algorithm is not secp256k1 or p256
  *
  * @example
  * ```typescript

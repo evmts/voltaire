@@ -3,8 +3,10 @@ import { encodeHexDigits } from "../Hex/encodeHexDigits.js";
 /**
  * Convert Address to hex string
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param {import('./AddressType.js').AddressType} address - Address to convert
  * @returns {import('../Hex/index.js').HexType} Lowercase hex string with 0x prefix
+ * @throws {never}
  *
  * @example
  * ```typescript

@@ -179,3 +179,31 @@ test "fuzz Hex round-trip and Address parsing" {
         "not-hex",
     } });
 }
+
+fn erc1155BatchLayout(_: void, smith: *testing.Smith) !void {
+    var buf: [513]u8 = undefined;
+    const input = fuzzInput(smith, &buf);
+    if (input.len > buf.len) return;
+    const count = if (input.len == 0) 0 else input[0] % 9;
+    var ids: [8]u256 = undefined;
+    var amounts: [8]u256 = undefined;
+    for (0..count) |i| {
+        ids[i] = @as(u256, input[i % input.len]) << 248 | i;
+        amounts[i] = ~ids[i];
+    }
+    var out: [1348]u8 = undefined;
+    const encoded = try primitives.ERC1155.encodeSafeBatchTransferFrom(&out, @splat(1), @splat(2), ids[0..count], amounts[0..count], input);
+    const args = encoded[4..];
+    const offset = 160 + 2 * (1 + @as(usize, count)) * 32;
+    try testing.expectEqual(@as(u256, offset), std.mem.readInt(u256, args[128..160], .big));
+    try testing.expectEqual(@as(u256, input.len), std.mem.readInt(u256, args[offset..][0..32], .big));
+    try testing.expectEqualSlices(u8, input, args[offset + 32 ..][0..input.len]);
+    try testing.expect(std.mem.allEqual(u8, args[offset + 32 + input.len ..], 0));
+}
+
+test "fuzz ERC1155 batch pairs and dynamic byte padding" {
+    try testing.fuzz({}, erc1155BatchLayout, .{ .corpus = &.{
+        "",                      "\x00",                   "\x08", "\xff\x01\x02", &@as([31]u8, @splat(7)), &@as([32]u8, @splat(8)),
+        &@as([33]u8, @splat(9)), &@as([513]u8, @splat(8)),
+    } });
+}

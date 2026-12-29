@@ -6,7 +6,7 @@
  * @param {import('./Uint256Type.js').Uint256Type} uint - Uint256 value to convert
  * @param {number} [radix=10] - Base for string conversion (2, 10, 16, etc.)
  * @returns {string} String representation
- * @throws {never}
+ * @throws {RangeError} If radix is less than 2 or greater than 36
  * @example
  * ```javascript
  * import * as Uint256 from './primitives/Uint/index.js';

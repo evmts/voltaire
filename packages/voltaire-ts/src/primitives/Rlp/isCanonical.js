@@ -2,10 +2,12 @@
  * Validates if RLP encoding is canonical
  *
  * Canonical encoding rules:
- * - Integers must use minimum bytes (no leading zeros)
  * - Strings/bytes must use shortest length prefix
  * - Single byte < 0x80 must not be encoded as string
  * - Length prefix must use minimum bytes
+ *
+ * Does not check integers for leading zeros, because RLP does not mark which
+ * byte strings are integers.
  *
  * @see https://voltaire.tevm.sh/primitives/rlp for RLP documentation
  * @see https://ethereum.org/en/developers/docs/data-structures-and-encoding/rlp/ for canonical rules

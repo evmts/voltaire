@@ -7,8 +7,10 @@ import { toHex } from "./toHex.js";
 /**
  * Create lowercase address hex string from Address
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param {import('./AddressType.js').AddressType} addr - Address to format
  * @returns {Lowercase} Lowercase address hex string
+ * @throws {never}
  *
  * @example
  * ```typescript

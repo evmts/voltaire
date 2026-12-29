@@ -2,9 +2,19 @@ import { Keccak256 } from "./keccak256.js";
 
 /**
  * Factory: Concatenate multiple hashes and hash the result
+ *
+ * @see https://voltaire.tevm.sh/primitives/hash for Hash documentation
  * @param {Object} deps - Crypto dependencies
  * @param {(data: Uint8Array) => Uint8Array} deps.keccak256 - Keccak256 hash function
  * @returns {(...hashes: import('./HashType.js').HashType[]) => import('./HashType.js').HashType} Function that concatenates and hashes
+ * @throws {Error} The returned function throws if deps.keccak256 throws. It passes the error through unchanged
+ * @example
+ * ```javascript
+ * import { _ConcatFactory as Concat } from './primitives/Hash/index.js';
+ * import { hash as keccak256 } from './crypto/Keccak256/hash.js';
+ * const concatHashes = Concat({ keccak256 });
+ * const combined = concatHashes(hash1, hash2);
+ * ```
  */
 export function Concat({ keccak256 }) {
 	const hash = Keccak256({ keccak256 });
@@ -19,7 +29,7 @@ export function Concat({ keccak256 }) {
 	 * @throws {never}
 	 * @example
 	 * ```javascript
-	 * import { Concat } from './primitives/Hash/index.js';
+	 * import { _ConcatFactory as Concat } from './primitives/Hash/index.js';
 	 * import { hash as keccak256 } from './crypto/Keccak256/hash.js';
 	 * const concatHashes = Concat({ keccak256 });
 	 * const combined = concatHashes(hash1, hash2);

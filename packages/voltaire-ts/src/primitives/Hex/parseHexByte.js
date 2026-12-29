@@ -10,9 +10,11 @@ import { HEX_NIBBLE_TABLE } from "./hexLookup.js";
  * coercion behavior unchanged.
  *
  * @internal
+ * @see https://voltaire.tevm.sh/primitives/hex for Hex documentation
  * @param {string} str - Source string
  * @param {number} index - Index of the high digit
  * @returns {number} Byte value 0-255, or whatever `Number.parseInt` yields for non-hex input
+ * @throws {never}
  * @example
  * ```javascript
  * parseHexByte("0xff", 2); // 255
