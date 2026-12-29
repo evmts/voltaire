@@ -29,10 +29,11 @@ task: ?Io.Future(void) = null,
 running: std.atomic.Value(bool) = .init(false),
 stopping: std.atomic.Value(bool) = .init(false),
 
-/// Guards `connection` for writers. The background task is the only one that
-/// reads from the connection or replaces it.
+/// Guards `connection` and `write_failed` for writers. Only the background
+/// task reads from the connection or replaces it.
 write_mutex: Io.Mutex = .init,
 connection: ?*std.http.Client.Request = null,
+write_failed: bool = false,
 
 /// Guards `pending`, `subscriptions` and everything they point to.
 mutex: Io.Mutex = .init,
@@ -307,12 +308,14 @@ fn sendUnlimited(self: *WebSocketProvider, opcode: frame.Opcode, payload: []cons
     const io = self.client.io;
     try self.write_mutex.lock(io);
     defer self.write_mutex.unlock(io);
+    if (self.write_failed) return error.Disconnected;
     const connection = (self.connection orelse return error.Disconnected).connection.?;
     var mask: [4]u8 = undefined;
     io.random(&mask);
     sendFrame(connection, opcode, payload, mask) catch {
         // Part of the frame may be on the wire, so the connection is unusable.
-        // This wakes the background task, which replaces it.
+        // Reject later writes even if shutdown fails to wake the reader.
+        self.write_failed = true;
         const protection = io.swapCancelProtection(.blocked);
         defer _ = io.swapCancelProtection(protection);
         connection.stream_reader.stream.shutdown(io, .both) catch {};
@@ -360,6 +363,7 @@ fn open(self: *WebSocketProvider) ConnectError!void {
     self.write_mutex.lockUncancelable(self.client.io);
     defer self.write_mutex.unlock(self.client.io);
     self.connection = connection;
+    self.write_failed = false;
 }
 
 fn handshake(self: *WebSocketProvider) ConnectError!*std.http.Client.Request {
@@ -667,12 +671,16 @@ const TestSession = struct {
     client: WebSocketProvider,
 
     fn start(self: *TestSession, options: Options) !void {
+        return self.startWithClientIo(options, std.testing.io);
+    }
+
+    fn startWithClientIo(self: *TestSession, options: Options, client_io: Io) !void {
         const io = std.testing.io;
         self.node = try .init(io);
         errdefer self.node.listener.deinit(io);
         var with_url = options;
         with_url.url = try self.node.url();
-        self.client = try .init(std.testing.allocator, io, with_url);
+        self.client = try .init(std.testing.allocator, client_io, with_url);
         self.server = try io.concurrent(TestNode.run, .{ &self.node, io });
     }
 
@@ -754,11 +762,27 @@ test "a request that gets no answer times out" {
 }
 
 test "a node that stops reading fails requests instead of blocking them" {
+    try expectStalledWrite(std.testing.io);
+}
+
+test "a failed write disables the connection even if socket shutdown fails" {
+    var io = std.testing.io;
+    var vtable = io.vtable.*;
+    vtable.netShutdown = Io.failingNetShutdown;
+    io.vtable = &vtable;
+    try expectStalledWrite(io);
+}
+
+fn expectStalledWrite(io: Io) !void {
     const gpa = std.testing.allocator;
     var session: TestSession = undefined;
-    try session.start(.{ .url = "", .timeout = .fromMilliseconds(100), .reconnect = false });
+    try session.startWithClientIo(.{
+        .url = "",
+        .timeout = .fromMilliseconds(100),
+        .reconnect = false,
+    }, io);
     defer session.stop();
-    defer session.node.resume_reading.set(std.testing.io);
+    errdefer session.node.resume_reading.set(std.testing.io);
     try session.client.connect();
     try session.expectError(-32002, "test_stall");
 
@@ -770,10 +794,12 @@ test "a node that stops reading fails requests instead of blocking them" {
     defer response.deinit();
     try std.testing.expectEqual(@as(i64, -32002), response.outcome.err.code);
 
-    // A timed-out write initiates shutdown. Only the reader detaches the
-    // connection, so wait for it to finish before testing the next request.
-    try session.expectStopped();
+    // No second timeout, even while the peer is stalled and the reader may still be running.
     try session.expectError(4900, "eth_test");
+    session.node.resume_reading.set(std.testing.io);
+    try session.expectStopped();
+    try session.client.connect();
+    try session.expectAnswer("eth_test");
 }
 
 test "canceling the caller withdraws the request" {
