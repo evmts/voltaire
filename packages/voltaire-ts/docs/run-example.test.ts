@@ -19,6 +19,26 @@ describe("documentation examples", () => {
 	});
 
 	it.each([
+		[
+			"a self-comparison",
+			"const result = 7;\nconsole.log(result); // result",
+			/line 4: .*independent/,
+		],
+		[
+			"a caught mismatch",
+			"for (const value of [1, 2]) {\ntry {\nconsole.log(value); // 1\n} catch {}\n}",
+			/line 5: logged value/,
+		],
+		[
+			"bracket notation",
+			'console.log(1); // 1\nif (false) console["log"](2);',
+			/line 4: use console.log directly/,
+		],
+		[
+			"a global log",
+			"console.log(1); // 1\nif (false) globalThis.console.log(2);",
+			/line 4: use console.log directly/,
+		],
 		["no output", "const n = 1;", /logs at line 3/],
 		[
 			"unreachable output",

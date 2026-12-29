@@ -84,6 +84,27 @@ const readings = (comment: string) => {
 	return [...new Set(texts)].filter(isExpression);
 };
 
+/** Recognize dot and literal bracket access even if a branch never runs. */
+const receiverOf = (target: ts.Expression, property: string) => {
+	if (ts.isPropertyAccessExpression(target) && target.name.text === property)
+		return target.expression;
+	if (
+		ts.isElementAccessExpression(target) &&
+		ts.isStringLiteral(target.argumentExpression) &&
+		target.argumentExpression.text === property
+	)
+		return target.expression;
+	return undefined;
+};
+
+const isConsoleLog = (target: ts.Expression) => {
+	const receiver = receiverOf(target, "log");
+	if (!receiver) return false;
+	if (ts.isIdentifier(receiver)) return receiver.text === "console";
+	const owner = receiverOf(receiver, "console");
+	return !!owner && ts.isIdentifier(owner) && owner.text === "globalThis";
+};
+
 /** Instrument standalone calls, including those in branches that never run. */
 const instrumentLogs = ({ body, line }: Example) => {
 	const source = ts.createSourceFile(
@@ -94,16 +115,15 @@ const instrumentLogs = ({ body, line }: Example) => {
 	const lines = body.split("\n");
 	let count = 0;
 	const visit = (node: ts.Node): void => {
-		if (
-			ts.isCallExpression(node) &&
-			ts.isPropertyAccessExpression(node.expression) &&
-			ts.isIdentifier(node.expression.expression) &&
-			node.expression.expression.text === "console" &&
-			node.expression.name.text === "log"
-		) {
+		if (ts.isCallExpression(node) && isConsoleLog(node.expression)) {
 			const start = source.getLineAndCharacterOfPosition(node.getStart(source));
 			const end = source.getLineAndCharacterOfPosition(node.end);
 			const at = line + start.line;
+			if (
+				!ts.isPropertyAccessExpression(node.expression) ||
+				!ts.isIdentifier(node.expression.expression)
+			)
+				throw new Error(`line ${at}: use console.log directly`);
 			const text = lines[start.line] ?? "";
 			const tail = /^;\s*(?:\/\/\s*(.*))?$/.exec(text.slice(end.character));
 			if (
@@ -113,10 +133,16 @@ const instrumentLogs = ({ body, line }: Example) => {
 			)
 				throw new Error(`line ${at}: write the call on one line, with \`;\``);
 			// Evaluate comments in place because they may use the example's names.
-			const documented = readings(tail[1] ?? "").map(
-				(text) => `() => [${text}]`,
-			);
 			const args = node.arguments.map((arg) => arg.getText(source));
+			const values = readings(tail[1] ?? "");
+			if (
+				node.arguments.some(
+					(arg) => ts.isIdentifier(arg) || ts.isPropertyAccessExpression(arg),
+				) &&
+				values.includes(args.join(", "))
+			)
+				throw new Error(`line ${at}: document an independent expected value`);
+			const documented = values.map((text) => `() => [${text}]`);
 			lines[start.line] = `$log(${at}, [${documented}], [${args}]);`;
 			count++;
 		}
@@ -160,13 +186,22 @@ const runExample = async (example: Example): Promise<void> => {
 		}
 		throw new Error(`line ${at}: the comment does not document a value`);
 	};
+	// The example may catch exceptions. Keep assertion failures outside its control.
+	let failure: unknown;
 	compileFunction(outputText, ["require", "exports", "$log", "console"])(
 		(specifier: string) => modules.get(specifier),
 		{},
-		log,
+		(...args: Parameters<typeof log>) => {
+			try {
+				log(...args);
+			} catch (error) {
+				failure ??= error;
+			}
+		},
 		// Indirect calls cannot be checked against a source comment.
 		{ log: () => expect.unreachable(`line ${line}: use console.log directly`) },
 	);
+	if (failure) throw failure;
 	expect(visited.size, `logs checked at line ${line}`).toBe(count);
 };
 
