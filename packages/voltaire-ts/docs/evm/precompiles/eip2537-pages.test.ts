@@ -250,19 +250,21 @@ describe("EIP-2537 overview", () => {
 	});
 });
 
-it("llms.txt links each precompile page under its address", () => {
-	const links = [
-		...read("llms.txt").matchAll(
-			/\((0x\w+)\)\]\(\/evm\/precompiles\/(bls12-[\w-]+)\)/g,
-		),
-	].map(([, address, slug]) => [slug, Number(address)]);
-	expect(links).toEqual(
-		Object.entries(specs).map(([slug, { key }]) => [
-			slug,
-			Number(PrecompileAddress[key]),
-		]),
-	);
-});
+it.each(["voltaire-ts", "voltaire-zig"])(
+	"%s llms.txt links each precompile page under its address",
+	(pkg) => {
+		const index = readFileSync(join(root, "..", pkg, "docs/llms.txt"), "utf8");
+		const links = [
+			...index.matchAll(/\((0x\w+)\)\]\(([^)]*\/bls12-[\w-]+)\)/g),
+		].map(([, address, path]) => [path, Number(address)]);
+		expect(links).toEqual(
+			Object.entries(specs).map(([slug, { key }]) => [
+				`/evm/precompiles/${slug}`,
+				Number(PrecompileAddress[key]),
+			]),
+		);
+	},
+);
 
 describe("documented sizes", () => {
 	it.each(Object.values(specs))(
