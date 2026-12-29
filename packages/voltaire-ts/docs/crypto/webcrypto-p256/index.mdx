@@ -1,0 +1,75 @@
+---
+title: WebCryptoP256
+description: Sign, verify, and derive shared secrets with P-256 keys that the Web Crypto API holds outside JavaScript memory.
+---
+
+`WebCryptoP256` creates P-256 keys through `crypto.subtle`. The private key is a `CryptoKey` handle. By default no script can read its bytes, and you can store the handle in IndexedDB.
+
+Use [`P256`](/crypto/p256) when you hold the private key bytes yourself. Both modules use the same public key and signature formats, so each verifies the other's signatures.
+
+## Quick Start
+
+```typescript
+import { WebCryptoP256 } from '@tevm/voltaire';
+
+const { privateKey, publicKey } = await WebCryptoP256.createKeyPair();
+
+const payload = new TextEncoder().encode('transfer 1 ETH');
+const signature = await WebCryptoP256.sign({ payload, privateKey });
+const valid = await WebCryptoP256.verify({ payload, publicKey, signature }); // true
+```
+
+## API Reference
+
+Import the functions from `@tevm/voltaire/WebCryptoP256`, or the `WebCryptoP256` namespace from `@tevm/voltaire`. All of them are asynchronous.
+
+| Function | Options | Resolves to |
+|----------|---------|-------------|
+| `createKeyPair` | `{ extractable? }` | `{ privateKey: CryptoKey, publicKey: Uint8Array }` for signing |
+| `createKeyPairECDH` | `{ extractable? }` | `{ privateKey: CryptoKey, publicKey: Uint8Array }` for key agreement |
+| `sign` | `{ payload, privateKey }` | `{ r, s }`, always low-s |
+| `verify` | `{ payload, publicKey, signature, lowS? }` | `boolean` |
+| `getSharedSecret` | `{ privateKey, publicKey }` | 32-byte `Uint8Array`, the same bytes as `P256.ecdh` |
+
+- `extractable` defaults to `false`. Set it to `true` only if you must export the private key.
+- `publicKey` is 64 bytes, `x || y`, without the `0x04` prefix.
+- `payload` is the message, as bytes or `0x` hex. Web Crypto hashes it with SHA-256, so do not hash it first.
+- `lowS` defaults to `true`, which rejects signatures with `s` above half the curve order. Set it to `false` for signatures from other tools that do not normalize `s`.
+
+## Interoperate with P256
+
+`P256.sign` and `P256.verify` take a 32-byte digest. Pass the SHA-256 hash of the payload:
+
+```typescript
+import { P256, SHA256 } from '@tevm/voltaire';
+
+P256.verify(signature, SHA256.hash(payload), publicKey); // true
+```
+
+## Convert from ox
+
+`ox/WebCryptoP256` represents a public key as `{ prefix, x, y }` with hex coordinates. Convert it with `Hex`:
+
+```typescript
+import { Hex } from '@tevm/voltaire';
+
+const oxPublicKey = {
+  prefix: 4,
+  x: Hex.fromBytes(publicKey.slice(0, 32)),
+  y: Hex.fromBytes(publicKey.slice(32)),
+};
+```
+
+## Error Handling
+
+| Error | Cause |
+|-------|-------|
+| `InvalidPrivateKeyAlgorithmError` | An ECDH key was passed to `sign`, an ECDSA key was passed to `getSharedSecret`, or the key is on another curve |
+| `InvalidPublicKeyError` | The public key is not 64 bytes or is not a point on the curve |
+
+Browsers expose `crypto.subtle` only in secure contexts: HTTPS pages and `localhost`.
+
+## Related
+
+- [P256](/crypto/p256)
+- [WebAuthnP256](/crypto/webauthn-p256)

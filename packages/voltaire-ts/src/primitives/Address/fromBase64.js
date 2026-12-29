@@ -4,8 +4,10 @@ import { fromBytes } from "./fromBytes.js";
 /**
  * Create Address from base64 string
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param {string} b64 - Base64 encoded string
  * @returns {import('./AddressType.js').AddressType} Address
+ * @throws {import('../errors/index.js').DecodingError} If b64 is not valid padded base64
  * @throws {import('./errors.js').InvalidAddressLengthError} If decoded length is not 20 bytes
  *
  * @example

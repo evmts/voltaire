@@ -5,6 +5,7 @@ import { validatePrivateKey } from "./validatePrivateKey.js";
 /**
  * Generate a cryptographically secure random P256 private key
  *
+ * @see https://voltaire.tevm.sh/crypto/p256 for P256 documentation
  * @returns {Uint8Array} 32-byte private key
  * @throws {P256Error} If crypto.getRandomValues is not available or generation fails
  *

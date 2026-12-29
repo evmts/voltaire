@@ -154,7 +154,7 @@ async function handleHttpRequest(
 			200,
 			createErrorResponse(null, {
 				code: JsonRpcErrorCode.PARSE_ERROR,
-				message: error instanceof Error ? error.message : "Parse error",
+				message: "Parse error",
 			}),
 		);
 		return;
@@ -289,10 +289,8 @@ function toJsonRpcError(error: unknown): JsonRpcError {
 		};
 	}
 
-	return {
-		code: JsonRpcErrorCode.INTERNAL_ERROR,
-		message: error instanceof Error ? error.message : "Internal error",
-	};
+	// Plain exceptions can include private provider or transport details.
+	return internalError;
 }
 
 async function reportCompletion(

@@ -29,7 +29,7 @@ describe("createJsonRpcServer", () => {
 		return { url: instance.url, port: instance.port };
 	}
 
-	it("handles valid requests, preserves custom RPC error codes, and never leaks stack traces", async () => {
+	it("preserves explicit RPC errors and hides private exception details", async () => {
 		const handler: RpcHandler = {
 			async handle(method, params) {
 				if (method === "echo") return params;
@@ -79,7 +79,6 @@ describe("createJsonRpcServer", () => {
 			},
 		});
 
-		// Does NOT leak stack traces on uncaught Error
 		const boomRes = await fetch(url, {
 			method: "POST",
 			body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "boom" }),
@@ -87,8 +86,10 @@ describe("createJsonRpcServer", () => {
 		const boomJson = (await boomRes.json()) as {
 			error: { code: number; message: string; data?: unknown };
 		};
-		expect(boomJson.error.code).toBe(JsonRpcErrorCode.INTERNAL_ERROR);
-		expect(boomJson.error.data).toBeUndefined();
+		expect(boomJson.error).toEqual({
+			code: JsonRpcErrorCode.INTERNAL_ERROR,
+			message: "Internal error",
+		});
 	});
 
 	it("handles null/primitive bodies, notifications (204), object params, and batch requests", async () => {
@@ -420,13 +421,107 @@ describe("createJsonRpcServer", () => {
 			id: 2,
 			error: {
 				code: JsonRpcErrorCode.INTERNAL_ERROR,
-				message: "handler failed",
+				message: "Internal error",
 			},
 		});
 		const notification = await post("fail");
 		expect(notification.status).toBe(204);
 		expect(await notification.text()).toBe("");
 		expect(onRpcComplete).toHaveBeenCalledTimes(3);
+	});
+
+	it("keeps a listener failure separate from dispatch outcomes", async () => {
+		const handler = { handle: async () => "ok" };
+		const { port } = await startServer(handler);
+		const onRpcComplete = vi.fn();
+		const onError = vi.fn();
+		const contender = createJsonRpcServer(handler, {
+			port,
+			host: "127.0.0.1",
+			onError,
+			onRpcComplete,
+		});
+		try {
+			const [error] = await once(contender.server, "error");
+			expect(error).toMatchObject({ code: "EADDRINUSE" });
+			expect(onError).toHaveBeenCalledExactlyOnceWith(error);
+			expect(contender.port).toBe(port);
+			expect(onRpcComplete).not.toHaveBeenCalled();
+		} finally {
+			await contender.close();
+		}
+	});
+
+	it("redacts failed body reads and still observes the next dispatch", async () => {
+		const onRpcComplete = vi.fn();
+		const handler = { handle: vi.fn(async () => "ok") };
+		const instance = createJsonRpcServer(handler, {
+			port: 0,
+			host: "127.0.0.1",
+			onRpcComplete,
+		});
+		closeServer = instance.close;
+		await once(instance.server, "listening");
+		// Inject a read error while keeping the socket available to inspect the reply.
+		instance.server.once("request", (req) => {
+			req.emit("error", new Error("private transport detail"));
+			req.emit("error", new Error("connection closed"));
+		});
+		const post = () =>
+			fetch(instance.url, {
+				method: "POST",
+				body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "echo" }),
+			});
+		expect(await (await post()).json()).toEqual({
+			jsonrpc: "2.0",
+			id: null,
+			error: { code: JsonRpcErrorCode.PARSE_ERROR, message: "Parse error" },
+		});
+		expect(handler.handle).not.toHaveBeenCalled();
+		expect(onRpcComplete).not.toHaveBeenCalled();
+		// The next request may already be in text mode when a host sets the encoding.
+		instance.server.prependOnceListener("request", (req) =>
+			req.setEncoding("utf8"),
+		);
+		expect(await (await post()).json()).toEqual({
+			jsonrpc: "2.0",
+			id: 1,
+			result: "ok",
+		});
+		expect(onRpcComplete).toHaveBeenCalledExactlyOnceWith({
+			notification: false,
+			outcome: "success",
+			durationMs: expect.any(Number),
+		});
+	});
+
+	it("counts only dispatched notifications in an all-notification batch", async () => {
+		const onRpcComplete = vi.fn();
+		const { url } = await startServer(
+			{
+				handle: async (method) => {
+					if (method === "fail") throw new Error("detail");
+					return 1n;
+				},
+			},
+			{ onRpcComplete },
+		);
+		const response = await fetch(url, {
+			method: "POST",
+			body: JSON.stringify([
+				{ jsonrpc: "2.0", method: "ok" },
+				{ jsonrpc: "2.0", method: "fail" },
+			]),
+		});
+		expect(response.status).toBe(204);
+		expect(await response.text()).toBe("");
+		expect(onRpcComplete).toHaveBeenCalledTimes(2);
+		for (const outcome of ["success", "error"])
+			expect(onRpcComplete).toHaveBeenCalledWith({
+				notification: true,
+				outcome,
+				durationMs: expect.any(Number),
+			});
 	});
 
 	it("does not report requests rejected before dispatch", async () => {
@@ -439,12 +534,28 @@ describe("createJsonRpcServer", () => {
 		const getRes = await fetch(url, { method: "GET" });
 		expect(getRes.status).toBe(405);
 		expect((await fetch(url, { method: "OPTIONS" })).status).toBe(204);
-		for (const body of ["{", "[]", '{"jsonrpc":"2.0","method":""}']) {
+		for (const body of [
+			"{",
+			"[]",
+			'{"jsonrpc":"2.0","method":""}',
+			'{"jsonrpc":"1.0","method":"x","id":1}',
+			'{"jsonrpc":"2.0","method":"x","id":{}}',
+			'{"jsonrpc":"2.0","method":"x","params":null}',
+			'{"jsonrpc":"2.0","method":"x","params":0}',
+		]) {
 			const response = await fetch(url, { method: "POST", body });
 			expect(response.status).toBe(200);
 			await response.text();
 		}
 
+		const invalidMethod = await fetch(url, {
+			method: "POST",
+			body: JSON.stringify({ jsonrpc: "2.0", method: "", id: "retry-1" }),
+		});
+		expect(await invalidMethod.json()).toMatchObject({
+			id: "retry-1",
+			error: { code: JsonRpcErrorCode.INVALID_REQUEST },
+		});
 		const bigRes = await fetch(url, {
 			method: "POST",
 			body: JSON.stringify({

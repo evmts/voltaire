@@ -3,8 +3,10 @@ import { from as lowercaseFrom } from "./LowercaseAddress.js";
 /**
  * Convert Address to lowercase hex string
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param {import('./AddressType.js').AddressType} address - Address to convert
  * @returns {import('./LowercaseAddress.js').Lowercase} Lowercase hex string
+ * @throws {never}
  *
  * @example
  * ```typescript

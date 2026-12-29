@@ -82,8 +82,12 @@ function parseRecoveryValue(v, yParity) {
 /**
  * Create Signature from RPC format
  *
+ * If v is present, it is used and yParity is ignored.
+ *
+ * @see https://voltaire.tevm.sh/primitives/signature for Signature documentation
  * @param {{ r: string, s: string, yParity?: string | number, v?: string | number }} rpc - RPC format signature
  * @returns {import('./SignatureType.js').SignatureType} Signature
+ * @throws {InvalidSignatureFormatError} If rpc is not an object, r or s is not a string of 1 to 64 hex digits, v is not a non-negative safe integer, or yParity is not 0 or 1
  *
  * @example
  * ```javascript

@@ -7,6 +7,7 @@ import { getV } from "./getV.js";
 /**
  * Convert Signature to RPC format (r, s, yParity as hex strings)
  *
+ * @see https://voltaire.tevm.sh/primitives/signature for Signature documentation
  * @param {import('./SignatureType.js').SignatureType} signature - Signature to convert
  * @returns {{ r: string, s: string, yParity: string, v?: string }} RPC format signature
  * @throws {InvalidAlgorithmError} If signature is not secp256k1

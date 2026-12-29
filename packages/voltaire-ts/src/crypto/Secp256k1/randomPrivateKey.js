@@ -5,6 +5,7 @@ import { isValidPrivateKey } from "./isValidPrivateKey.js";
 /**
  * Generate a cryptographically secure random secp256k1 private key
  *
+ * @see https://voltaire.tevm.sh/crypto/secp256k1 for Secp256k1 documentation
  * @returns {Uint8Array} 32-byte private key
  * @throws {Secp256k1Error} If crypto.getRandomValues is not available or generation fails
  *

@@ -1,8 +1,10 @@
 /**
  * Check if value is a SignatureType
  *
+ * @see https://voltaire.tevm.sh/primitives/signature for Signature documentation
  * @param {unknown} value - Value to check
  * @returns {value is import('./SignatureType.js').SignatureType} True if value is a SignatureType
+ * @throws {never}
  *
  * @example
  * ```typescript

@@ -249,6 +249,15 @@ function encodeArray(
  * @param {(type: string, data: import('./EIP712Type.js').Message, types: import('./EIP712Type.js').TypeDefinitions) => import('../../primitives/Hash/index.js').HashType} deps.hashStruct - Hash struct function
  * @returns {(type: string, value: import('./EIP712Type.js').MessageValue, types: import('./EIP712Type.js').TypeDefinitions) => Uint8Array} Function that encodes value
  * @throws {Eip712EncodingError} If type is unsupported or value format is invalid
+ * @throws {Eip712InvalidMessageError} If a struct value is missing a required field (thrown by deps.hashStruct)
+ * @example
+ * ```javascript
+ * import { EncodeValue, hashStruct } from './crypto/EIP712/index.js';
+ * import { hash as keccak256 } from './crypto/Keccak256/hash.js';
+ * const encodeValue = EncodeValue({ keccak256, hashStruct });
+ * const encoded = encodeValue('uint256', 1n, {});
+ * console.log(encoded.length); // 32
+ * ```
  */
 export function EncodeValue({ keccak256, hashStruct }) {
 	return function encodeValue(type, value, types) {

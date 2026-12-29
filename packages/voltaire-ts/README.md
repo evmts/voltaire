@@ -99,6 +99,8 @@ The hook receives only the three fields shown, once per dispatched call, includi
 - Notifications have no reply. Their outcome reflects whether the handler succeeded, even when its return value cannot be encoded.
 - `durationMs` measures the handler through async settlement. It excludes subsequent batch waiting, encoding, and observer work.
 
+An unreadable request body returns a generic parse error. Plain exceptions from the handler return a generic internal error. To send an intentional client-facing error, throw an object with an integer `code`, a public `message` and optional public `data`. Keep private diagnostics in the handler. The completion hook receives none of these details. The separate `onError` callback handles HTTP server errors such as a port already in use.
+
 The server ignores observer errors and does not wait for returned promises. Keep synchronous work brief and flush any exports at shutdown. Omit the hook to disable measurement.
 
 ## Tevm Ecosystem

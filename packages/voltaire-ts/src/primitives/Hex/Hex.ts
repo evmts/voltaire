@@ -11,11 +11,14 @@ export const toBytes = HexFuncs.toBytes;
 /**
  * Factory function for creating Hex instances (canonical constructor)
  *
+ * @see https://voltaire.tevm.sh/primitives/hex for Hex documentation
  * @param value - Hex string or bytes
  * @returns Hex value
+ * @throws {InvalidFormatError} If value is not a string or Uint8Array, or the string has no 0x prefix
+ * @throws {InvalidCharacterError} If the string contains a non-hex character after the prefix
  * @example
  * ```ts
- * import { Hex } from '@voltaire/primitives/Hex';
+ * import { Hex } from '@tevm/voltaire/Hex';
  * const hex = Hex('0x1234');
  * ```
  */

@@ -1,13 +1,17 @@
 /**
  * Convert Signature to compact format (EIP-2098: yParity encoded in bit 255 of s)
  *
+ * yParity is encoded only for secp256k1 signatures that have v. Other signatures are copied unchanged.
+ *
+ * @see https://voltaire.tevm.sh/primitives/signature for Signature documentation
  * @param {import('./SignatureType.js').SignatureType} signature - Signature to convert
- * @returns {Uint8Array} Compact signature (64 bytes with yParity in bit 255 of s)
+ * @returns {Uint8Array} Compact signature (64 bytes, with yParity in bit 255 of s for secp256k1 with v)
+ * @throws {never}
  *
  * @example
  * ```typescript
  * const compact = Signature.toCompact(sig);
- * // Returns r + s (64 bytes) with yParity encoded in bit 255 of s (EIP-2098)
+ * // For secp256k1 with v: r + s (64 bytes) with yParity encoded in bit 255 of s (EIP-2098)
  * ```
  */
 export function toCompact(signature) {

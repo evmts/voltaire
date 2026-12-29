@@ -4,7 +4,7 @@ description: Common recipes for blockchain interactions
 ---
 
 <Warning>
-TypeScript-oriented. In Zig, build JSON and post with `std.http.Client`; use `primitives.AbiEncoding` for calldata and result decoding. Zig-native recipes will be added.
+TypeScript-oriented. In Zig, call `request` on a client from the `provider` module with the method name and parameters; use `primitives.AbiEncoding` for calldata and result decoding. `HttpProvider` retries read requests.
 </Warning>
 
 
