@@ -16,7 +16,7 @@
 ;; Method  : assert hypotheses and NOT(claim). Expected `unsat`: no
 ;;           counterexample exists over the whole input space.
 ;; Modelled production source (pinned in verify/smt/model_pins.json):
-;; --- [ts] packages/voltaire-ts/src/primitives/Signature/isCanonical.js:19 (isCanonical)
+;; --- [ts] packages/voltaire-ts/src/primitives/Signature/isCanonical.js:21 (isCanonical)
 ;;   | export function isCanonical(signature) {
 ;;   | 	// Ed25519 signatures are always canonical
 ;;   | 	if (signature.algorithm === "ed25519") {
