@@ -685,6 +685,16 @@ const TestSession = struct {
         self.node.listener.deinit(io);
     }
 
+    fn expectStopped(self: *TestSession) !void {
+        const io = std.testing.io;
+        const started_at = Io.Timestamp.now(io, .awake);
+        while (self.client.running.load(.acquire)) {
+            if (started_at.durationTo(.now(io, .awake)).toMilliseconds() >= 5000)
+                return error.ProviderDidNotStop;
+            try io.sleep(.fromMilliseconds(1), .awake);
+        }
+    }
+
     fn expectError(self: *TestSession, code: i64, method: []const u8) !void {
         const response = try self.client.provider().request(std.testing.allocator, method, .{});
         defer response.deinit();
@@ -760,7 +770,9 @@ test "a node that stops reading fails requests instead of blocking them" {
     defer response.deinit();
     try std.testing.expectEqual(@as(i64, -32002), response.outcome.err.code);
 
-    // Part of the message was sent, so the connection cannot be used again.
+    // A timed-out write initiates shutdown. Only the reader detaches the
+    // connection, so wait for it to finish before testing the next request.
+    try session.expectStopped();
     try session.expectError(4900, "eth_test");
 }
 
@@ -861,7 +873,7 @@ test "stops reconnecting when told to, and connect starts again" {
         try session.client.connect();
         session.node.rejections = case[1] - 1;
         try session.expectError(4900, "test_drop");
-        while (session.client.running.load(.acquire)) try std.testing.io.sleep(.fromMilliseconds(1), .awake);
+        try session.expectStopped();
         try std.testing.expectEqual(case[1], session.node.connections.load(.acquire));
         try session.client.connect();
         try session.expectAnswer("eth_test");
