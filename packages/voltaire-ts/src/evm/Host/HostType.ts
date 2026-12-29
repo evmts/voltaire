@@ -93,6 +93,9 @@ export type BrandedHost = {
 	/**
 	 * Execute a nested CREATE operation (CREATE, CREATE2)
 	 *
+	 * From Berlin, the host must warm the new address before running init code.
+	 * The caller can only mark it in the parent frame once create returns.
+	 *
 	 * Optional - when not provided, CREATE-family opcodes return NotImplemented error.
 	 * Full implementations provided by guillotine/guillotine-mini EVM engines.
 	 */

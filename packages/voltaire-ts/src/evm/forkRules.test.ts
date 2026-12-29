@@ -8,6 +8,10 @@ import { exp } from "./arithmetic/0x0a_EXP.js";
 import { handler_0x44_DIFFICULTY } from "./block/0x44_DIFFICULTY.js";
 import { handler_0x47_SELFBALANCE } from "./block/0x47_SELFBALANCE.js";
 import { handler_0x48_BASEFEE } from "./block/0x48_BASEFEE.js";
+import { extcodesize } from "./context/0x3b_EXTCODESIZE.js";
+import { extcodecopy } from "./context/0x3c_EXTCODECOPY.js";
+import { extcodehash } from "./context/0x3f_EXTCODEHASH.js";
+import { balance } from "./context/0x31_BALANCE.js";
 import { from } from "./Frame/from.js";
 import { createMemoryHost } from "./Host/createMemoryHost.js";
 import { sload } from "./storage/handlers/0x54_SLOAD.js";
@@ -87,6 +91,32 @@ describe("SSTORE gas and refund", () => {
 			refund: 4800n,
 		});
 	});
+
+	it.each([
+		[Hardfork.CONSTANTINOPLE, 2300n, 200n],
+		[Hardfork.ISTANBUL, 2300n, null],
+		[Hardfork.ISTANBUL, 2301n, 800n],
+	] as const)(
+		"%s: rewrite a dirty slot with %s gas left",
+		(hardfork, gas, cost) => {
+			const host = createMemoryHost();
+			const frame = from({ address, hardfork, gas: 20000n + gas });
+			frame.stack.push(5n, 1n);
+			expect(sstore(frame, host)).toBeNull();
+			expect(frame.gasRemaining).toBe(gas);
+
+			frame.stack.push(6n, 1n);
+			const error = sstore(frame, host);
+			if (cost === null) {
+				expect(error).toEqual({ type: "OutOfGas" });
+				expect(host.getStorage(address, 1n)).toBe(5n);
+			} else {
+				expect(error).toBeNull();
+				expect(frame.gasRemaining).toBe(gas - cost);
+				expect(host.getStorage(address, 1n)).toBe(6n);
+			}
+		},
+	);
 
 	it("istanbul: EIP-2200 charges 800 to rewrite a changed slot", () => {
 		expect(write(Hardfork.ISTANBUL, 0n, [0n, 5n, 6n, 0n])).toEqual({
@@ -180,7 +210,7 @@ describe("calls and creations", () => {
 	const costs = (
 		handler: Handler,
 		hardfork: Hardfork.HardforkType | undefined,
-		...stacks: bigint[][]
+		...stacks: (readonly bigint[])[]
 	) => {
 		const frame = frameOn(hardfork);
 		const { host } = makeHost();
@@ -192,12 +222,26 @@ describe("calls and creations", () => {
 		});
 	};
 
+	it.each([
+		[balance, [contract]],
+		[extcodesize, [contract]],
+		[extcodecopy, [contract, 0n, 0n, 0n]],
+		[extcodehash, [contract]],
+	] as const)(
+		"%s charges cold then warm access without an explicit fork",
+		(handler, stack) => {
+			expect(costs(handler, undefined, stack, stack)).toEqual([2600n, 100n]);
+		},
+	);
+
 	const callStack = (to: bigint, value = 0n) => [0n, to, value, 0n, 0n, 0n, 0n];
 	const readStack = (to: bigint) => [0n, to, 0n, 0n, 0n, 0n];
 
 	it.each([
 		[Hardfork.HOMESTEAD, 40n, 40n],
 		[Hardfork.TANGERINE_WHISTLE, 700n, 700n], // EIP-150
+		[Hardfork.CONSTANTINOPLE, 700n, 700n],
+		[Hardfork.PETERSBURG, 700n, 700n],
 		[Hardfork.ISTANBUL, 700n, 700n],
 		[Hardfork.BERLIN, 2600n, 100n], // EIP-2929
 		[Hardfork.OSAKA, 2600n, 100n],
