@@ -144,14 +144,14 @@ export const expectExamplesToRun = async (page: string): Promise<void> => {
 	const examples = examplesOf(page);
 	expect(examples.length, "examples on the page").toBeGreaterThan(0);
 	for (const example of examples) {
+		// Count only the calls the runner instruments, ignoring literal text.
+		const logCount = example.body.match(LOG)?.length ?? 0;
+		expect(logCount, `logs at line ${example.line}`).toBeGreaterThan(0);
 		const checked = new Set<number>();
 		await runExample(example, ({ line, actual, documented }) => {
 			expect(actual, `line ${line}`).toStrictEqual(documented);
 			checked.add(line);
 		});
-		// An example without a log, or a log that did not run, proves nothing.
-		expect(checked.size, `logs checked at line ${example.line}`).toBe(
-			example.body.match(/console\.log\(/g)?.length,
-		);
+		expect(checked.size, `logs checked at line ${example.line}`).toBe(logCount);
 	}
 };
