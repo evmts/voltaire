@@ -3,9 +3,9 @@ title: "BALANCE (0x31)"
 description: "Get balance of an account in wei"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -55,16 +55,11 @@ Key characteristics:
 
 ```typescript
 import { balance } from '@tevm/voltaire/evm/context';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
-import * as Address from '@tevm/voltaire/Address';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
-// Check balance of an address
-const addr = Address('0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb');
-const addrU256 = BigInt(addr); // Convert to u256
-
-const frame = createFrame({ stack: [addrU256] });
+const frame = Frame({ stack: [0x742d35Cc6634C0532925a3b844Bc9e7595f251e3n] });
 const host = {
-  getBalance: (addr) => 1000000000000000000n // 1 ETH
+  getBalance: (address) => 1000000000000000000n // 1 ETH
 };
 
 const err = balance(frame, host);
@@ -119,29 +114,43 @@ contract PaymentProcessor {
 - **Warm**: Subsequent accesses to same address (100 gas)
 
 ```typescript
+const frame = Frame();
+const costOf = (address) => {
+  const before = frame.gasRemaining;
+  frame.stack.push(address);
+  balance(frame, { getBalance: () => 0n });
+  return before - frame.gasRemaining;
+};
+
+console.log(costOf(0x123n)); // 2600n (cold)
+console.log(costOf(0x123n)); // 100n (warm)
+console.log(costOf(0x456n)); // 2600n (another address, so cold)
+```
+
+```solidity
 // First access: cold (2600 gas)
-let bal1 = address(0x123).balance;
+uint256 bal1 = address(0x123).balance;
 
 // Second access: warm (100 gas)
-let bal2 = address(0x123).balance;
+uint256 bal2 = address(0x123).balance;
 
 // Different address: cold again (2600 gas)
-let bal3 = address(0x456).balance;
+uint256 bal3 = address(0x456).balance;
 ```
 
 **Access List (EIP-2930):**
-```typescript
-// Pre-warm addresses in transaction
+```json
 {
-  accessList: [
+  "accessList": [
     {
-      address: "0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb",
-      storageKeys: []
+      "address": "0x742d35Cc6634C0532925a3b844Bc9e7595f251e3",
+      "storageKeys": []
     }
   ]
 }
-// BALANCE now costs only 100 gas
 ```
+
+BALANCE then costs 100 gas on its first access to that address.
 
 ## Common Usage
 
@@ -314,20 +323,18 @@ import { fromNumber } from "../../primitives/Address/AddressType/fromNumber.js";
  * Stack: [address] => [balance]
  * Gas: Variable (hardfork-dependent: 20/400/700/2600/100)
  */
-export function balance(
-  frame: FrameType,
-  host: BrandedHost
-): EvmError | null {
+export function balance(frame: FrameType, host: BrandedHost): EvmError | null {
   const addrResult = popStack(frame);
   if (addrResult.error) return addrResult.error;
   const addrU256 = addrResult.value;
 
   const addr = fromNumber(addrU256);
 
-  // Gas cost: simplified to 700 (Istanbul+)
-  // Note: Add hardfork-aware gas pricing
-  const gasErr = consumeGas(frame, 700n);
+  // Calculate hardfork-aware gas cost with warm/cold tracking
+  const gasCost = gasCostAccessAddress(frame, addr, 400n);
+  const gasErr = consumeGas(frame, gasCost);
   if (gasErr) return gasErr;
+  markAddressWarm(frame, addr);
 
   const bal = host.getBalance(addr);
   const pushErr = pushStack(frame, bal);
@@ -346,11 +353,11 @@ export function balance(
 ### Zero Address Balance
 
 ```typescript
-// Zero address may have balance
-const frame = createFrame({ stack: [0n] });
-balance(frame, host);
+// The zero address can hold a balance
+const frame = Frame({ stack: [0n] });
+balance(frame, { getBalance: () => 5n });
 
-// Returns actual balance, not necessarily 0
+console.log(frame.stack[0]); // 5n
 ```
 
 ### Non-Existent Account
@@ -358,7 +365,7 @@ balance(frame, host);
 ```typescript
 // Non-existent accounts have balance 0
 const randomAddr = 0x999999n;
-const frame = createFrame({ stack: [randomAddr] });
+const frame = Frame({ stack: [randomAddr] });
 balance(frame, { getBalance: () => 0n });
 
 console.log(frame.stack[0]); // 0n
@@ -369,7 +376,7 @@ console.log(frame.stack[0]); // 0n
 ```typescript
 // Theoretically possible (though impractical)
 const MAX_U256 = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [0x123n] });
+const frame = Frame({ stack: [0x123n] });
 balance(frame, { getBalance: () => MAX_U256 });
 
 console.log(frame.stack[0]); // MAX_U256
@@ -379,8 +386,8 @@ console.log(frame.stack[0]); // MAX_U256
 
 ```typescript
 // No address on stack
-const frame = createFrame({ stack: [] });
-const err = balance(frame, host);
+const frame = Frame({ stack: [] });
+const err = balance(frame, { getBalance: () => 0n });
 
 console.log(err); // { type: "StackUnderflow" }
 ```

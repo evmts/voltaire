@@ -3,9 +3,9 @@ title: "SAR (0x1d)"
 description: "Arithmetic shift right operation for signed division by powers of 2 (EIP-145, Constantinople+)"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -66,13 +66,13 @@ Result is value shifted right by shift positions, with the sign bit (MSB) replic
 ### Positive Value (Same as SHR)
 
 ```typescript
-import { sar } from '@tevm/voltaire/evm/bitwise';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { SAR } from '@tevm/voltaire/evm/bitwise';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // Positive value: SAR behaves like SHR
 const value = 0x1000n;  // MSB = 0 (positive)
-const frame = createFrame({ stack: [4n, value] });
-const err = sar(frame);
+const frame = Frame({ stack: [value, 4n] });
+const err = SAR(frame);
 
 console.log(frame.stack[0].toString(16));  // '100' (zero-filled)
 ```
@@ -82,12 +82,12 @@ console.log(frame.stack[0].toString(16));  // '100' (zero-filled)
 ```typescript
 // Negative value: SAR preserves sign
 const negativeValue = (1n << 255n) | 0xFFn;  // MSB = 1 (negative)
-const frame = createFrame({ stack: [4n, negativeValue] });
-sar(frame);
+const frame = Frame({ stack: [negativeValue, 4n] });
+SAR(frame);
 
 // High bits filled with 1s (sign-extended)
 const expectedMsb = 1n << 251n;  // MSB shifted to bit 251
-console.log((frame.stack[0] >> 251n) & 1n);  // 1 (sign preserved)
+console.log((frame.stack[0] >> 251n) & 1n);  // 1n (sign preserved)
 ```
 
 ### Divide Negative by Power of 2
@@ -96,8 +96,8 @@ console.log((frame.stack[0] >> 251n) & 1n);  // 1 (sign preserved)
 // SAR correctly divides signed integers
 // -16 / 4 = -4
 const minussixteen = (1n << 256n) - 16n;  // Two's complement of -16
-const frame = createFrame({ stack: [2n, minussixteen] });
-sar(frame);
+const frame = Frame({ stack: [minussixteen, 2n] });
+SAR(frame);
 
 const minusFour = (1n << 256n) - 4n;
 console.log(frame.stack[0] === minusFour);  // true (-4 in two's complement)
@@ -108,8 +108,8 @@ console.log(frame.stack[0] === minusFour);  // true (-4 in two's complement)
 ```typescript
 // Shift >= 256 on negative → -1 (all ones)
 const negativeValue = 1n << 255n;  // -2^255 in two's complement
-const frame = createFrame({ stack: [256n, negativeValue] });
-sar(frame);
+const frame = Frame({ stack: [negativeValue, 256n] });
+SAR(frame);
 
 const allOnes = (1n << 256n) - 1n;
 console.log(frame.stack[0] === allOnes);  // true (-1)
@@ -120,8 +120,8 @@ console.log(frame.stack[0] === allOnes);  // true (-1)
 ```typescript
 // Shift >= 256 on positive → 0
 const positiveValue = (1n << 254n);  // Large positive
-const frame = createFrame({ stack: [256n, positiveValue] });
-sar(frame);
+const frame = Frame({ stack: [positiveValue, 256n] });
+SAR(frame);
 
 console.log(frame.stack[0]);  // 0n
 ```
@@ -129,17 +129,19 @@ console.log(frame.stack[0]);  // 0n
 ### SAR vs SHR Comparison
 
 ```typescript
+import { SHR } from '@tevm/voltaire/evm/bitwise';
+
 // Same negative value, different shifts
 const negValue = 1n << 255n;  // MSB set
 
 // SHR: logical (zero-fill)
-const frameSHR = createFrame({ stack: [1n, negValue] });
-shr(frameSHR);
+const frameSHR = Frame({ stack: [negValue, 1n] });
+SHR(frameSHR);
 console.log(frameSHR.stack[0] === (1n << 254n));  // true (bit 254, positive)
 
 // SAR: arithmetic (sign-fill)
-const frameSAR = createFrame({ stack: [1n, negValue] });
-sar(frameSAR);
+const frameSAR = Frame({ stack: [negValue, 1n] });
+SAR(frameSAR);
 const expectedSAR = (1n << 255n) | (1n << 254n);  // Both bits 254 and 255 set
 console.log(frameSAR.stack[0] === expectedSAR);  // true (still negative)
 ```
@@ -166,8 +168,8 @@ assembly { result := sar(shift, value) }  // 3 gas
 
 ```typescript
 // Shifting zero always yields zero (sign = 0)
-const frame = createFrame({ stack: [100n, 0n] });
-sar(frame);
+const frame = Frame({ stack: [0n, 100n] });
+SAR(frame);
 
 console.log(frame.stack[0]);  // 0n
 ```
@@ -177,8 +179,8 @@ console.log(frame.stack[0]);  // 0n
 ```typescript
 // No shift = identity
 const value = 0xDEADBEEFn;
-const frame = createFrame({ stack: [0n, value] });
-sar(frame);
+const frame = Frame({ stack: [value, 0n] });
+SAR(frame);
 
 console.log(frame.stack[0] === value);  // true
 ```
@@ -188,8 +190,8 @@ console.log(frame.stack[0] === value);  // true
 ```typescript
 // -1 (all ones) shifted remains -1
 const minusOne = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [100n, minusOne] });
-sar(frame);
+const frame = Frame({ stack: [minusOne, 100n] });
+SAR(frame);
 
 console.log(frame.stack[0] === minusOne);  // true (sign-extended)
 ```
@@ -199,8 +201,8 @@ console.log(frame.stack[0] === minusOne);  // true (sign-extended)
 ```typescript
 // MIN_INT256 = -2^255
 const MIN_INT = 1n << 255n;
-const frame = createFrame({ stack: [1n, MIN_INT] });
-sar(frame);
+const frame = Frame({ stack: [MIN_INT, 1n] });
+SAR(frame);
 
 // -2^255 / 2 = -2^254 (sign-extended)
 const expected = (1n << 255n) | (1n << 254n);
@@ -212,8 +214,8 @@ console.log(frame.stack[0] === expected);  // true
 ```typescript
 // MAX_INT256 = 2^255 - 1 (MSB = 0, all other bits = 1)
 const MAX_INT = (1n << 255n) - 1n;
-const frame = createFrame({ stack: [1n, MAX_INT] });
-sar(frame);
+const frame = Frame({ stack: [MAX_INT, 1n] });
+SAR(frame);
 
 // Result: zero-filled (positive)
 const expected = (1n << 254n) - 1n;
@@ -225,8 +227,8 @@ console.log(frame.stack[0] === expected);  // true
 ```typescript
 // Shift negative value to leave only sign bit
 const negValue = (1n << 255n) | 0xFFFFn;
-const frame = createFrame({ stack: [255n, negValue] });
-sar(frame);
+const frame = Frame({ stack: [negValue, 255n] });
+SAR(frame);
 
 const allOnes = (1n << 256n) - 1n;
 console.log(frame.stack[0] === allOnes);  // true (all 1s)
@@ -237,8 +239,8 @@ console.log(frame.stack[0] === allOnes);  // true (all 1s)
 ```typescript
 // Value with only bit 254 set (large positive)
 const value = 1n << 254n;  // MSB = 0
-const frame = createFrame({ stack: [1n, value] });
-sar(frame);
+const frame = Frame({ stack: [value, 1n] });
+SAR(frame);
 
 // Result: 1 << 253 (still positive)
 console.log(frame.stack[0] === (1n << 253n));  // true
@@ -248,11 +250,11 @@ console.log(frame.stack[0] === (1n << 253n));  // true
 
 ```typescript
 // SAR is invalid before Constantinople
-const frame = createFrame({
-  stack: [4n, 0xFF00n],
+const frame = Frame({
+  stack: [0xFF00n, 4n],
   hardfork: 'byzantium'
 });
-const err = sar(frame);
+const err = SAR(frame);
 
 console.log(err);  // { type: "InvalidOpcode" }
 ```
@@ -260,8 +262,8 @@ console.log(err);  // { type: "InvalidOpcode" }
 ### Stack Underflow
 
 ```typescript
-const frame = createFrame({ stack: [4n] });
-const err = sar(frame);
+const frame = Frame({ stack: [4n] });
+const err = SAR(frame);
 
 console.log(err);  // { type: "StackUnderflow" }
 ```
@@ -269,8 +271,8 @@ console.log(err);  // { type: "StackUnderflow" }
 ### Out of Gas
 
 ```typescript
-const frame = createFrame({ stack: [4n, 0xFF00n], gasRemaining: 2n });
-const err = sar(frame);
+const frame = Frame({ stack: [0xFF00n, 4n], gasRemaining: 2n });
+const err = SAR(frame);
 
 console.log(err);  // { type: "OutOfGas" }
 ```
@@ -359,7 +361,7 @@ function isNegative(uint256 packed, uint256 bitWidth) pure returns (bool) {
 /**
  * SAR opcode (0x1d) - Arithmetic shift right operation (EIP-145)
  */
-export function sar(frame: FrameType): EvmError | null {
+export function SAR(frame: FrameType): EvmError | null {
   // Check hardfork (Constantinople or later)
   if (frame.hardfork.isBefore('constantinople')) {
     return { type: "InvalidOpcode" };
@@ -419,14 +421,14 @@ import { sar } from './sar.js';
 
 describe('SAR (0x1d)', () => {
   it('shifts positive value (same as SHR)', () => {
-    const frame = createFrame({ stack: [4n, 0x1000n] });
+    const frame = createFrame({ stack: [0x1000n, 4n] });
     expect(sar(frame)).toBeNull();
     expect(frame.stack[0]).toBe(0x100n);
   });
 
   it('sign-extends negative value', () => {
     const negValue = 1n << 255n;  // MSB set
-    const frame = createFrame({ stack: [1n, negValue] });
+    const frame = createFrame({ stack: [negValue, 1n] });
     expect(sar(frame)).toBeNull();
 
     // Result should have both bit 255 and 254 set (sign-extended)
@@ -437,7 +439,7 @@ describe('SAR (0x1d)', () => {
   it('divides negative by power of 2', () => {
     // -16 / 4 = -4
     const minus16 = (1n << 256n) - 16n;
-    const frame = createFrame({ stack: [2n, minus16] });
+    const frame = createFrame({ stack: [minus16, 2n] });
     expect(sar(frame)).toBeNull();
 
     const minus4 = (1n << 256n) - 4n;
@@ -446,7 +448,7 @@ describe('SAR (0x1d)', () => {
 
   it('returns -1 for shift >= 256 on negative', () => {
     const negValue = 1n << 255n;
-    const frame = createFrame({ stack: [256n, negValue] });
+    const frame = createFrame({ stack: [negValue, 256n] });
     expect(sar(frame)).toBeNull();
 
     const minusOne = (1n << 256n) - 1n;
@@ -455,28 +457,28 @@ describe('SAR (0x1d)', () => {
 
   it('returns 0 for shift >= 256 on positive', () => {
     const posValue = 1n << 254n;
-    const frame = createFrame({ stack: [256n, posValue] });
+    const frame = createFrame({ stack: [posValue, 256n] });
     expect(sar(frame)).toBeNull();
     expect(frame.stack[0]).toBe(0n);
   });
 
   it('handles zero shift (identity)', () => {
     const value = 0x123456n;
-    const frame = createFrame({ stack: [0n, value] });
+    const frame = createFrame({ stack: [value, 0n] });
     expect(sar(frame)).toBeNull();
     expect(frame.stack[0]).toBe(value);
   });
 
   it('shifts -1 remains -1', () => {
     const minusOne = (1n << 256n) - 1n;
-    const frame = createFrame({ stack: [100n, minusOne] });
+    const frame = createFrame({ stack: [minusOne, 100n] });
     expect(sar(frame)).toBeNull();
     expect(frame.stack[0]).toBe(minusOne);
   });
 
   it('handles MIN_INT256', () => {
     const MIN_INT = 1n << 255n;
-    const frame = createFrame({ stack: [1n, MIN_INT] });
+    const frame = createFrame({ stack: [MIN_INT, 1n] });
     expect(sar(frame)).toBeNull();
 
     // -2^255 / 2 = -2^254 (sign-extended)
@@ -488,11 +490,11 @@ describe('SAR (0x1d)', () => {
     const negValue = 1n << 255n;
 
     // SHR: logical (zero-fill)
-    const frameSHR = createFrame({ stack: [1n, negValue] });
+    const frameSHR = createFrame({ stack: [negValue, 1n] });
     shr(frameSHR);
 
     // SAR: arithmetic (sign-fill)
-    const frameSAR = createFrame({ stack: [1n, negValue] });
+    const frameSAR = createFrame({ stack: [negValue, 1n] });
     sar(frameSAR);
 
     expect(frameSHR.stack[0]).not.toBe(frameSAR.stack[0]);
@@ -502,7 +504,7 @@ describe('SAR (0x1d)', () => {
 
   it('returns InvalidOpcode before Constantinople', () => {
     const frame = createFrame({
-      stack: [4n, 0xFF00n],
+      stack: [0xFF00n, 4n],
       hardfork: 'byzantium'
     });
     expect(sar(frame)).toEqual({ type: 'InvalidOpcode' });
@@ -514,7 +516,7 @@ describe('SAR (0x1d)', () => {
   });
 
   it('returns OutOfGas when insufficient gas', () => {
-    const frame = createFrame({ stack: [4n, 0xFF00n], gasRemaining: 2n });
+    const frame = createFrame({ stack: [0xFF00n, 4n], gasRemaining: 2n });
     expect(sar(frame)).toEqual({ type: 'OutOfGas' });
   });
 });

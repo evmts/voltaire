@@ -3,9 +3,9 @@ title: "EXTCODECOPY (0x3c)"
 description: "Copy external account's code to memory"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -29,13 +29,29 @@ length (bytes to copy)
 []
 ```
 
-**Gas Cost:** 700 (access) + 3 + memory expansion + (length / 32) * 3
+**Gas Cost:** access + 3 * ceil(length / 32) + memory expansion. The access costs 2600 gas (cold) or 100 gas (warm), and 700 gas from Tangerine Whistle to Istanbul.
 
 ## Behavior
 
 Copies `length` bytes from external account's code at `offset` to memory at `destOffset`. Zero-pads if code bounds exceeded.
 
 ## Examples
+
+### Run the handler
+
+```typescript
+import { extcodecopy } from '@tevm/voltaire/evm/context';
+import { Frame } from '@tevm/voltaire/evm/Frame';
+
+const host = { getCode: (address) => new Uint8Array([0x60, 0x2a]) };
+const frame = Frame({
+  stack: [3n, 0n, 0n, 0x1234n], // length, code offset, memory offset, address (top)
+});
+
+console.log(extcodecopy(frame, host)); // null
+console.log([0, 1, 2].map((i) => frame.memory.get(i))); // [0x60, 0x2a, 0]
+console.log(1_000_000n - frame.gasRemaining); // 2606n (2600 cold + 3 for one word copied + 3 for memory)
+```
 
 ### Copy Contract Code
 
@@ -94,14 +110,46 @@ function clone(address implementation) internal returns (address instance) {
 <Tabs>
 <Tab title="TypeScript">
 ```typescript
-export function extcodecopy(
-  frame: FrameType,
-  host: BrandedHost
-): EvmError | null {
-  // Pop address, destOffset, offset, size
-  // Calculate gas costs
-  // Copy external code to memory
-  // See full implementation in codebase
+export function extcodecopy(frame: FrameType, host: BrandedHost): EvmError | null {
+  const addrResult = popStack(frame);
+  if (addrResult.error) return addrResult.error;
+  const destOffsetResult = popStack(frame);
+  if (destOffsetResult.error) return destOffsetResult.error;
+  const offsetResult = popStack(frame);
+  if (offsetResult.error) return offsetResult.error;
+  const sizeResult = popStack(frame);
+  if (sizeResult.error) return sizeResult.error;
+
+  const addr = fromNumber(addrResult.value);
+  const destOffset = destOffsetResult.value;
+  const offset = offsetResult.value;
+  const size = sizeResult.value;
+
+  const accessCost = gasCostAccessAddress(frame, addr, 700n);
+  if (size === 0n) {
+    const gasErr = consumeGas(frame, accessCost);
+    if (gasErr) return gasErr;
+    markAddressWarm(frame, addr);
+    frame.pc += 1;
+    return null;
+  }
+
+  if (destOffset > 0xffffffffn || size > 0xffffffffn) {
+    return { type: "OutOfBounds" };
+  }
+  const dest = Number(destOffset);
+  const len = Number(size);
+  const endBytes = dest + len;
+  if (endBytes > 0xffffffff) return { type: "OutOfBounds" };
+
+  const memCost = memoryExpansionCost(frame, endBytes);
+  const gasErr = consumeGas(frame, accessCost + copyGasCost(len) + memCost);
+  if (gasErr) return gasErr;
+  markAddressWarm(frame, addr);
+
+  const alignedSize = Math.ceil(endBytes / 32) * 32;
+  if (alignedSize > frame.memorySize) frame.memorySize = alignedSize;
+  copyCodeWithZeroPad(frame, host.getCode(addr), dest, offset, len);
 
   frame.pc += 1;
   return null;

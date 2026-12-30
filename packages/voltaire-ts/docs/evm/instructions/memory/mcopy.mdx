@@ -3,9 +3,9 @@ title: "MCOPY (0x5e)"
 description: "Copy memory region (Cancun+, EIP-5656)"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -62,9 +62,9 @@ Stack order note: Different from most opcodes - destination popped first.
 
 ```typescript
 import { mcopy } from '@tevm/voltaire/evm/memory';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
-const frame = createFrame();
+const frame = Frame();
 
 // Write source data (bytes 0-31)
 for (let i = 0; i < 32; i++) {
@@ -88,7 +88,7 @@ console.log(frame.pc);  // 1 (incremented)
 ### Zero-Length Copy
 
 ```typescript
-const frame = createFrame();
+const frame = Frame();
 
 frame.stack.push(0n);   // len (zero)
 frame.stack.push(0n);   // src
@@ -98,13 +98,13 @@ mcopy(frame);
 
 // No memory expansion
 console.log(frame.memorySize);  // 0
-console.log(frame.gasRemaining);  // Original - 3 (only base gas)
+console.log(frame.gasRemaining);  // 999997n (3 gas)
 ```
 
 ### Forward Overlap (Non-Destructive)
 
 ```typescript
-const frame = createFrame();
+const frame = Frame();
 
 // Source data at offset 0-63
 for (let i = 0; i < 64; i++) {
@@ -112,14 +112,14 @@ for (let i = 0; i < 64; i++) {
 }
 
 // Copy 32 bytes from offset 0 to offset 16
-// Result: bytes 0-15 stay same, bytes 16-31 duplicated, bytes 32-63 stay same
+// Result: bytes 16-47 hold the old bytes 0-31. Bytes 0-15 and 48-63 do not change.
 frame.stack.push(32n);   // len
 frame.stack.push(0n);    // src
 frame.stack.push(16n);   // dest
 
 mcopy(frame);
 
-// Verify: bytes 16-31 now contain copy of bytes 0-15
+// Bytes 16-47 now contain the old bytes 0-31
 for (let i = 0; i < 32; i++) {
   console.log(frame.memory.get(16 + i));  // i (copied from src)
 }
@@ -128,7 +128,7 @@ for (let i = 0; i < 32; i++) {
 ### Backward Overlap (Non-Destructive)
 
 ```typescript
-const frame = createFrame();
+const frame = Frame();
 
 // Source data at offset 16-47
 for (let i = 0; i < 64; i++) {
@@ -152,7 +152,7 @@ for (let i = 0; i < 32; i++) {
 ### Exact Overlap (Same Source and Destination)
 
 ```typescript
-const frame = createFrame();
+const frame = Frame();
 
 // Write pattern
 for (let i = 0; i < 32; i++) {
@@ -175,7 +175,7 @@ for (let i = 0; i < 32; i++) {
 ### Large Copy
 
 ```typescript
-const frame = createFrame();
+const frame = Frame();
 
 // Write 256 bytes
 for (let i = 0; i < 256; i++) {
@@ -195,7 +195,7 @@ for (let i = 0; i < 256; i++) {
 }
 
 // Memory expanded to cover both ranges
-console.log(frame.memorySize);  // >= 1256 (word-aligned)
+console.log(frame.memorySize);  // 1280 (1256 rounded up to a full word)
 ```
 
 ## Gas Cost
@@ -212,7 +212,8 @@ words_required_src = ceil((src + len) / 32)
 words_required_dest = ceil((dest + len) / 32)
 max_words = max(words_required_src, words_required_dest)
 
-expansion_cost = (max_words)² / 512 + 3 * (max_words - words_old)
+memory_cost(words) = words² / 512 + 3 * words
+expansion_cost = memory_cost(max_words) - memory_cost(words_old)
 copy_words = ceil(len / 32)
 copy_cost = copy_words * 3
 
@@ -233,15 +234,16 @@ Zero-length copy charges only 3 gas (no expansion, no copy cost).
 MCOPY is only available on **Cancun** and later:
 
 ```typescript
-// Error before Cancun
-frame.evm.hardfork = 'Shanghai';
-const err = mcopy(frame);
-console.log(err);  // { type: "InvalidOpcode" }
+import { CANCUN, SHANGHAI } from '@tevm/voltaire/Hardfork';
 
-// Works on Cancun+
-frame.evm.hardfork = 'Cancun';
-const err = mcopy(frame);
-console.log(err);  // null (no error)
+// len = 32, src = 0, dest = 64
+const stack = [32n, 0n, 64n];
+
+const before = Frame({ stack: [...stack], hardfork: SHANGHAI });
+console.log(mcopy(before));  // { type: "InvalidOpcode" }
+
+const after = Frame({ stack: [...stack], hardfork: CANCUN });
+console.log(mcopy(after));   // null
 ```
 
 Attempting MCOPY on pre-Cancun chains reverts with InvalidOpcode.
@@ -251,7 +253,7 @@ Attempting MCOPY on pre-Cancun chains reverts with InvalidOpcode.
 ### Uninitialized Source
 
 ```typescript
-const frame = createFrame();
+const frame = Frame();
 
 // Copy from uninitialized memory (all zeros)
 frame.stack.push(32n);   // len
@@ -269,23 +271,23 @@ for (let i = 0; i < 32; i++) {
 ### Massive Offset
 
 ```typescript
-const frame = createFrame({ gasRemaining: 100000000n });
+const frame = Frame({ gasRemaining: 100000000n });
 
 // Copy from very high offset
 frame.stack.push(32n);      // len
-frame.stack.push(10000000n); // src (huge offset)
-frame.stack.push(10000064n); // dest
+frame.stack.push(1000000n); // src (huge offset)
+frame.stack.push(1000064n); // dest
 
 mcopy(frame);
 
 // Memory expands to accommodate (very expensive)
-console.log(frame.gasRemaining);  // Significantly reduced
+console.log(frame.gasRemaining);  // 97998521n (2001479 gas)
 ```
 
 ### Out of Gas During Expansion
 
 ```typescript
-const frame = createFrame({ gasRemaining: 100n });
+const frame = Frame({ gasRemaining: 100n });
 
 // Insufficient gas for memory expansion
 frame.stack.push(10000n);   // len (large)
@@ -299,7 +301,7 @@ console.log(err);  // { type: "OutOfGas" }
 ### Stack Underflow
 
 ```typescript
-const frame = createFrame();
+const frame = Frame();
 
 // Only two values on stack
 frame.stack.push(0n);

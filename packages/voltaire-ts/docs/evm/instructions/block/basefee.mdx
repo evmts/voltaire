@@ -3,9 +3,9 @@ title: "BASEFEE (0x48)"
 description: "Get the base fee per gas from EIP-1559 fee market"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -55,32 +55,31 @@ The base fee adjusts dynamically based on block utilization:
 ### Basic Usage
 
 ```typescript
-import { basefee } from '@tevm/voltaire/evm/block';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { handler_0x48_BASEFEE } from '@tevm/voltaire/evm/block';
+import { Frame } from '@tevm/voltaire/evm/Frame';
+import { LONDON } from '@tevm/voltaire/Hardfork';
 
-const frame = createFrame({
+const frame = Frame({
   stack: [],
-  hardfork: 'LONDON',
-  blockContext: {
-    block_base_fee: 20_000_000_000n // 20 gwei
-  }
+  hardfork: LONDON
 });
+frame.blockBaseFee = 20_000_000_000n; // 20 gwei
 
-const err = basefee(frame);
+const err = handler_0x48_BASEFEE(frame);
 console.log(frame.stack); // [20000000000n]
-console.log(frame.gasRemaining); // Original - 2
+console.log(frame.gasRemaining); // 999998n (2 gas)
 ```
 
 ### Pre-London Error
 
 ```typescript
-// Before London hardfork
-const preLondonFrame = createFrame({
-  hardfork: 'BERLIN',
-  blockContext: { block_base_fee: 20_000_000_000n }
-});
+import { BERLIN } from '@tevm/voltaire/Hardfork';
 
-const err = basefee(preLondonFrame);
+// Before London hardfork
+const preLondonFrame = Frame({ hardfork: BERLIN });
+preLondonFrame.blockBaseFee = 20_000_000_000n;
+
+const err = handler_0x48_BASEFEE(preLondonFrame);
 console.log(err); // { type: "InvalidOpcode" }
 ```
 
@@ -88,13 +87,14 @@ console.log(err); // { type: "InvalidOpcode" }
 
 ```typescript
 // Calculate minimum transaction cost
-basefee(frame);
+const frame = Frame();
+frame.blockBaseFee = 20_000_000_000n; // 20 gwei
+
+handler_0x48_BASEFEE(frame);
 const baseFee = frame.stack[0];
 const gasUsed = 21_000n; // Simple transfer
 
-const minimumCost = baseFee * gasUsed;
-console.log(`Minimum cost: ${minimumCost} wei`);
-// 20 gwei * 21,000 = 0.00042 ETH
+console.log(baseFee * gasUsed); // 420000000000000n (0.00042 ETH)
 ```
 
 ### Priority Fee Calculation
@@ -103,12 +103,13 @@ console.log(`Minimum cost: ${minimumCost} wei`);
 // Total fee = base fee + priority fee
 const maxFeePerGas = 30_000_000_000n; // 30 gwei
 
-basefee(frame);
-const baseFee = frame.stack[0]; // 20 gwei
+const frame = Frame();
+frame.blockBaseFee = 20_000_000_000n; // 20 gwei
 
-const maxPriorityFee = maxFeePerGas - baseFee;
-console.log(`Max priority fee: ${maxPriorityFee} wei`);
-// 10 gwei available for priority
+handler_0x48_BASEFEE(frame);
+const baseFee = frame.stack[0];
+
+console.log(maxFeePerGas - baseFee); // 10000000000n (10 gwei left for the priority fee)
 ```
 
 ## Gas Cost
@@ -360,22 +361,18 @@ Maximum change per block: ±12.5%
  * BASEFEE opcode (0x48) - Get base fee per gas
  * Available: London+ (EIP-1559)
  */
-export function basefee(frame: FrameType): EvmError | null {
-  // Check hardfork availability
-  if (frame.evm.hardfork.isBefore('LONDON')) {
+export function handler_0x48_BASEFEE(frame: FrameType): EvmError | null {
+  if (frame.hardfork && !isAtLeast(frame.hardfork, LONDON)) {
     return { type: "InvalidOpcode" };
   }
+  const gasErr = consumeGas(frame, QuickStep);
+  if (gasErr) return gasErr;
 
-  // Consume gas (GasQuickStep = 2)
-  frame.gasRemaining -= 2n;
-  if (frame.gasRemaining < 0n) {
-    frame.gasRemaining = 0n;
-    return { type: "OutOfGas" };
-  }
+  // Use block context base fee (EIP-1559, London+)
+  const baseFee = frame.blockBaseFee ?? 0n;
 
-  // Push base fee to stack
-  if (frame.stack.length >= 1024) return { type: "StackOverflow" };
-  frame.stack.push(frame.evm.blockContext.block_base_fee);
+  const pushErr = pushStack(frame, baseFee);
+  if (pushErr) return pushErr;
 
   frame.pc += 1;
   return null;
@@ -389,52 +386,52 @@ export function basefee(frame: FrameType): EvmError | null {
 ### Pre-London Execution
 
 ```typescript
-// Before London: InvalidOpcode
-const frame = createFrame({
-  hardfork: 'BERLIN',
-  blockContext: { block_base_fee: 20_000_000_000n }
-});
+import { BERLIN } from '@tevm/voltaire/Hardfork';
 
-const err = basefee(frame);
+// Before London: InvalidOpcode
+const frame = Frame({ hardfork: BERLIN });
+frame.blockBaseFee = 20_000_000_000n;
+
+const err = handler_0x48_BASEFEE(frame);
 console.log(err); // { type: "InvalidOpcode" }
 ```
 
 ### Zero Base Fee
 
 ```typescript
-// Theoretical minimum (genesis or test networks)
-const frame = createFrame({
-  hardfork: 'LONDON',
-  blockContext: { block_base_fee: 0n }
-});
+import { LONDON } from '@tevm/voltaire/Hardfork';
 
-basefee(frame);
+// Theoretical minimum (genesis or test networks)
+const frame = Frame({ hardfork: LONDON });
+frame.blockBaseFee = 0n;
+
+handler_0x48_BASEFEE(frame);
 console.log(frame.stack); // [0n]
 ```
 
 ### Extreme Network Congestion
 
 ```typescript
-// Very high base fee during congestion
-const frame = createFrame({
-  hardfork: 'LONDON',
-  blockContext: { block_base_fee: 500_000_000_000n } // 500 gwei
-});
+import { LONDON } from '@tevm/voltaire/Hardfork';
 
-basefee(frame);
+// Very high base fee during congestion
+const frame = Frame({ hardfork: LONDON });
+frame.blockBaseFee = 500_000_000_000n; // 500 gwei
+
+handler_0x48_BASEFEE(frame);
 console.log(frame.stack); // [500000000000n]
 ```
 
 ### Initial London Block
 
 ```typescript
-// First block with EIP-1559 (initial base fee = 1 gwei)
-const frame = createFrame({
-  hardfork: 'LONDON',
-  blockContext: { block_base_fee: 1_000_000_000n } // 1 gwei
-});
+import { LONDON } from '@tevm/voltaire/Hardfork';
 
-basefee(frame);
+// First block with EIP-1559 (initial base fee = 1 gwei)
+const frame = Frame({ hardfork: LONDON });
+frame.blockBaseFee = 1_000_000_000n; // 1 gwei
+
+handler_0x48_BASEFEE(frame);
 console.log(frame.stack); // [1000000000n]
 ```
 

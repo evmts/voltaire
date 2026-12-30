@@ -3,9 +3,9 @@ title: "SDIV (0x05)"
 description: "Signed integer division using two's complement representation"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -60,10 +60,10 @@ SDIV interprets 256-bit values as signed integers using two's complement:
 
 ```typescript
 import { sdiv } from '@tevm/voltaire/evm/arithmetic';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // 10 / 2 = 5
-const frame = createFrame({ stack: [10n, 2n] });
+const frame = Frame({ stack: [2n, 10n] });
 const err = sdiv(frame);
 
 console.log(frame.stack); // [5n]
@@ -75,7 +75,7 @@ console.log(frame.stack); // [5n]
 // -10 / 2 = -5
 // -10 in two's complement: 2^256 - 10
 const neg10 = (1n << 256n) - 10n;
-const frame = createFrame({ stack: [neg10, 2n] });
+const frame = Frame({ stack: [2n, neg10] });
 sdiv(frame);
 
 // Result: -5 in two's complement
@@ -88,7 +88,7 @@ console.log(frame.stack); // [neg5]
 ```typescript
 // 10 / -2 = -5
 const neg2 = (1n << 256n) - 2n;
-const frame = createFrame({ stack: [10n, neg2] });
+const frame = Frame({ stack: [neg2, 10n] });
 sdiv(frame);
 
 const neg5 = (1n << 256n) - 5n;
@@ -101,7 +101,7 @@ console.log(frame.stack); // [neg5]
 // -10 / -2 = 5 (negative / negative = positive)
 const neg10 = (1n << 256n) - 10n;
 const neg2 = (1n << 256n) - 2n;
-const frame = createFrame({ stack: [neg10, neg2] });
+const frame = Frame({ stack: [neg2, neg10] });
 sdiv(frame);
 
 console.log(frame.stack); // [5n]
@@ -111,14 +111,14 @@ console.log(frame.stack); // [5n]
 
 ```typescript
 // 7 / 2 = 3 (not 4)
-const frame1 = createFrame({ stack: [7n, 2n] });
+const frame1 = Frame({ stack: [2n, 7n] });
 sdiv(frame1);
 console.log(frame1.stack); // [3n]
 
 // -7 / 2 = -3 (not -4)
 // Rounds toward zero, not negative infinity
 const neg7 = (1n << 256n) - 7n;
-const frame2 = createFrame({ stack: [neg7, 2n] });
+const frame2 = Frame({ stack: [2n, neg7] });
 sdiv(frame2);
 
 const neg3 = (1n << 256n) - 3n;
@@ -132,7 +132,7 @@ console.log(frame2.stack); // [neg3]
 // SDIV returns MIN_INT instead
 const MIN_INT = 1n << 255n;
 const negOne = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [MIN_INT, negOne] });
+const frame = Frame({ stack: [negOne, MIN_INT] });
 sdiv(frame);
 
 console.log(frame.stack); // [MIN_INT]
@@ -158,7 +158,7 @@ The sign interpretation adds no gas overhead.
 ```typescript
 // Signed division by zero returns 0
 const neg10 = (1n << 256n) - 10n;
-const frame = createFrame({ stack: [neg10, 0n] });
+const frame = Frame({ stack: [0n, neg10] });
 sdiv(frame);
 
 console.log(frame.stack); // [0n]
@@ -170,17 +170,17 @@ console.log(frame.stack); // [0n]
 // MIN_INT / -1 = MIN_INT (overflow case)
 const MIN_INT = 1n << 255n;
 const negOne = (1n << 256n) - 1n;
-const frame1 = createFrame({ stack: [MIN_INT, negOne] });
+const frame1 = Frame({ stack: [negOne, MIN_INT] });
 sdiv(frame1);
 console.log(frame1.stack); // [MIN_INT]
 
 // MIN_INT / 1 = MIN_INT (no overflow)
-const frame2 = createFrame({ stack: [MIN_INT, 1n] });
+const frame2 = Frame({ stack: [1n, MIN_INT] });
 sdiv(frame2);
 console.log(frame2.stack); // [MIN_INT]
 
 // MIN_INT / MIN_INT = 1
-const frame3 = createFrame({ stack: [MIN_INT, MIN_INT] });
+const frame3 = Frame({ stack: [MIN_INT, MIN_INT] });
 sdiv(frame3);
 console.log(frame3.stack); // [1n]
 ```
@@ -190,7 +190,7 @@ console.log(frame3.stack); // [1n]
 ```typescript
 // 0 / -5 = 0
 const neg5 = (1n << 256n) - 5n;
-const frame = createFrame({ stack: [0n, neg5] });
+const frame = Frame({ stack: [neg5, 0n] });
 sdiv(frame);
 
 console.log(frame.stack); // [0n]
@@ -324,49 +324,49 @@ describe('SDIV (0x05)', () => {
   const toSigned = (n: bigint) => n < 0n ? (1n << 256n) + n : n;
 
   it('divides positive numbers', () => {
-    const frame = createFrame([10n, 2n]);
+    const frame = createFrame([2n, 10n]);
     expect(sdiv(frame)).toBeNull();
     expect(frame.stack).toEqual([5n]);
   });
 
   it('handles negative dividend', () => {
-    const frame = createFrame([toSigned(-10n), 2n]);
+    const frame = createFrame([2n, toSigned(-10n)]);
     expect(sdiv(frame)).toBeNull();
     expect(frame.stack).toEqual([toSigned(-5n)]);
   });
 
   it('handles negative divisor', () => {
-    const frame = createFrame([10n, toSigned(-2n)]);
+    const frame = createFrame([toSigned(-2n), 10n]);
     expect(sdiv(frame)).toBeNull();
     expect(frame.stack).toEqual([toSigned(-5n)]);
   });
 
   it('handles both negative', () => {
-    const frame = createFrame([toSigned(-10n), toSigned(-2n)]);
+    const frame = createFrame([toSigned(-2n), toSigned(-10n)]);
     expect(sdiv(frame)).toBeNull();
     expect(frame.stack).toEqual([5n]);
   });
 
   it('truncates toward zero (positive)', () => {
-    const frame = createFrame([7n, 2n]);
+    const frame = createFrame([2n, 7n]);
     expect(sdiv(frame)).toBeNull();
     expect(frame.stack).toEqual([3n]);
   });
 
   it('truncates toward zero (negative)', () => {
-    const frame = createFrame([toSigned(-7n), 2n]);
+    const frame = createFrame([2n, toSigned(-7n)]);
     expect(sdiv(frame)).toBeNull();
     expect(frame.stack).toEqual([toSigned(-3n)]);
   });
 
   it('handles MIN_INT / -1 overflow case', () => {
-    const frame = createFrame([MIN_INT, MAX_UINT]);
+    const frame = createFrame([MAX_UINT, MIN_INT]);
     expect(sdiv(frame)).toBeNull();
     expect(frame.stack).toEqual([MIN_INT]);
   });
 
   it('handles division by zero', () => {
-    const frame = createFrame([toSigned(-10n), 0n]);
+    const frame = createFrame([0n, toSigned(-10n)]);
     expect(sdiv(frame)).toBeNull();
     expect(frame.stack).toEqual([0n]);
   });

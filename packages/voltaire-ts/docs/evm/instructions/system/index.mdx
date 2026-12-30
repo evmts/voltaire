@@ -31,6 +31,19 @@ Non-zero value transfers on `CALL` add a `9,000`-gas transfer charge (plus `25,0
 If `host.call` or `host.create` is not implemented on the supplied `BrandedHost`, these handlers return `{ type: "NotImplemented", message: ... }`. Provide a full execution host (such as [guillotine](https://github.com/evmts/guillotine)) to execute nested frames.
 </Note>
 
+## Usage
+
+```typescript
+import { Frame, Host, System } from '@tevm/voltaire/evm';
+
+const frame = Frame();
+frame.stack.push(0n, 0n, 0n, 0n, 0n, 0x1234n, 50_000n);
+
+// The in-memory host stores state but does not run code
+const err = System.call(frame, Host.createMemoryHost());
+console.log(err.type); // 'NotImplemented'
+```
+
 ## Related
 
 - [Host](/evm/host)

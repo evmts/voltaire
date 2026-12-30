@@ -3,9 +3,9 @@ title: "OR (0x17)"
 description: "Bitwise OR operation for combining flags and setting bits on 256-bit values"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -54,14 +54,14 @@ OR pops two values from the stack, performs bitwise OR on each corresponding bit
 ### Set Multiple Flags
 
 ```typescript
-import { or } from '@tevm/voltaire/evm/bitwise';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { OR } from '@tevm/voltaire/evm/bitwise';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // Enable flags at bits 0 and 2
 const existing = 0b0000n;
 const flags = 0b0101n;  // Bits 0 and 2
-const frame = createFrame({ stack: [existing, flags] });
-const err = or(frame);
+const frame = Frame({ stack: [flags, existing] });
+const err = OR(frame);
 
 console.log(frame.stack[0].toString(2));  // '101' (0b0101)
 ```
@@ -72,8 +72,8 @@ console.log(frame.stack[0].toString(2));  // '101' (0b0101)
 // Merge two permission sets
 const userPerms = 0b00001111n;   // Permissions 0-3
 const groupPerms = 0b11110000n;  // Permissions 4-7
-const frame = createFrame({ stack: [userPerms, groupPerms] });
-or(frame);
+const frame = Frame({ stack: [groupPerms, userPerms] });
+OR(frame);
 
 console.log(frame.stack[0].toString(2));  // '11111111'
 ```
@@ -84,11 +84,11 @@ console.log(frame.stack[0].toString(2));  // '11111111'
 // Pack address (160 bits) + flags (96 bits) into uint256
 const address = 0xdeadbeefcafe1234567890abcdef1234567890ABn;
 const flags = 0x123456789ABCn << 160n;  // Shift flags to upper bits
-const frame = createFrame({ stack: [address, flags] });
-or(frame);
+const frame = Frame({ stack: [flags, address] });
+OR(frame);
 
 // Result: lower 160 bits = address, upper 96 bits = flags
-console.log(frame.stack[0].toString(16));
+console.log(frame.stack[0].toString(16)); // '123456789abcdeadbeefcafe1234567890abcdef1234567890ab'
 ```
 
 ### Set Specific Bit
@@ -97,8 +97,8 @@ console.log(frame.stack[0].toString(16));
 // Set bit 5 in existing value
 const value = 0b00001000n;  // Bit 3 is set
 const setBit5 = 0b00100000n;  // Bit 5 mask
-const frame = createFrame({ stack: [value, setBit5] });
-or(frame);
+const frame = Frame({ stack: [setBit5, value] });
+OR(frame);
 
 console.log(frame.stack[0].toString(2));  // '101000' (bits 3 and 5)
 ```
@@ -110,13 +110,13 @@ console.log(frame.stack[0].toString(2));  // '101000' (bits 3 and 5)
 const a = 0b1100n;
 const b = 0b1010n;
 
-const frame1 = createFrame({ stack: [a, b] });
-or(frame1);
+const frame1 = Frame({ stack: [b, a] });
+OR(frame1);
 
-const frame2 = createFrame({ stack: [b, a] });
-or(frame2);
+const frame2 = Frame({ stack: [a, b] });
+OR(frame2);
 
-console.log(frame1.stack[0] === frame2.stack[0]);  // true (both 0b1110)
+console.log(frame1.stack, frame2.stack);  // [0b1110n], [0b1110n]
 ```
 
 ## Gas Cost
@@ -137,8 +137,8 @@ OR shares the lowest gas tier with:
 ```typescript
 // OR with zero
 const value = 0x123456n;
-const frame = createFrame({ stack: [value, 0n] });
-or(frame);
+const frame = Frame({ stack: [0n, value] });
+OR(frame);
 
 console.log(frame.stack[0] === value);  // true (identity)
 ```
@@ -149,8 +149,8 @@ console.log(frame.stack[0] === value);  // true (identity)
 // OR with all ones
 const MAX = (1n << 256n) - 1n;
 const value = 0x123456n;
-const frame = createFrame({ stack: [value, MAX] });
-or(frame);
+const frame = Frame({ stack: [MAX, value] });
+OR(frame);
 
 console.log(frame.stack[0] === MAX);  // true
 ```
@@ -160,8 +160,8 @@ console.log(frame.stack[0] === MAX);  // true
 ```typescript
 // a | a = a (idempotent)
 const value = 0x123456n;
-const frame = createFrame({ stack: [value, value] });
-or(frame);
+const frame = Frame({ stack: [value, value] });
+OR(frame);
 
 console.log(frame.stack[0] === value);  // true
 ```
@@ -172,8 +172,8 @@ console.log(frame.stack[0] === value);  // true
 // Complementary patterns OR to all ones
 const pattern1 = 0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAn;
 const pattern2 = 0x5555555555555555555555555555555555555555555555555555555555555555n;
-const frame = createFrame({ stack: [pattern1, pattern2] });
-or(frame);
+const frame = Frame({ stack: [pattern2, pattern1] });
+OR(frame);
 
 const MAX = (1n << 256n) - 1n;
 console.log(frame.stack[0] === MAX);  // true (all bits set)
@@ -183,8 +183,8 @@ console.log(frame.stack[0] === MAX);  // true (all bits set)
 
 ```typescript
 // Insufficient stack items
-const frame = createFrame({ stack: [0x123n] });
-const err = or(frame);
+const frame = Frame({ stack: [0x123n] });
+const err = OR(frame);
 
 console.log(err);  // { type: "StackUnderflow" }
 ```
@@ -193,8 +193,8 @@ console.log(err);  // { type: "StackUnderflow" }
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({ stack: [0x123n, 0x456n], gasRemaining: 2n });
-const err = or(frame);
+const frame = Frame({ stack: [0x456n, 0x123n], gasRemaining: 2n });
+const err = OR(frame);
 
 console.log(err);  // { type: "OutOfGas" }
 console.log(frame.gasRemaining);  // 0n
@@ -307,7 +307,7 @@ import { op_or } from './or.js';
 
 describe('OR (0x17)', () => {
   it('performs basic OR', () => {
-    const frame = createFrame({ stack: [0b1100n, 0b1010n] });
+    const frame = createFrame({ stack: [0b1010n, 0b1100n] });
     expect(op_or(frame)).toBeNull();
     expect(frame.stack[0]).toBe(0b1110n);
   });
@@ -315,14 +315,14 @@ describe('OR (0x17)', () => {
   it('combines flags', () => {
     const flag1 = 0b0001n;
     const flag2 = 0b0100n;
-    const frame = createFrame({ stack: [flag1, flag2] });
+    const frame = createFrame({ stack: [flag2, flag1] });
     expect(op_or(frame)).toBeNull();
     expect(frame.stack[0]).toBe(0b0101n);
   });
 
   it('handles identity (OR with zero)', () => {
     const value = 0x123456n;
-    const frame = createFrame({ stack: [value, 0n] });
+    const frame = createFrame({ stack: [0n, value] });
     expect(op_or(frame)).toBeNull();
     expect(frame.stack[0]).toBe(value);
   });
@@ -330,7 +330,7 @@ describe('OR (0x17)', () => {
   it('handles null element (OR with MAX)', () => {
     const MAX = (1n << 256n) - 1n;
     const value = 0x123456n;
-    const frame = createFrame({ stack: [value, MAX] });
+    const frame = createFrame({ stack: [MAX, value] });
     expect(op_or(frame)).toBeNull();
     expect(frame.stack[0]).toBe(MAX);
   });
@@ -345,8 +345,8 @@ describe('OR (0x17)', () => {
   it('is commutative', () => {
     const a = 0xAAAAn;
     const b = 0x5555n;
-    const frame1 = createFrame({ stack: [a, b] });
-    const frame2 = createFrame({ stack: [b, a] });
+    const frame1 = createFrame({ stack: [b, a] });
+    const frame2 = createFrame({ stack: [a, b] });
     op_or(frame1);
     op_or(frame2);
     expect(frame1.stack[0]).toBe(frame2.stack[0]);
@@ -358,7 +358,7 @@ describe('OR (0x17)', () => {
   });
 
   it('returns OutOfGas when insufficient gas', () => {
-    const frame = createFrame({ stack: [0x123n, 0x456n], gasRemaining: 2n });
+    const frame = createFrame({ stack: [0x456n, 0x123n], gasRemaining: 2n });
     expect(op_or(frame)).toEqual({ type: 'OutOfGas' });
   });
 });

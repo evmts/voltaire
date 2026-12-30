@@ -3,9 +3,9 @@ title: "TIMESTAMP (0x42)"
 description: "Get the current block's Unix timestamp in seconds"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -60,19 +60,15 @@ As u256:    0x65f3f858
 ### Basic Usage
 
 ```typescript
-import { timestamp } from '@tevm/voltaire/evm/block';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { handler_0x42_TIMESTAMP } from '@tevm/voltaire/evm/block';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
-const frame = createFrame({
-  stack: [],
-  blockContext: {
-    block_timestamp: 1710513000n // March 15, 2024
-  }
-});
+const frame = Frame({ stack: [] });
+frame.blockTimestamp = 1710513000n; // March 15, 2024
 
-const err = timestamp(frame);
+const err = handler_0x42_TIMESTAMP(frame);
 console.log(frame.stack); // [1710513000n]
-console.log(frame.gasRemaining); // Original - 2
+console.log(frame.gasRemaining); // 999998n (2 gas)
 ```
 
 ### Time-Based Calculations
@@ -81,12 +77,14 @@ console.log(frame.gasRemaining); // Original - 2
 // Calculate time elapsed
 const START_TIME = 1700000000n; // Some past timestamp
 
-timestamp(frame);
-const currentTime = frame.stack[0];
-const elapsed = currentTime - START_TIME;
+const frame = Frame();
+frame.blockTimestamp = 1710513000n;
 
-console.log(`Seconds elapsed: ${elapsed}`);
-console.log(`Days elapsed: ${elapsed / 86400n}`);
+handler_0x42_TIMESTAMP(frame);
+const elapsed = frame.stack[0] - START_TIME;
+
+console.log(elapsed); // 10513000n (seconds)
+console.log(elapsed / 86400n); // 121n (days)
 ```
 
 ### Timestamp Comparison
@@ -95,11 +93,11 @@ console.log(`Days elapsed: ${elapsed / 86400n}`);
 // Check if deadline passed
 const DEADLINE = 1710600000n;
 
-timestamp(frame);
-const now = frame.stack[0];
-const isPastDeadline = now >= DEADLINE;
+const frame = Frame();
+frame.blockTimestamp = 1710513000n;
 
-console.log(`Deadline passed: ${isPastDeadline}`);
+handler_0x42_TIMESTAMP(frame);
+console.log(frame.stack[0] >= DEADLINE); // false
 ```
 
 ## Gas Cost
@@ -312,17 +310,16 @@ contract TimingAware {
 /**
  * TIMESTAMP opcode (0x42) - Get block timestamp
  */
-export function timestamp(frame: FrameType): EvmError | null {
-  // Consume gas (GasQuickStep = 2)
-  frame.gasRemaining -= 2n;
-  if (frame.gasRemaining < 0n) {
-    frame.gasRemaining = 0n;
-    return { type: "OutOfGas" };
-  }
+export function handler_0x42_TIMESTAMP(frame: FrameType): EvmError | null {
+  const gasErr = consumeGas(frame, QuickStep);
+  if (gasErr) return gasErr;
 
-  // Push timestamp to stack
-  if (frame.stack.length >= 1024) return { type: "StackOverflow" };
-  frame.stack.push(frame.evm.blockContext.block_timestamp);
+  // Use block context timestamp (required for deterministic execution)
+  // Defaults to 0 if not set - callers should provide blockTimestamp
+  const timestamp = frame.blockTimestamp ?? 0n;
+
+  const pushErr = pushStack(frame, timestamp);
+  if (pushErr) return pushErr;
 
   frame.pc += 1;
   return null;
@@ -337,11 +334,10 @@ export function timestamp(frame: FrameType): EvmError | null {
 
 ```typescript
 // Timestamp = 0 (theoretically genesis, not practical)
-const frame = createFrame({
-  blockContext: { block_timestamp: 0n }
-});
+const frame = Frame();
+frame.blockTimestamp = 0n;
 
-timestamp(frame);
+handler_0x42_TIMESTAMP(frame);
 console.log(frame.stack); // [0n]
 ```
 
@@ -349,11 +345,10 @@ console.log(frame.stack); // [0n]
 
 ```typescript
 // Year 2100 timestamp
-const frame = createFrame({
-  blockContext: { block_timestamp: 4102444800n }
-});
+const frame = Frame();
+frame.blockTimestamp = 4102444800n;
 
-timestamp(frame);
+handler_0x42_TIMESTAMP(frame);
 console.log(frame.stack); // [4102444800n]
 ```
 
@@ -365,24 +360,21 @@ const GENESIS_TIME = 1606824023n; // Beacon chain genesis
 const SLOT = 1000000n;
 const timestamp = GENESIS_TIME + (SLOT * 12n);
 
-const frame = createFrame({
-  blockContext: { block_timestamp: timestamp }
-});
+const frame = Frame();
+frame.blockTimestamp = timestamp;
 
-timestamp(frame);
-console.log(frame.stack); // [calculated timestamp]
+handler_0x42_TIMESTAMP(frame);
+console.log(frame.stack); // [timestamp]
 ```
 
 ### Stack Overflow
 
 ```typescript
 // Stack full (1024 items)
-const frame = createFrame({
-  stack: new Array(1024).fill(0n),
-  blockContext: { block_timestamp: 1710513000n }
-});
+const frame = Frame({ stack: new Array(1024).fill(0n) });
+frame.blockTimestamp = 1710513000n;
 
-const err = timestamp(frame);
+const err = handler_0x42_TIMESTAMP(frame);
 console.log(err); // { type: "StackOverflow" }
 ```
 
@@ -390,12 +382,10 @@ console.log(err); // { type: "StackOverflow" }
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({
-  gasRemaining: 1n,
-  blockContext: { block_timestamp: 1710513000n }
-});
+const frame = Frame({ gasRemaining: 1n });
+frame.blockTimestamp = 1710513000n;
 
-const err = timestamp(frame);
+const err = handler_0x42_TIMESTAMP(frame);
 console.log(err); // { type: "OutOfGas" }
 ```
 

@@ -3,9 +3,9 @@ title: "MUL (0x02)"
 description: "Multiplication with wrapping overflow for 256-bit unsigned integers"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -51,14 +51,14 @@ No exceptions are thrown for overflow. Information in the upper 256 bits is lost
 
 ```typescript
 import { mul } from '@tevm/voltaire/evm/arithmetic';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // 5 * 10 = 50
-const frame = createFrame({ stack: [5n, 10n] });
+const frame = Frame({ stack: [10n, 5n] });
 const err = mul(frame);
 
 console.log(frame.stack); // [50n]
-console.log(frame.gasRemaining); // Original - 5
+console.log(frame.gasRemaining); // 999995n (5 gas)
 ```
 
 ### Overflow Truncation
@@ -66,7 +66,7 @@ console.log(frame.gasRemaining); // Original - 5
 ```typescript
 // Large multiplication overflows
 const MAX = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [MAX, 2n] });
+const frame = Frame({ stack: [2n, MAX] });
 const err = mul(frame);
 
 // Result: Only lower 256 bits kept
@@ -78,7 +78,7 @@ console.log(frame.stack); // [MAX - 1n]
 
 ```typescript
 // Multiplying by 2 is left shift
-const frame = createFrame({ stack: [0x0Fn, 2n] });
+const frame = Frame({ stack: [2n, 0x0Fn] });
 const err = mul(frame);
 
 console.log(frame.stack); // [0x1En] (15 * 2 = 30)
@@ -88,7 +88,7 @@ console.log(frame.stack); // [0x1En] (15 * 2 = 30)
 
 ```typescript
 // Multiplying by 1
-const frame = createFrame({ stack: [42n, 1n] });
+const frame = Frame({ stack: [1n, 42n] });
 const err = mul(frame);
 
 console.log(frame.stack); // [42n]
@@ -98,7 +98,7 @@ console.log(frame.stack); // [42n]
 
 ```typescript
 // Multiplying by 0
-const frame = createFrame({ stack: [42n, 0n] });
+const frame = Frame({ stack: [0n, 42n] });
 const err = mul(frame);
 
 console.log(frame.stack); // [0n]
@@ -125,7 +125,7 @@ MUL is one of the most gas-efficient ways to multiply in the EVM, but still ~67%
 ```typescript
 // MAX * MAX overflows significantly
 const MAX = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [MAX, MAX] });
+const frame = Frame({ stack: [MAX, MAX] });
 mul(frame);
 
 // Only lower 256 bits: (2^256-1)^2 mod 2^256 = 1
@@ -136,7 +136,7 @@ console.log(frame.stack); // [1n]
 
 ```typescript
 // Squaring a number
-const frame = createFrame({ stack: [12n, 12n] });
+const frame = Frame({ stack: [12n, 12n] });
 mul(frame);
 
 console.log(frame.stack); // [144n]
@@ -146,7 +146,7 @@ console.log(frame.stack); // [144n]
 
 ```typescript
 // Efficient scaling
-const frame = createFrame({ stack: [100n, 1n << 10n] }); // * 1024
+const frame = Frame({ stack: [1n << 10n, 100n] }); // * 1024
 mul(frame);
 
 console.log(frame.stack); // [102400n]
@@ -156,7 +156,7 @@ console.log(frame.stack); // [102400n]
 
 ```typescript
 // Not enough stack items
-const frame = createFrame({ stack: [5n] });
+const frame = Frame({ stack: [5n] });
 const err = mul(frame);
 
 console.log(err); // { type: "StackUnderflow" }
@@ -271,14 +271,14 @@ import { mul } from './0x02_MUL.js';
 
 describe('MUL (0x02)', () => {
   it('multiplies two numbers', () => {
-    const frame = createFrame([5n, 10n]);
+    const frame = createFrame([10n, 5n]);
     expect(mul(frame)).toBeNull();
     expect(frame.stack).toEqual([50n]);
   });
 
   it('handles overflow wrapping', () => {
     const MAX = (1n << 256n) - 1n;
-    const frame = createFrame([MAX, 2n]);
+    const frame = createFrame([2n, MAX]);
     expect(mul(frame)).toBeNull();
     expect(frame.stack).toEqual([MAX - 1n]);
   });
@@ -290,13 +290,13 @@ describe('MUL (0x02)', () => {
   });
 
   it('handles multiplication by zero', () => {
-    const frame = createFrame([42n, 0n]);
+    const frame = createFrame([0n, 42n]);
     expect(mul(frame)).toBeNull();
     expect(frame.stack).toEqual([0n]);
   });
 
   it('handles multiplication by one', () => {
-    const frame = createFrame([42n, 1n]);
+    const frame = createFrame([1n, 42n]);
     expect(mul(frame)).toBeNull();
     expect(frame.stack).toEqual([42n]);
   });
@@ -307,7 +307,7 @@ describe('MUL (0x02)', () => {
   });
 
   it('consumes correct gas (5)', () => {
-    const frame = createFrame([5n, 10n], 100n);
+    const frame = createFrame([10n, 5n], 100n);
     expect(mul(frame)).toBeNull();
     expect(frame.gasRemaining).toBe(95n);
   });

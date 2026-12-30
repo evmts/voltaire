@@ -3,9 +3,9 @@ title: "ADDRESS (0x30)"
 description: "Get address of currently executing account"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -49,12 +49,12 @@ Key characteristics:
 
 ```typescript
 import { address } from '@tevm/voltaire/evm/context';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
-import * as Address from '@tevm/voltaire/Address';
+import { Frame } from '@tevm/voltaire/evm/Frame';
+import { Address } from '@tevm/voltaire/Address';
 
 // Get current contract address
-const contractAddr = Address('0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb');
-const frame = createFrame({
+const contractAddr = Address('0x742d35Cc6634C0532925a3b844Bc9e7595f251e3');
+const frame = Frame({
   address: contractAddr,
   stack: []
 });
@@ -62,7 +62,7 @@ const frame = createFrame({
 const err = address(frame);
 
 console.log(frame.stack.length); // 1
-console.log(frame.stack[0]); // 0x742d35Cc6634C0532925a3b844Bc9e7595f0bEbn
+console.log(frame.stack[0]); // 0x742d35Cc6634C0532925a3b844Bc9e7595f251e3n
 ```
 
 ### Contract Self-Reference
@@ -288,29 +288,27 @@ export function address(frame: FrameType): EvmError | null {
 
 ```typescript
 // Address is 160 bits, stored as uint256
-const maxAddr = (1n << 160n) - 1n;
-const frame = createFrame({ address: maxAddr });
+const frame = Frame({ address: new Uint8Array(20).fill(0xff) });
 address(frame);
 
-console.log(frame.stack[0]); // 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFn
+console.log(frame.stack[0]); // (1n << 160n) - 1n
 ```
 
 ### Zero Address
 
 ```typescript
 // Zero address is valid
-const frame = createFrame({ address: 0x0n });
+const frame = Frame({ address: new Uint8Array(20) });
 address(frame);
 
-console.log(frame.stack[0]); // 0x0n
+console.log(frame.stack[0]); // 0n
 ```
 
 ### Stack Overflow
 
 ```typescript
 // Stack at maximum capacity
-const frame = createFrame({
-  address: 0x123n,
+const frame = Frame({
   stack: new Array(1024).fill(0n)
 });
 
@@ -322,8 +320,7 @@ console.log(err); // { type: "StackOverflow" }
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({
-  address: 0x123n,
+const frame = Frame({
   gasRemaining: 1n
 });
 

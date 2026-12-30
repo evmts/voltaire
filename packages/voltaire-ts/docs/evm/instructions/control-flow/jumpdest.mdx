@@ -3,9 +3,9 @@ title: "JUMPDEST (0x5b)"
 description: "Valid jump destination marker for JUMP and JUMPI"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -57,13 +57,13 @@ JUMPDEST serves two purposes:
 ### Basic JUMPDEST
 
 ```typescript
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 import { handler_0x5b_JUMPDEST } from '@tevm/voltaire/evm/control';
 
-const frame = createFrame({
-  pc: 5,
+const frame = Frame({
   gasRemaining: 100n
 });
+frame.pc = 5;
 
 const err = handler_0x5b_JUMPDEST(frame);
 
@@ -75,6 +75,8 @@ console.log(frame.gasRemaining); // 99n (consumed 1 gas)
 ### Valid Jump Target
 
 ```typescript
+import { handler_0x56_JUMP } from '@tevm/voltaire/evm/control';
+
 const bytecode = new Uint8Array([
   0x60, 0x05,  // PUSH1 5
   0x56,        // JUMP
@@ -85,11 +87,11 @@ const bytecode = new Uint8Array([
 ]);
 
 // Jump succeeds because destination is JUMPDEST
-const frame = createFrame({
+const frame = Frame({
   bytecode,
-  stack: [5n],
-  pc: 2
+  stack: [5n]
 });
+frame.pc = 2;
 
 handler_0x56_JUMP(frame);
 console.log(frame.pc); // 5 (at JUMPDEST)
@@ -109,11 +111,11 @@ const bytecode = new Uint8Array([
 ]);
 
 // Attempt to jump to position 4 (looks like JUMPDEST but is PUSH data)
-const frame = createFrame({
+const frame = Frame({
   bytecode,
-  stack: [4n],
-  pc: 2
+  stack: [4n]
 });
+frame.pc = 2;
 
 const err = handler_0x56_JUMP(frame);
 console.log(err); // { type: "InvalidJump" }
@@ -167,9 +169,8 @@ Total:        12 gas
 
 ```typescript
 // JUMPDEST doesn't interact with stack
-const frame = createFrame({
-  stack: [],
-  pc: 0
+const frame = Frame({
+  stack: []
 });
 
 const err = handler_0x5b_JUMPDEST(frame);
@@ -179,9 +180,8 @@ console.log(err); // null (success - no stack access)
 ### Out of Gas
 
 ```typescript
-const frame = createFrame({
-  gasRemaining: 0n,
-  pc: 0
+const frame = Frame({
+  gasRemaining: 0n
 });
 
 const err = handler_0x5b_JUMPDEST(frame);
@@ -192,9 +192,8 @@ console.log(err); // { type: "OutOfGas" }
 
 ```typescript
 const bytecode = new Uint8Array([0x5b]);
-const frame = createFrame({
-  bytecode,
-  pc: 0
+const frame = Frame({
+  bytecode
 });
 
 handler_0x5b_JUMPDEST(frame);
@@ -206,15 +205,19 @@ console.log(frame.pc); // 1 (past bytecode - execution stops)
 ```typescript
 // Multiple jumps can target the same JUMPDEST
 const bytecode = new Uint8Array([
-  0x60, 0x07,  // PUSH1 7
-  0x56,        // JUMP
-  0x60, 0x07,  // PUSH1 7
-  0x56,        // JUMP
-  0x5b,        // JUMPDEST (position 7 - shared target)
-  0x00,        // STOP
+  0x60, 0x06,  // PUSH1 6
+  0x56,        // JUMP (position 2)
+  0x60, 0x06,  // PUSH1 6
+  0x56,        // JUMP (position 5)
+  0x5b,        // JUMPDEST (position 6)
 ]);
 
-// Both JUMPs target position 7 - valid
+for (const pc of [2, 5]) {
+  const frame = Frame({ bytecode, stack: [6n] });
+  frame.pc = pc;
+  handler_0x56_JUMP(frame);
+  console.log(frame.pc); // 6
+}
 ```
 
 ## Common Usage
@@ -371,6 +374,9 @@ function analyzeJumpDests(bytecode: Uint8Array): Set<number> {
 
   return validDests;
 }
+
+// PUSH2 0x5b00, JUMPDEST: the first 0x5b is data
+console.log(analyzeJumpDests(new Uint8Array([0x61, 0x5b, 0x00, 0x5b]))); // new Set([3])
 ```
 
 **Key points:**
@@ -381,18 +387,7 @@ function analyzeJumpDests(bytecode: Uint8Array): Set<number> {
 
 ### Validation at Jump Time
 
-```typescript
-function validateJumpDest(bytecode: Uint8Array, dest: number): boolean {
-  // Check bounds
-  if (dest >= bytecode.length) return false;
-
-  // Must be JUMPDEST opcode
-  if (bytecode[dest] !== 0x5b) return false;
-
-  // Must not be inside PUSH data
-  return isValidJumpDest(bytecode, dest);
-}
-```
+JUMP and JUMPI return `InvalidJump` when the destination is not a valid JUMPDEST. They use a bitset with the same content as this set. It holds only offsets inside the bytecode, so a destination past the end fails too.
 
 ## Testing
 

@@ -25,8 +25,8 @@ Frame.pushStack(frame, 0xdeadbeefn); // topic0
 Frame.pushStack(frame, 0n);          // size
 Frame.pushStack(frame, 0n);          // offset (top)
 
-const err = Log.handler_0xa1_LOG1(frame); // null
-console.log(err, frame.logs?.length);     // null, 1
+const err = Log.handler_0xa1_LOG1(frame);
+console.log(err, frame.logs?.length); // null, 1
 ```
 
 ## Related

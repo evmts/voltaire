@@ -3,9 +3,9 @@ title: "PUSH1 (0x60)"
 description: "Push 1-byte immediate value onto stack"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -44,8 +44,8 @@ PUSH1 reads 1 byte from bytecode starting at position `pc + 1`, interprets it as
 Key characteristics:
 - Reads exactly 1 byte following opcode
 - Big-endian byte order (most significant byte first)
-- Zero-padded to 256 bits if less than 32 bytes
-- InvalidOpcode if insufficient bytecode remaining
+- Zero-padded on the left to 256 bits
+- Bytes past the end of the bytecode are read as zero
 - PC advances by 2 (opcode + data)
 
 ## Examples
@@ -54,7 +54,7 @@ Key characteristics:
 
 ```typescript
 import { handler_0x60_PUSH1 } from '@tevm/voltaire/evm/stack/handlers';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // Bytecode with PUSH1
 const bytecode = new Uint8Array([
@@ -62,16 +62,15 @@ const bytecode = new Uint8Array([
   0x01   // 1 byte: 01
 ]);
 
-const frame = createFrame({
+const frame = Frame({
   bytecode,
-  pc: 0,
   stack: [],
   gasRemaining: 1000n
 });
 
 const err = handler_0x60_PUSH1(frame);
 
-console.log(frame.stack); // [0x0100000000000000000000000000000000000000000000000000000000000000n]
+console.log(frame.stack); // [0x01n]
 console.log(frame.pc); // 2
 console.log(frame.gasRemaining); // 997n (3 gas consumed)
 ```
@@ -127,13 +126,12 @@ assembly {
 
 ### Big-Endian Encoding
 
-```typescript
-// Bytecode: PUSH1 01
-// Reads as: 0x01
+```text
+Bytecode: PUSH1 01
+Reads as: 0x01
 
-// Most significant byte first
-// Byte 0: 0x01 (highest significance)
-// Byte 0: 0x01 (lowest significance)
+Most significant byte first
+Byte 0: 0x01
 ```
 
 ## Implementation
@@ -142,16 +140,13 @@ assembly {
 <Tab title="TypeScript">
 ```typescript
 /**
- * Read immediate data from bytecode for PUSH operations
+ * Read immediate data from bytecode for PUSH operations.
+ * Bytes past the end of the bytecode are zero.
  */
-function readImmediate(bytecode: Uint8Array, pc: number, size: number): bigint | null {
-  if (pc + 1 + size > bytecode.length) {
-    return null;
-  }
-
+function readImmediate(bytecode: Uint8Array, pc: number, size: number): bigint {
   let result = 0n;
   for (let i = 0; i < size; i++) {
-    result = (result << 8n) | BigInt(bytecode[pc + 1 + i]);
+    result = (result << 8n) | BigInt(bytecode[pc + 1 + i] ?? 0);
   }
   return result;
 }
@@ -167,10 +162,6 @@ export function handler_0x60_PUSH1(frame: FrameType): EvmError | null {
   if (gasErr) return gasErr;
 
   const value = readImmediate(frame.bytecode, frame.pc, 1);
-  if (value === null) {
-    return { type: "InvalidOpcode" };
-  }
-
   const pushErr = pushStack(frame, value);
   if (pushErr) return pushErr;
 
@@ -184,22 +175,23 @@ export function handler_0x60_PUSH1(frame: FrameType): EvmError | null {
 
 ## Edge Cases
 
-### Insufficient Bytecode
+### Truncated Bytecode
 
 ```typescript
-// Bytecode ends before 1 byte read
-const bytecode = new Uint8Array([0x60, 0x01]); // Only 1 byte instead of 1
-const frame = createFrame({ bytecode, pc: 0 });
+// Bytecode ends right after the opcode
+const bytecode = new Uint8Array([0x60]);
+const frame = Frame({ bytecode });
 
 const err = handler_0x60_PUSH1(frame);
-console.log(err); // { type: "InvalidOpcode" }
+console.log(err); // null
+console.log(frame.stack); // [0n]
 ```
 
 ### Stack Overflow
 
 ```typescript
 // Stack at maximum capacity
-const frame = createFrame({
+const frame = Frame({
   stack: new Array(1024).fill(0n),
   bytecode: new Uint8Array([0x60, 0x00])
 });
@@ -212,7 +204,7 @@ console.log(err); // { type: "StackOverflow" }
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({
+const frame = Frame({
   gasRemaining: 2n,  // Need 3 gas
   bytecode: new Uint8Array([0x60, 0xff])
 });
@@ -226,10 +218,10 @@ console.log(err); // { type: "OutOfGas" }
 ```typescript
 // All bytes 0xFF
 const bytecode = new Uint8Array([0x60, 0xff]);
-const frame = createFrame({ bytecode, pc: 0 });
+const frame = Frame({ bytecode });
 
 handler_0x60_PUSH1(frame);
-console.log(frame.stack[0]); // 0xff00000000000000000000000000000000000000000000000000000000000000n
+console.log(frame.stack[0]); // 0xffn
 ```
 
 ## References

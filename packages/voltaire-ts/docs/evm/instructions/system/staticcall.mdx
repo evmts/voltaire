@@ -3,9 +3,9 @@ title: "STATICCALL (0xfa)"
 description: "Read-only message call with state modification protection - foundation for view/pure functions"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -31,7 +31,7 @@ outLength (returndata size)
 success   (1 if call succeeded, 0 if failed/reverted)
 ```
 
-**Gas Cost:** 700 + cold_access + memory_expansion
+**Gas Cost:** account_access + memory_expansion
 
 **Operation:**
 ```
@@ -47,8 +47,7 @@ STATICCALL performs a read-only external call with state protection:
 
 1. **Pop 6 stack arguments** (no value parameter)
 2. **Calculate gas cost:**
-   - Base: 700 gas (Tangerine Whistle+)
-   - Cold access: +2,600 gas for first access (Berlin+)
+   - Account access: 2,600 gas cold or 100 gas warm (700 gas before Berlin)
    - Memory expansion for input and output regions
 3. **Read calldata** from memory
 4. **Forward gas:** Up to 63/64 of remaining gas (EIP-150)
@@ -80,42 +79,33 @@ STATICCALL performs a read-only external call with state protection:
 ### Basic Static Call
 
 ```typescript
-import { STATICCALL } from '@tevm/voltaire/evm/system';
-import { Address } from '@tevm/voltaire';
+import { staticcall } from '@tevm/voltaire/evm/system';
+import { Frame } from '@tevm/voltaire/evm/Frame';
+import { Host } from '@tevm/voltaire/evm/Host';
 
-const frame = createFrame({
-  gasRemaining: 1000000n,
-  address: Address("0x1234..."),
-});
+let params;
+const host = {
+  ...Host.createMemoryHost(),
+  call: (received) => {
+    params = received;
+    const output = new Uint8Array(32);
+    output[31] = 100; // The balance
+    return { success: true, gasUsed: 2100n, output, logs: [], gasRefund: 0n };
+  },
+};
 
-// Call view function: balanceOf(address)
-const calldata = new Uint8Array([
-  0x70, 0xa0, 0x82, 0x31,  // balanceOf(address) selector
-  // ... ABI-encoded address parameter
-]);
+// balanceOf(address): a 4-byte selector and one 32-byte argument
+const frame = Frame();
+[0x70, 0xa0, 0x82, 0x31].forEach((byte, offset) => frame.memory.set(offset, byte));
+frame.stack.push(32n, 0n, 36n, 0n); // outLength, outOffset, inLength, inOffset
+frame.stack.push(0x1234n, 100_000n); // address, gas
 
-// Write calldata to memory
-for (let i = 0; i < calldata.length; i++) {
-  frame.memory.set(i, calldata[i]);
-}
+console.log(staticcall(frame, host)); // null
+console.log(frame.stack); // [1n]
+console.log(frame.memory.get(31)); // 100
 
-// Stack: [gas=100000, address, inOffset=0, inLength=36, outOffset=0, outLength=32]
-frame.stack.push(32n);                              // outLength
-frame.stack.push(0n);                               // outOffset
-frame.stack.push(36n);                              // inLength
-frame.stack.push(0n);                               // inOffset
-frame.stack.push(BigInt("0x742d35Cc..."));          // target address
-frame.stack.push(100000n);                          // gas
-
-const err = STATICCALL(frame);
-
-console.log(frame.stack[0]);     // 1n if success, 0n if failed
-console.log(frame.return_data);  // Balance (uint256)
-
-// In callee:
-// - msg.value = 0 (always)
-// - Any SSTORE, CREATE, LOG, etc. will revert
-// - is_static flag set (inherited by nested calls)
+// The callee must run with isStatic, so SSTORE, LOG and CREATE fail there
+console.log(params.isStatic, params.value); // true, 0n
 ```
 
 ### View Function Call
@@ -291,11 +281,12 @@ contract PriceAggregator {
 
 ## Gas Cost
 
-**Total cost:** 700 + cold_access + memory_expansion + forwarded_gas
+**Total cost:** account_access + memory_expansion + forwarded_gas
 
-### Base Cost: 700 gas (Tangerine Whistle+)
+### Account Access
 
-**Pre-Tangerine Whistle:** STATICCALL didn't exist (introduced Byzantium).
+- From Berlin (EIP-2929): 2,600 gas for the first access to the address in the transaction, 100 gas after that
+- Byzantium to Istanbul: 700 gas
 
 ### No Value Transfer Cost
 
@@ -305,30 +296,16 @@ STATICCALL never transfers value:
 // No CallNewAccountGas
 ```
 
-### Cold Access: +2,600 gas (Berlin+)
-
-**EIP-2929 (Berlin+):** First access to target address:
-```
-if (firstAccess(address)) {
-  cost += 2600  // ColdAccountAccess
-} else {
-  cost += 100   // WarmStorageRead
-}
-```
-
-**Pre-Berlin:** No access list costs.
-
 ### Memory Expansion
 
 Same as CALL - charges for both input and output regions:
-```typescript
-const inEnd = inOffset + inLength;
-const outEnd = outOffset + outLength;
-const maxEnd = Math.max(inEnd, outEnd);
-
-const words = Math.ceil(maxEnd / 32);
-const expansionCost = words ** 2 / 512 + 3 * words;
+```text
+words = ceil(max(inOffset + inLength, outOffset + outLength) / 32)
+memory_cost(words) = words² / 512 + 3 * words
+expansion_cost = memory_cost(words) - memory_cost(words_old)
 ```
+
+A region of length 0 does not count, whatever its offset is.
 
 ### Gas Forwarding (EIP-150)
 
@@ -342,32 +319,18 @@ actual_forwarded = min(gas_parameter, max_forwarded)
 ### Example Calculation
 
 ```typescript
-// STATICCALL to read function, cold access
-const gasRemaining = 100000n;
-const inLength = 36;   // balanceOf(address)
-const outLength = 32;  // uint256 return
+// The callee uses no gas, so the difference is what the opcode itself costs
+const host = {
+  ...Host.createMemoryHost(),
+  call: () => ({ success: true, gasUsed: 0n, output: new Uint8Array(0), logs: [], gasRefund: 0n }),
+};
 
-// Base cost
-let cost = 700n;  // Byzantium+
+const frame = Frame({ gasRemaining: 100_000n });
+frame.stack.push(32n, 0n, 36n, 0n); // outLength, outOffset, inLength, inOffset
+frame.stack.push(0x1234n, 0n); // address, gas
 
-// No value transfer cost
-
-// Cold access (Berlin+, first access)
-cost += 2600n;  // ColdAccountAccess
-
-// Memory expansion (clean memory)
-const maxEnd = Math.max(36, 32);  // 36 bytes
-const words = Math.ceil(36 / 32);  // 2 words
-const memCost = Math.floor(words ** 2 / 512) + 3 * words;  // 6 gas
-cost += BigInt(memCost);
-
-// Total charged: 3,306 gas
-
-// Gas forwarding
-const afterCharge = gasRemaining - cost;  // 96,694 gas
-const maxForward = afterCharge - afterCharge / 64n;  // 95,184 gas
-
-// Total consumed: 3,306 + gas_used_by_callee
+staticcall(frame, host);
+console.log(100_000n - frame.gasRemaining); // 2606n (2600 cold + 6 for 2 words of memory)
 ```
 
 ## Common Usage
@@ -610,6 +573,8 @@ contract Attacker {
 
 ## Implementation
 
+`chargeCall` computes the gas. It is in [`callGas.js`](https://github.com/evmts/voltaire/blob/main/packages/voltaire-ts/src/evm/system/callGas.js).
+
 <Tabs>
 <Tab title="TypeScript">
 ```typescript
@@ -617,68 +582,38 @@ contract Attacker {
  * STATICCALL opcode (0xfa)
  * Read-only message call with state protection
  */
-export function staticcall(frame: FrameType): EvmError | null {
-  // Pop 6 arguments (no value)
-  const gas = popStack(frame);
-  const address = popStack(frame);
-  const inOffset = popStack(frame);
-  const inLength = popStack(frame);
-  const outOffset = popStack(frame);
-  const outLength = popStack(frame);
-
-  // Calculate gas cost
-  let gasCost = 700n;  // Base
-
-  // No value transfer cost
-
-  // Cold access cost (Berlin+)
-  const accessCost = getAccessCost(address);
-  gasCost += accessCost;
-
-  // Memory expansion
-  const inEnd = inLength > 0 ? inOffset + inLength : 0;
-  const outEnd = outLength > 0 ? outOffset + outLength : 0;
-  const maxEnd = Math.max(inEnd, outEnd);
-
-  if (maxEnd > 0) {
-    gasCost += memoryExpansionCost(frame, maxEnd);
-    updateMemorySize(frame, maxEnd);
+export function staticcall(frame: FrameType, host: BrandedHost): EvmError | null {
+  if (frame.hardfork && !isAtLeast(frame.hardfork, BYZANTIUM)) {
+    return { type: "InvalidOpcode" };
   }
 
-  // Calculate forwarded gas (63/64 rule)
-  const afterCharge = frame.gasRemaining - gasCost;
-  const maxForward = afterCharge - afterCharge / 64n;
-  const forwardedGas = min(gas, maxForward);
+  const gas = popStack(frame);
+  if (gas.error) return gas.error;
+  const address = popStack(frame);
+  if (address.error) return address.error;
+  const inOffset = popStack(frame);
+  if (inOffset.error) return inOffset.error;
+  const inLength = popStack(frame);
+  if (inLength.error) return inLength.error;
+  const outOffset = popStack(frame);
+  if (outOffset.error) return outOffset.error;
+  const outLength = popStack(frame);
+  if (outLength.error) return outLength.error;
 
-  // Charge total cost
-  consumeGas(frame, gasCost + forwardedGas);
-
-  // Read calldata
-  const calldata = readMemory(frame, inOffset, inLength);
-
-  // Execute static call (set is_static flag!)
-  const result = executeStaticCall({
-    target: address,
-    data: calldata,
-    gas: forwardedGas,
-    isStatic: true  // Enforces read-only
+  return executeCall(frame, host, {
+    callType: "STATICCALL",
+    gas: gas.value,
+    address: address.value,
+    value: 0n,
+    transferValue: 0n,
+    caller: frame.address,
+    isStatic: true,
+    collectLogs: false,
+    inOffset: inOffset.value,
+    inLength: inLength.value,
+    outOffset: outOffset.value,
+    outLength: outLength.value,
   });
-
-  // Refund unused gas
-  frame.gasRemaining += result.gasLeft;
-
-  // Copy returndata
-  const copySize = min(outLength, result.returnData.length);
-  writeMemory(frame, outOffset, result.returnData.slice(0, copySize));
-
-  // Set return_data buffer
-  frame.returnData = result.returnData;
-
-  // Push success flag
-  pushStack(frame, result.success ? 1n : 0n);
-
-  frame.pc += 1;
-  return null;
 }
 ```
 </Tab>

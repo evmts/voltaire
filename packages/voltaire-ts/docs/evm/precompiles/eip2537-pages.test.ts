@@ -2,12 +2,10 @@
  * Reads the published EIP-2537 pages and checks them against the source:
  * addresses, gas formulas, input and output sizes, and every example's output.
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { inspect } from "node:util";
 import { compileFunction } from "node:vm";
-import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import {
 	execute,
@@ -15,6 +13,7 @@ import {
 } from "../../../src/evm/precompiles/precompiles.js";
 import * as Gas from "../../../src/primitives/GasConstants/Precompile.js";
 import { PRAGUE } from "../../../src/primitives/Hardfork/index.js";
+import { expectExamplesToRun } from "../../run-example.js";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const read = (path: string) => readFileSync(join(root, "docs", path), "utf8");
@@ -116,51 +115,6 @@ const tableRows = (page: string) =>
 		),
 	);
 
-/** Finds the source module behind a public `@tevm/voltaire/*` import. */
-const loadPublicModule = async (specifier: string) => {
-	const { exports } = JSON.parse(
-		readFileSync(join(root, "package.json"), "utf8"),
-	);
-	const target = exports[specifier.replace("@tevm/voltaire", ".")]?.import;
-	if (!target) throw new Error(`${specifier} is not a public export`);
-	const base = join(root, target.replace("./dist/", "src/")).slice(0, -3);
-	const file = [`${base}.ts`, `${base}.js`].find((path) => existsSync(path));
-	if (!file) throw new Error(`${specifier} has no source at ${base}`);
-	return import(/* @vite-ignore */ file);
-};
-
-/** Runs an example and returns what it logged and what its comments promise. */
-const runExample = async (source: string) => {
-	const modules = new Map<string, unknown>();
-	for (const [, specifier] of source.matchAll(/from '([^']+)'/g)) {
-		modules.set(
-			specifier as string,
-			await loadPublicModule(specifier as string),
-		);
-	}
-	const { outputText } = ts.transpileModule(source, {
-		compilerOptions: {
-			module: ts.ModuleKind.CommonJS,
-			target: ts.ScriptTarget.ES2022,
-		},
-	});
-	const logged: string[] = [];
-	compileFunction(outputText, ["require", "exports", "console"])(
-		(specifier: string) => modules.get(specifier),
-		{},
-		{ log: (value: unknown) => logged.push(inspect(value)) },
-	);
-	const promised = [
-		...source.matchAll(/^console\.log\(.*\); \/\/ (.+)$/gm),
-	].map(([, value]) => value);
-	return { logged, promised };
-};
-
-const examples = (page: string) =>
-	[...page.matchAll(/```(?:typescript|ts|javascript|js)\n([\s\S]+?)```/g)].map(
-		([, code]) => code as string,
-	);
-
 describe.each(Object.entries(specs))("%s page", (slug, spec) => {
 	const page = read(`evm/precompiles/${slug}.mdx`);
 
@@ -195,13 +149,7 @@ describe.each(Object.entries(specs))("%s page", (slug, spec) => {
 	});
 
 	it("runs its examples and logs what the comments say", async () => {
-		const sources = examples(page);
-		expect(sources.length).toBeGreaterThan(0);
-		for (const source of sources) {
-			const { logged, promised } = await runExample(source);
-			expect(promised.length).toBeGreaterThan(0);
-			expect(logged).toEqual(promised);
-		}
+		await expectExamplesToRun(page);
 	});
 
 	if (spec.discounts) {
@@ -242,11 +190,7 @@ describe("EIP-2537 overview", () => {
 	});
 
 	it("runs its examples and logs what the comments say", async () => {
-		for (const source of examples(page)) {
-			const { logged, promised } = await runExample(source);
-			expect(logged).toEqual(promised);
-		}
-		expect(examples(page)).toHaveLength(1);
+		await expectExamplesToRun(page);
 	});
 });
 

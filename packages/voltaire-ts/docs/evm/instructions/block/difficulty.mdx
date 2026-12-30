@@ -3,9 +3,9 @@ title: "DIFFICULTY (0x44)"
 description: "Get block difficulty (pre-merge) or PREVRANDAO (post-merge)"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -68,68 +68,49 @@ Cannot be manipulated by single validator
 ### Basic Usage
 
 ```typescript
-import { difficulty } from '@tevm/voltaire/evm/block';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { handler_0x44_DIFFICULTY } from '@tevm/voltaire/evm/block';
+import { Frame } from '@tevm/voltaire/evm/Frame';
+import { LONDON, MERGE } from '@tevm/voltaire/Hardfork';
 
 // Pre-merge frame
-const preMergeFrame = createFrame({
+const preMergeFrame = Frame({
   stack: [],
-  hardfork: 'LONDON',
-  blockContext: {
-    block_difficulty: 10_000_000_000_000n // 10 TH
-  }
+  hardfork: LONDON
 });
+preMergeFrame.blockDifficulty = 10_000_000_000_000n; // 10 TH
 
-difficulty(preMergeFrame);
+handler_0x44_DIFFICULTY(preMergeFrame);
 console.log(preMergeFrame.stack); // [10000000000000n]
 
 // Post-merge frame
-const postMergeFrame = createFrame({
+const postMergeFrame = Frame({
   stack: [],
-  hardfork: 'PARIS',
-  blockContext: {
-    block_prevrandao: 0x123456789abcdef...n // Beacon chain randomness
-  }
+  hardfork: MERGE
 });
+postMergeFrame.blockPrevrandao = 0x123456789abcdefn; // Beacon chain randomness
 
-difficulty(postMergeFrame);
-console.log(postMergeFrame.stack); // [beacon chain PREVRANDAO value]
+handler_0x44_DIFFICULTY(postMergeFrame);
+console.log(postMergeFrame.stack); // [0x123456789abcdefn]
 ```
 
 ### Hardfork Detection
 
 ```typescript
-// Detect if post-merge based on DIFFICULTY value
-difficulty(frame);
-const value = frame.stack[0];
+// The value alone does not say which rule applies, so check the hardfork
+import { isAtLeast, LONDON, MERGE, SHANGHAI } from '@tevm/voltaire/Hardfork';
 
-// Pre-merge: Large difficulty value (billions+)
-// Post-merge: PREVRANDAO (unpredictable 256-bit value)
-
-const isPostMerge = /* check hardfork or use PREVRANDAO heuristics */;
+for (const hardfork of [LONDON, SHANGHAI]) {
+  const frame = Frame({ hardfork });
+  frame.blockDifficulty = 7n;
+  frame.blockPrevrandao = 9n;
+  handler_0x44_DIFFICULTY(frame);
+  console.log(frame.stack[0]); // isAtLeast(hardfork, MERGE) ? 9n : 7n
+}
 ```
 
 ### Random Number Generation (Pre-Merge - Not Secure)
 
-```typescript
-// PRE-MERGE ONLY: Weak randomness
-difficulty(frame);
-const diff = frame.stack[0];
-
-// Hash difficulty for pseudo-randomness (not secure!)
-const random = keccak256(diff);
-```
-
-### Random Number Generation (Post-Merge)
-
-```typescript
-// POST-MERGE: Better randomness (still not secure for high stakes)
-difficulty(frame); // Returns PREVRANDAO
-const prevrandao = frame.stack[0];
-
-// More unpredictable than PoW difficulty
-// But still not suitable for high-value lotteries
-```
+Do not use the block difficulty as a random number. It changes slowly, so it is easy to predict, and a miner can discard a block it does not like.
 
 ## Gas Cost
 
@@ -317,24 +298,21 @@ contract SecureLottery {
  * Pre-Merge: Block difficulty
  * Post-Merge: PREVRANDAO
  */
-export function difficulty(frame: FrameType): EvmError | null {
-  // Consume gas (GasQuickStep = 2)
-  frame.gasRemaining -= 2n;
-  if (frame.gasRemaining < 0n) {
-    frame.gasRemaining = 0n;
-    return { type: "OutOfGas" };
-  }
+export function handler_0x44_DIFFICULTY(frame: FrameType): EvmError | null {
+  const gasErr = consumeGas(frame, QuickStep);
+  if (gasErr) return gasErr;
 
-  // Check hardfork to determine value
-  const isPostMerge = frame.evm.hardfork.isAtLeast('MERGE');
+  // Pre-Merge: returns block difficulty
+  // Post-Merge: returns prevrandao value (EIP-4399)
+  // Without a hardfork, use whichever value the block context has
+  const isPreMerge = frame.hardfork && !isAtLeast(frame.hardfork, MERGE);
+  const value =
+    (isPreMerge ? undefined : frame.blockPrevrandao) ??
+    frame.blockDifficulty ??
+    0n;
 
-  const value = isPostMerge
-    ? frame.evm.blockContext.block_prevrandao
-    : frame.evm.blockContext.block_difficulty;
-
-  // Push to stack
-  if (frame.stack.length >= 1024) return { type: "StackOverflow" };
-  frame.stack.push(value);
+  const pushErr = pushStack(frame, value);
+  if (pushErr) return pushErr;
 
   frame.pc += 1;
   return null;
@@ -348,39 +326,46 @@ export function difficulty(frame: FrameType): EvmError | null {
 ### Pre-Merge Zero Difficulty
 
 ```typescript
-// Genesis or test network
-const frame = createFrame({
-  hardfork: 'LONDON',
-  blockContext: { block_difficulty: 0n }
-});
+import { LONDON } from '@tevm/voltaire/Hardfork';
 
-difficulty(frame);
+// Genesis or test network
+const frame = Frame({ hardfork: LONDON });
+frame.blockDifficulty = 0n;
+
+handler_0x44_DIFFICULTY(frame);
 console.log(frame.stack); // [0n]
 ```
 
 ### Post-Merge PREVRANDAO
 
 ```typescript
-// Random 256-bit value from beacon chain
-const frame = createFrame({
-  hardfork: 'PARIS',
-  blockContext: {
-    block_prevrandao: 0x9876543210abcdef...n
-  }
-});
+import { MERGE } from '@tevm/voltaire/Hardfork';
 
-difficulty(frame);
-console.log(frame.stack); // [PREVRANDAO value]
+// Random 256-bit value from beacon chain
+const frame = Frame({ hardfork: MERGE });
+frame.blockPrevrandao = 0x9876543210abcdefn;
+
+handler_0x44_DIFFICULTY(frame);
+console.log(frame.stack); // [0x9876543210abcdefn]
 ```
 
 ### Maximum Values
 
 ```typescript
-// Pre-merge: Theoretical max difficulty
-const maxDifficulty = (1n << 256n) - 1n;
+// Both values can use all 256 bits
+import { LONDON, MERGE } from '@tevm/voltaire/Hardfork';
 
-// Post-merge: Any 256-bit value possible
-const anyPrevrandao = 0xffffffffffffffffffffffffffffffffffffffffn;
+const MAX = (1n << 256n) - 1n;
+
+const pow = Frame({ hardfork: LONDON });
+pow.blockDifficulty = MAX;
+handler_0x44_DIFFICULTY(pow);
+console.log(pow.stack); // [MAX]
+
+const pos = Frame({ hardfork: MERGE });
+pos.blockPrevrandao = MAX;
+handler_0x44_DIFFICULTY(pos);
+console.log(pos.stack); // [MAX]
 ```
 
 ## Historical Context

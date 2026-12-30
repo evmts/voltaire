@@ -3,9 +3,9 @@ title: "CREATE (0xf0)"
 description: "Create new contract with computed address based on sender and nonce"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -55,7 +55,7 @@ CREATE executes a multi-step deployment process:
 **Key rules:**
 - Cannot be called in static context (EIP-214)
 - Init code executes with empty storage/code
-- Nonce incremented before address computation
+- The address uses the creator's nonce from before the increment
 - Init code size limited to 49,152 bytes (EIP-3860)
 - Runtime code size limited to 24,576 bytes (EIP-170)
 
@@ -63,67 +63,48 @@ CREATE executes a multi-step deployment process:
 
 ### Basic Contract Creation
 
+The handler charges gas and reads the init code. `host.create` computes the address, runs the init code and stores the result. This example uses a stub in its place.
+
 ```typescript
-import { CREATE } from '@tevm/voltaire/evm/system';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { create } from '@tevm/voltaire/evm/system';
+import { Frame } from '@tevm/voltaire/evm/Frame';
+import { Host } from '@tevm/voltaire/evm/Host';
 
-const frame = createFrame({
-  gasRemaining: 1000000n,
-  address: Address("0x1234..."),
-  nonce: 5n
-});
+// PUSH1 0x42, PUSH1 0, MSTORE, PUSH1 1, PUSH1 31, RETURN: deploys the byte 0x42
+const initCode = [0x60, 0x42, 0x60, 0x00, 0x52, 0x60, 0x01, 0x60, 0x1f, 0xf3];
 
-// Init code: PUSH1 0x42 PUSH1 0x00 MSTORE PUSH1 0x01 PUSH1 0x1f RETURN
-// Returns single byte: 0x42
-const initCode = Bytecode([
-  0x60, 0x42,        // PUSH1 0x42
-  0x60, 0x00,        // PUSH1 0x00
-  0x52,              // MSTORE
-  0x60, 0x01,        // PUSH1 0x01 (length)
-  0x60, 0x1f,        // PUSH1 0x1f (offset)
-  0xf3               // RETURN
-]);
+let params;
+const deployed = new Uint8Array(20).fill(0xdd);
+const host = {
+  ...Host.createMemoryHost(),
+  create: (received) => {
+    params = received;
+    return { success: true, address: deployed, gasUsed: 0n, output: new Uint8Array(0), gasRefund: 0n };
+  },
+};
 
-// Write init code to memory
-for (let i = 0; i < initCode.length; i++) {
-  frame.memory.set(i, initCode[i]);
-}
+const frame = Frame();
+initCode.forEach((byte, offset) => frame.memory.set(offset, byte));
+frame.stack.push(10n, 0n, 0n); // length, offset, value (top)
 
-// Stack: [value=0, offset=0, length=9]
-frame.stack.push(9n);       // length
-frame.stack.push(0n);       // offset
-frame.stack.push(0n);       // value
+console.log(create(frame, host)); // null
+console.log(frame.stack[0].toString(16)); // 'dd'.repeat(20)
+console.log(params.initCode); // new Uint8Array(initCode)
 
-const err = CREATE(frame);
-
-console.log(err);                    // null (success)
-console.log(frame.stack[0]);         // address (non-zero if successful)
-console.log(frame.return_data);      // empty on success
+console.log(1_000_000n - frame.gasRemaining); // 32005n (32000 + 2 per word of init code + 3 for memory)
 ```
 
 ### Address Prediction
 
+The address is the last 20 bytes of `keccak256(rlp([sender, nonce]))`.
+
 ```typescript
-import { Address } from '@tevm/voltaire';
-import { keccak256 } from '@tevm/voltaire';
-import { RLP } from '@tevm/voltaire';
+import { Address } from '@tevm/voltaire/Address';
 
-function predictAddress(creator: Address, nonce: bigint): Address {
-  // CREATE address = keccak256(rlp([sender, nonce]))[12:]
-  const encoded = RLP.encode([
-    creator,
-    nonce
-  ]);
+const sender = Address('0x6ac7ea33f8831ea9dcc53393aaa88b25a785dbf0');
 
-  const hash = keccak256(encoded);
-  return Address(hash.slice(12));
-}
-
-const creator = Address("0x742d35Cc6634C0532925a3b844Bc454e4438f44e");
-const nonce = 5n;
-
-const predictedAddr = predictAddress(creator, nonce);
-console.log(predictedAddr);  // Address where contract will be deployed
+console.log(Address.toHex(Address.calculateCreateAddress(sender, 0n))); // '0xcd234a471b72ba2f1ccf0a70fcaba648a5eecd8d'
+console.log(Address.toHex(Address.calculateCreateAddress(sender, 1n))); // '0x343c43a37d37dff08ae8c4a11544c718abb4fcf8'
 ```
 
 ### Factory Contract
@@ -228,7 +209,8 @@ Dynamic cost for reading init code from memory:
 
 ```
 words_needed = ceil((offset + length) / 32)
-expansion_cost = (words_needed)² / 512 + 3 * (words_needed - current_words)
+memory_cost(words) = words² / 512 + 3 * words
+expansion_cost = memory_cost(words_needed) - memory_cost(current_words)
 ```
 
 ### Deployment Cost
@@ -253,34 +235,22 @@ max_forwarded = gas_after_charge - (gas_after_charge / 64)
 ### Example Calculation
 
 ```typescript
-// Deploy contract with 100-byte init code, returns 50-byte runtime code
-const initCodeLength = 100;
-const runtimeCodeLength = 50;
+// 100 bytes of init code are 4 words
+const host = {
+  ...Host.createMemoryHost(),
+  create: () => ({ success: true, address: new Uint8Array(20), gasUsed: 0n, output: new Uint8Array(0), gasRefund: 0n }),
+};
 
-// Base cost
-const baseCost = 32000;
+const frame = Frame({ gasRemaining: 100_000n });
+frame.stack.push(100n, 0n, 0n); // length, offset, value (top)
 
-// Init code cost (Shanghai+): 2 gas/word
-const initCodeWords = Math.ceil(initCodeLength / 32);  // 4 words
-const initCodeCost = 2 * initCodeWords;  // 8 gas
+create(frame, host);
 
-// Memory expansion (assume clean memory)
-const memWords = Math.ceil(initCodeLength / 32);  // 4 words
-const memCost = Math.floor(memWords ** 2 / 512) + 3 * memWords;  // 12 gas
-
-// Deployment cost: 200 gas/byte
-const deploymentCost = 200 * runtimeCodeLength;  // 10,000 gas
-
-// Total charged to caller
-const totalCost = baseCost + initCodeCost + memCost;  // 32,020 gas
-
-// Gas forwarded to init code (assume 100,000 remaining after charge)
-const remainingAfterCharge = 100000 - totalCost;  // 67,980 gas
-const forwardedGas = remainingAfterCharge - Math.floor(remainingAfterCharge / 64);  // 66,918 gas
-
-// Total gas consumed (if init code uses all forwarded gas)
-const totalConsumed = totalCost + forwardedGas + deploymentCost;  // 108,938 gas
+// 32000 + 4 × 2 for init code (Shanghai) + 12 for memory
+console.log(100_000n - frame.gasRemaining); // 32020n
 ```
+
+The init code then gets at most 63/64 of the remaining gas. Storing the runtime code costs 200 gas per byte, and `host.create` must charge it.
 
 ## Common Usage
 
@@ -476,6 +446,32 @@ require(initCode.length <= 49152, "Init code too large");
 ## Implementation
 
 <Tabs>
+<Tab title="TypeScript">
+```typescript
+/**
+ * CREATE opcode (0xf0) - Create a contract
+ */
+export function create(frame: FrameType, host: BrandedHost): EvmError | null {
+  if (frame.isStatic) {
+    return { type: "WriteProtection" };
+  }
+
+  const resultValue = popStack(frame);
+  if (resultValue.error) return resultValue.error;
+  const resultOffset = popStack(frame);
+  if (resultOffset.error) return resultOffset.error;
+  const resultLength = popStack(frame);
+  if (resultLength.error) return resultLength.error;
+
+  return executeCreate(frame, host, {
+    opName: "CREATE",
+    value: resultValue.value,
+    offset: resultOffset.value,
+    length: resultLength.value,
+  });
+}
+```
+</Tab>
 
 </Tabs>
 

@@ -3,9 +3,9 @@ title: "ORIGIN (0x32)"
 description: "Get transaction origination address (tx.origin)"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -49,16 +49,16 @@ Key characteristics:
 
 ```typescript
 import { origin } from '@tevm/voltaire/evm/context';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
-import * as Address from '@tevm/voltaire/Address';
+import { Frame } from '@tevm/voltaire/evm/Frame';
+import { Address } from '@tevm/voltaire/Address';
 
 // Transaction originated by this EOA
-const originAddr = Address('0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb');
-const frame = createFrame({ stack: [] });
+const originAddr = Address('0x742d35Cc6634C0532925a3b844Bc9e7595f251e3');
+const frame = Frame({ stack: [] });
 
 const err = origin(frame, originAddr);
 
-console.log(frame.stack[0]); // 0x742d35Cc6634C0532925a3b844Bc9e7595f0bEbn
+console.log(frame.stack[0]); // 0x742d35Cc6634C0532925a3b844Bc9e7595f251e3n
 ```
 
 ### Call Chain Comparison
@@ -269,10 +269,7 @@ import { toU256 } from "../../primitives/Address/AddressType/toU256.js";
  * Stack: [] => [origin]
  * Gas: 2 (GasQuickStep)
  */
-export function origin(
-  frame: FrameType,
-  origin: Address
-): EvmError | null {
+export function origin(frame: FrameType, origin: Address): EvmError | null {
   const gasErr = consumeGas(frame, 2n);
   if (gasErr) return gasErr;
 
@@ -294,8 +291,8 @@ export function origin(
 
 ```typescript
 // Stack at maximum capacity
-const frame = createFrame({ stack: new Array(1024).fill(0n) });
-const err = origin(frame, originAddr);
+const frame = Frame({ stack: new Array(1024).fill(0n) });
+const err = origin(frame, new Uint8Array(20));
 
 console.log(err); // { type: "StackOverflow" }
 ```
@@ -304,8 +301,8 @@ console.log(err); // { type: "StackOverflow" }
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({ gasRemaining: 1n });
-const err = origin(frame, originAddr);
+const frame = Frame({ gasRemaining: 1n });
+const err = origin(frame, new Uint8Array(20));
 
 console.log(err); // { type: "OutOfGas" }
 ```
@@ -315,8 +312,8 @@ console.log(err); // { type: "OutOfGas" }
 ```typescript
 // Theoretically invalid (can't sign transaction)
 // but handled by EVM
-const frame = createFrame({});
-const err = origin(frame, Address('0x0000000000000000000000000000000000000000'));
+const frame = Frame();
+const err = origin(frame, new Uint8Array(20));
 
 console.log(frame.stack[0]); // 0n
 ```

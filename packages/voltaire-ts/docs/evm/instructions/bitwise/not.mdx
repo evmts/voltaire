@@ -3,9 +3,9 @@ title: "NOT (0x19)"
 description: "Bitwise NOT operation (one's complement) for inverting all bits in 256-bit values"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -52,17 +52,17 @@ Result: `~a = MAX_UINT256 - a` for unsigned interpretation.
 ### Basic Inversion
 
 ```typescript
-import { not } from '@tevm/voltaire/evm/bitwise';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { NOT } from '@tevm/voltaire/evm/bitwise';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // Invert bits
 const value = 0b11001100n;
-const frame = createFrame({ stack: [value] });
-const err = not(frame);
+const frame = Frame({ stack: [value] });
+const err = NOT(frame);
 
 // All 256 bits inverted (showing lower byte)
 const MAX = (1n << 256n) - 1n;
-console.log(frame.stack[0] & 0xFFn);  // 0b00110011
+console.log(frame.stack[0] & 0xFFn);  // 0b00110011n
 ```
 
 ### Create Inverse Mask
@@ -70,20 +70,22 @@ console.log(frame.stack[0] & 0xFFn);  // 0b00110011
 ```typescript
 // Create mask to clear specific bits
 const setBits = 0xFFn;  // Lower 8 bits
-const frame = createFrame({ stack: [setBits] });
-not(frame);
+const frame = Frame({ stack: [setBits] });
+NOT(frame);
 
 const clearMask = frame.stack[0];
-// clearMask = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF00
+console.log(clearMask); // (1n << 256n) - 256n
+
 // Use with AND to clear lower 8 bits
+console.log(0x12345n & clearMask); // 0x12300n
 ```
 
 ### Zero to Max
 
 ```typescript
 // NOT of zero is MAX_UINT256
-const frame = createFrame({ stack: [0n] });
-not(frame);
+const frame = Frame({ stack: [0n] });
+NOT(frame);
 
 const MAX = (1n << 256n) - 1n;
 console.log(frame.stack[0] === MAX);  // true
@@ -94,8 +96,8 @@ console.log(frame.stack[0] === MAX);  // true
 ```typescript
 // NOT of MAX_UINT256 is zero
 const MAX = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [MAX] });
-not(frame);
+const frame = Frame({ stack: [MAX] });
+NOT(frame);
 
 console.log(frame.stack[0]);  // 0n
 ```
@@ -106,12 +108,12 @@ console.log(frame.stack[0]);  // 0n
 // ~~a = a
 const value = 0x123456789ABCDEFn;
 
-const frame1 = createFrame({ stack: [value] });
-not(frame1);
+const frame1 = Frame({ stack: [value] });
+NOT(frame1);
 const inverted = frame1.stack[0];
 
-const frame2 = createFrame({ stack: [inverted] });
-not(frame2);
+const frame2 = Frame({ stack: [inverted] });
+NOT(frame2);
 
 console.log(frame2.stack[0] === value);  // true (restored)
 ```
@@ -121,12 +123,13 @@ console.log(frame2.stack[0] === value);  // true (restored)
 ```typescript
 // Two's complement: -a = ~a + 1
 const value = 5n;
-const frame = createFrame({ stack: [value] });
-not(frame);
+const frame = Frame({ stack: [value] });
+NOT(frame);
 
 const onesComplement = frame.stack[0];
 const twosComplement = onesComplement + 1n;
-// twosComplement represents -5 in two's complement
+
+console.log(BigInt.asIntN(256, twosComplement)); // -5n
 ```
 
 ## Gas Cost
@@ -146,8 +149,8 @@ NOT shares the lowest gas tier with:
 
 ```typescript
 // NOT 0 = MAX_UINT256
-const frame = createFrame({ stack: [0n] });
-not(frame);
+const frame = Frame({ stack: [0n] });
+NOT(frame);
 
 const MAX = (1n << 256n) - 1n;
 console.log(frame.stack[0] === MAX);  // true
@@ -158,8 +161,8 @@ console.log(frame.stack[0] === MAX);  // true
 ```typescript
 // NOT MAX_UINT256 = 0
 const MAX = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [MAX] });
-not(frame);
+const frame = Frame({ stack: [MAX] });
+NOT(frame);
 
 console.log(frame.stack[0]);  // 0n
 ```
@@ -171,8 +174,8 @@ console.log(frame.stack[0]);  // 0n
 const pattern = 0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAn;
 const expected = 0x5555555555555555555555555555555555555555555555555555555555555555n;
 
-const frame = createFrame({ stack: [pattern] });
-not(frame);
+const frame = Frame({ stack: [pattern] });
+NOT(frame);
 
 console.log(frame.stack[0] === expected);  // true
 ```
@@ -182,8 +185,8 @@ console.log(frame.stack[0] === expected);  // true
 ```typescript
 // NOT with single bit set (bit 0)
 const singleBit = 1n;
-const frame = createFrame({ stack: [singleBit] });
-not(frame);
+const frame = Frame({ stack: [singleBit] });
+NOT(frame);
 
 // Result: all bits except bit 0 are set
 const expected = ((1n << 256n) - 1n) - 1n;
@@ -194,8 +197,8 @@ console.log(frame.stack[0] === expected);  // true
 
 ```typescript
 // Empty stack
-const frame = createFrame({ stack: [] });
-const err = not(frame);
+const frame = Frame({ stack: [] });
+const err = NOT(frame);
 
 console.log(err);  // { type: "StackUnderflow" }
 ```
@@ -204,8 +207,8 @@ console.log(err);  // { type: "StackUnderflow" }
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({ stack: [0x123n], gasRemaining: 2n });
-const err = not(frame);
+const frame = Frame({ stack: [0x123n], gasRemaining: 2n });
+const err = NOT(frame);
 
 console.log(err);  // { type: "OutOfGas" }
 console.log(frame.gasRemaining);  // 0n
