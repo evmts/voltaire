@@ -111,8 +111,10 @@ console.log(blobBaseFee * BLOB_GAS_PER_BLOB * numBlobs); // 393216n (wei for 3 b
 
 ### Blob Fee Market Analysis
 
+This example compares only data costs under Cancun rules. From Prague, [EIP-7623](https://eips.ethereum.org/EIPS/eip-7623) adds a transaction gas floor that can increase the cost of data-heavy transactions.
+
 ```typescript
-// Compare the cost of 128 KiB as a blob and as calldata
+// Cancun pricing for 128 KiB of nonzero data, before the Prague calldata floor
 import { handler_0x48_BASEFEE } from '@tevm/voltaire/evm/block';
 
 const frame = Frame();

@@ -406,7 +406,7 @@ function getStorageMapKey(address, slot) {
 
 ### Sentry Check (EIP-2200)
 
-A plain ETH transfer gives its recipient 2300 gas. Contracts rely on that being too little to change storage. EIP-2200 made some writes cheaper than 2300 gas, so it also added a check that keeps this guarantee:
+Solidity's `transfer` and `send` give the recipient a 2300 gas stipend. A direct transaction can supply more gas. EIP-2200 made some storage writes cheaper than the stipend, so it also requires SSTORE to fail when 2300 gas or less remains.
 
 ```
 if (gasRemaining <= 2300) fail  // Out of gas

@@ -18,7 +18,43 @@ describe("documentation examples", () => {
 		);
 	});
 
+	it("compares each argument even when a value contains commas", async () => {
+		await expectExamplesToRun(
+			page(
+				"const stack = [[1n, 2n]];",
+				'console.log(stack[0], "a,b"); // [1n, 2n], "a,b"',
+			),
+		);
+	});
+
+	it("checks examples with fence metadata alongside plain examples", async () => {
+		const examples = [
+			page("console.log(1); // 1"),
+			'```typescript title="stack.ts"',
+			"console.log(1); // 2",
+			"```",
+		].join("\n");
+		await expect(expectExamplesToRun(examples)).rejects.toThrow(
+			/line 6: logged value/,
+		);
+	});
+
 	it.each([
+		[
+			"an indexed self-comparison",
+			"const stack = [1];\nconsole.log(stack[0]); // stack[0]",
+			/line 4: .*independent/,
+		],
+		[
+			"a self-comparison in one of two arguments",
+			"const a = 1, b = 5;\nconsole.log(a, b); // a, 5",
+			/line 4: .*independent/,
+		],
+		[
+			"a caught indirect log",
+			"console.log(1); // 1\nconst c = console; try { c.log(2); } catch {}",
+			/line 3: use console.log directly/,
+		],
 		[
 			"a self-comparison",
 			"const result = 7;\nconsole.log(result); // result",

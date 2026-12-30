@@ -42,7 +42,9 @@ const IMPORT = /^import [^;]*;$/gm;
 export const examplesOf = (page: string): Example[] => {
 	const imports = new Set<string>();
 	return [
-		...page.matchAll(/```(?:typescript|ts|javascript|js)\n([\s\S]*?)```/g),
+		...page.matchAll(
+			/```(?:typescript|ts|javascript|js)(?:[ \t]+[^\n]*)?\r?\n([\s\S]*?)```/g,
+		),
 	]
 		.filter(
 			({ 1: code = "", index }) =>
@@ -71,8 +73,22 @@ const compile = (source: string) =>
 		},
 	});
 
-const isExpression = (text: string) =>
-	compile(`(${text})`).diagnostics?.length === 0;
+/** Parse a comment as the argument list of a call, so commas inside values
+ * stay inside their own argument. */
+const expectedArguments = (text: string) => {
+	const code = `log(${text})`;
+	if (compile(code).diagnostics?.length) return;
+	const file = ts.createSourceFile("expected.ts", code, ts.ScriptTarget.ES2022);
+	const [statement] = file.statements;
+	if (
+		file.statements.length !== 1 ||
+		!statement ||
+		!ts.isExpressionStatement(statement) ||
+		!ts.isCallExpression(statement.expression)
+	)
+		return;
+	return statement.expression.arguments.map((arg) => arg.getText(file));
+};
 
 /**
  * `[8n] (42 % 17)` and `[8n] - wrapped` document the value `[8n]`. The
@@ -81,7 +97,10 @@ const isExpression = (text: string) =>
 const readings = (comment: string) => {
 	const value = comment.replace(/\s+\((?:[^()]|\([^()]*\))*\)$/, "");
 	const texts = [comment, value, value.replace(/\s+- .*$/, "")];
-	return [...new Set(texts)].filter(isExpression);
+	return [...new Set(texts)].flatMap((text) => {
+		const args = expectedArguments(text);
+		return args?.length ? [args] : [];
+	});
 };
 
 /** Recognize dot and literal bracket access even if a branch never runs. */
@@ -135,14 +154,20 @@ const instrumentLogs = ({ body, line }: Example) => {
 			// Evaluate comments in place because they may use the example's names.
 			const args = node.arguments.map((arg) => arg.getText(source));
 			const values = readings(tail[1] ?? "");
-			if (
-				node.arguments.some(
-					(arg) => ts.isIdentifier(arg) || ts.isPropertyAccessExpression(arg),
-				) &&
-				values.includes(args.join(", "))
-			)
-				throw new Error(`line ${at}: document an independent expected value`);
-			const documented = values.map((text) => `() => [${text}]`);
+			const documented = values.map((expected) => {
+				for (const [index, arg] of node.arguments.entries()) {
+					if (
+						(ts.isIdentifier(arg) ||
+							ts.isPropertyAccessExpression(arg) ||
+							ts.isElementAccessExpression(arg)) &&
+						expected[index] === args[index]
+					)
+						throw new Error(
+							`line ${at}: document an independent expected value`,
+						);
+				}
+				return `() => [${expected.join(", ")}]`;
+			});
 			lines[start.line] = `$log(${at}, [${documented}], [${args}]);`;
 			count++;
 		}
@@ -199,7 +224,11 @@ const runExample = async (example: Example): Promise<void> => {
 			}
 		},
 		// Indirect calls cannot be checked against a source comment.
-		{ log: () => expect.unreachable(`line ${line}: use console.log directly`) },
+		{
+			log: () => {
+				failure ??= new Error(`line ${line}: use console.log directly`);
+			},
+		},
 	);
 	if (failure) throw failure;
 	expect(visited.size, `logs checked at line ${line}`).toBe(count);
