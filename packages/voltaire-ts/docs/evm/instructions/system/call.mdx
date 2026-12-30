@@ -3,9 +3,9 @@ title: "CALL (0xf1)"
 description: "External message call with value transfer and full state modification access"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -32,7 +32,7 @@ outLength (returndata size)
 success   (1 if call succeeded, 0 if failed)
 ```
 
-**Gas Cost:** 700 + value_transfer + new_account + cold_access + memory_expansion
+**Gas Cost:** account_access + value_transfer + new_account + memory_expansion
 
 **Operation:**
 ```
@@ -49,10 +49,9 @@ CALL performs a nested execution in the target account's context:
 1. **Pop 7 stack arguments** in order: gas, address, value, inOffset, inLength, outOffset, outLength
 2. **Validate static context:** Cannot transfer value in static call (EIP-214)
 3. **Calculate gas cost:**
-   - Base: 700 gas (Tangerine Whistle+)
+   - Account access: 2,600 gas cold or 100 gas warm (700 gas from Tangerine Whistle to Istanbul)
    - Value transfer: +9,000 gas if value > 0
    - New account: +25,000 gas if recipient doesn't exist and value > 0
-   - Cold access: +2,600 gas for first access (Berlin+)
    - Memory expansion for both input and output regions
 4. **Read calldata** from memory at inOffset:inLength
 5. **Forward gas:** Up to 63/64 of remaining gas after charging (EIP-150)
@@ -78,71 +77,72 @@ CALL performs a nested execution in the target account's context:
 
 ### Basic External Call
 
+The handler charges gas and copies memory. `host.call` runs the called code. This example uses a stub in its place.
+
 ```typescript
-import { CALL } from '@tevm/voltaire/evm/system';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
-import { Address } from '@tevm/voltaire';
+import { call } from '@tevm/voltaire/evm/system';
+import { Frame } from '@tevm/voltaire/evm/Frame';
+import { Host } from '@tevm/voltaire/evm/Host';
 
-const frame = createFrame({
-  gasRemaining: 1000000n,
-  address: Address("0x1234..."),
-});
+const calls = [];
+const host = {
+  ...Host.createMemoryHost(),
+  call: (params) => {
+    calls.push(params);
+    const output = new Uint8Array(32);
+    output[31] = 1; // ABI encoding of true
+    return { success: true, gasUsed: 5000n, output, logs: [], gasRefund: 0n };
+  },
+};
 
-// Calldata: function selector for "transfer(address,uint256)"
-const calldata = new Uint8Array([
-  0xa9, 0x05, 0x9c, 0xbb,  // keccak256("transfer(address,uint256)")[:4]
-  // ... ABI-encoded parameters
-]);
+const frame = Frame({ address: new Uint8Array(20).fill(0xaa) });
+frame.memory.set(0, 0xa9); // First byte of the transfer(address,uint256) selector
 
-// Write calldata to memory
-for (let i = 0; i < calldata.length; i++) {
-  frame.memory.set(i, calldata[i]);
-}
+frame.stack.push(32n); // outLength
+frame.stack.push(0n); // outOffset
+frame.stack.push(68n); // inLength
+frame.stack.push(0n); // inOffset
+frame.stack.push(0n); // value
+frame.stack.push(0x1234n); // address
+frame.stack.push(100_000n); // gas
 
-// Stack: [gas=100000, address, value=0, inOffset=0, inLength=68, outOffset=0, outLength=32]
-frame.stack.push(32n);                              // outLength
-frame.stack.push(0n);                               // outOffset
-frame.stack.push(68n);                              // inLength
-frame.stack.push(0n);                               // inOffset
-frame.stack.push(0n);                               // value
-frame.stack.push(BigInt("0x742d35Cc..."));          // address
-frame.stack.push(100000n);                          // gas
+console.log(call(frame, host)); // null
+console.log(frame.stack); // [1n] (success)
+console.log(frame.memory.get(31)); // 1 (the output is copied to outOffset)
+console.log(calls[0].input.length, calls[0].gasLimit); // 68, 100_000n
+console.log(calls[0].caller); // frame.address
 
-const err = CALL(frame);
-
-console.log(err);                    // null (success)
-console.log(frame.stack[0]);         // 1n (call succeeded) or 0n (call failed)
-console.log(frame.return_data);      // Returndata from callee
+// 2600 for a cold address, 9 for 3 words of memory, 5000 used by the callee
+console.log(1_000_000n - frame.gasRemaining); // 7609n
 ```
 
 ### Value Transfer Call
 
 ```typescript
-import { Address } from '@tevm/voltaire';
+// Send 1 ETH with empty calldata to an account that does not exist yet
+let gasLimit;
+const host = {
+  ...Host.createMemoryHost(),
+  call: (params) => {
+    gasLimit = params.gasLimit;
+    return { success: true, gasUsed: params.gasLimit, output: new Uint8Array(0), logs: [], gasRefund: 0n };
+  },
+};
 
-// Send 1 ETH to address with empty calldata
-const frame = createFrame({
-  gasRemaining: 1000000n,
-  address: Address("0x1234..."),
-});
+const frame = Frame();
+frame.stack.push(0n, 0n, 0n, 0n); // outLength, outOffset, inLength, inOffset
+frame.stack.push(1_000_000_000_000_000_000n); // value
+frame.stack.push(0x1234n); // address
+frame.stack.push(50_000n); // gas
 
-// Stack: [gas=50000, address, value=1 ETH, inOffset=0, inLength=0, outOffset=0, outLength=0]
-frame.stack.push(0n);                               // outLength
-frame.stack.push(0n);                               // outOffset
-frame.stack.push(0n);                               // inLength
-frame.stack.push(0n);                               // inOffset
-frame.stack.push(1_000_000_000_000_000_000n);      // value (1 ETH)
-frame.stack.push(BigInt("0x742d35Cc..."));          // recipient
-frame.stack.push(50000n);                           // gas
+console.log(call(frame, host)); // null
+console.log(frame.stack); // [1n]
 
-const err = CALL(frame);
+// A value transfer adds a stipend of 2300 gas for the callee
+console.log(gasLimit); // 52_300n
 
-// Check success
-if (frame.stack[0] === 1n) {
-  console.log("Transfer succeeded");
-} else {
-  console.log("Transfer failed:", frame.return_data);
-}
+// 2600 cold + 9000 value + 25000 new account + 50000 forwarded (the stipend is free)
+console.log(1_000_000n - frame.gasRemaining); // 86_600n
 ```
 
 ### Safe External Call Pattern
@@ -251,11 +251,13 @@ contract TokenCaller {
 
 ## Gas Cost
 
-**Total cost:** 700 + value_transfer + new_account + cold_access + memory_expansion + forwarded_gas
+**Total cost:** account_access + value_transfer + new_account + memory_expansion + forwarded_gas
 
-### Base Cost: 700 gas (Tangerine Whistle+)
+### Account Access
 
-**Pre-Tangerine Whistle:** 40 gas
+- From Berlin (EIP-2929): 2,600 gas for the first access to the address in the transaction, 100 gas after that
+- Tangerine Whistle to Istanbul: 700 gas
+- Before Tangerine Whistle: 40 gas
 
 ### Value Transfer: +9,000 gas
 
@@ -279,30 +281,16 @@ if (value > 0 && !accountExists(address)) {
 
 **Account exists if:** balance > 0 OR code.length > 0 OR nonce > 0
 
-### Cold Access: +2,600 gas (Berlin+)
-
-**EIP-2929 (Berlin+):** First access to address in transaction:
-```
-if (firstAccess(address)) {
-  cost += 2600  // ColdAccountAccess
-} else {
-  cost += 100   // WarmStorageRead
-}
-```
-
-**Pre-Berlin:** No access list costs.
-
 ### Memory Expansion
 
 Dynamic cost for both input and output regions:
-```typescript
-const inEnd = inOffset + inLength;
-const outEnd = outOffset + outLength;
-const maxEnd = Math.max(inEnd, outEnd);
-
-const words = Math.ceil(maxEnd / 32);
-const expansionCost = words ** 2 / 512 + 3 * words;
+```text
+words = ceil(max(inOffset + inLength, outOffset + outLength) / 32)
+memory_cost(words) = words² / 512 + 3 * words
+expansion_cost = memory_cost(words) - memory_cost(words_old)
 ```
+
+A region of length 0 does not count, whatever its offset is.
 
 ### Gas Forwarding (EIP-150)
 
@@ -318,38 +306,24 @@ actual_forwarded = min(gas_parameter, max_forwarded)
 ### Example Calculation
 
 ```typescript
-// Call external contract with value, cold access, memory expansion
-const gasRemaining = 100000n;
-const value = 1_000_000_000_000_000_000n;  // 1 ETH
-const inLength = 68;  // Function call with parameters
-const outLength = 32;  // Return value
+// The callee uses no gas, so the difference is what the opcode itself costs
+const host = {
+  ...Host.createMemoryHost(),
+  call: () => ({ success: true, gasUsed: 0n, output: new Uint8Array(0), logs: [], gasRefund: 0n }),
+};
 
-// Base cost
-let cost = 700n;  // Tangerine Whistle+
+const frame = Frame({ gasRemaining: 100_000n });
+frame.stack.push(32n, 0n, 68n, 0n); // outLength, outOffset, inLength, inOffset
+frame.stack.push(0n, 0x1234n, 0n); // value, address, gas
 
-// Value transfer
-cost += 9000n;  // CallValueTransferGas
+call(frame, host);
+console.log(100_000n - frame.gasRemaining); // 2609n (2600 cold + 9 for 3 words of memory)
 
-// New account (assume account doesn't exist)
-cost += 25000n;  // CallNewAccountGas
-
-// Cold access (Berlin+, first access)
-cost += 2600n;  // ColdAccountAccess
-
-// Memory expansion (assume clean memory)
-const maxEnd = Math.max(68, 32);  // 68 bytes
-const words = Math.ceil(68 / 32);  // 3 words
-const memCost = Math.floor(words ** 2 / 512) + 3 * words;  // 9 gas
-cost += BigInt(memCost);
-
-// Total charged: 37,309 gas
-
-// Gas forwarding (63/64 rule)
-const afterCharge = gasRemaining - cost;  // 62,691 gas
-const maxForward = afterCharge - afterCharge / 64n;  // 61,711 gas
-// Forward min(gas_param, max_forward)
-
-// Total consumed: 37,309 + gas_actually_used_by_callee
+// The address is warm now, and the memory is allocated
+frame.gasRemaining = 100_000n;
+frame.stack.push(32n, 0n, 68n, 0n, 0n, 0x1234n, 0n);
+call(frame, host);
+console.log(100_000n - frame.gasRemaining); // 100n
 ```
 
 ## Common Usage
@@ -590,89 +564,48 @@ function safeSend(address to, uint256 amount) external {
 
 ## Implementation
 
+`chargeCall` computes the gas. It is in [`callGas.js`](https://github.com/evmts/voltaire/blob/main/packages/voltaire-ts/src/evm/system/callGas.js).
+
 <Tabs>
 <Tab title="TypeScript">
 ```typescript
 /**
  * CALL opcode (0xf1) - Message call into an account
  */
-export function call(frame: FrameType): EvmError | null {
-  // Pop 7 arguments
+export function call(frame: FrameType, host: BrandedHost): EvmError | null {
   const gas = popStack(frame);
+  if (gas.error) return gas.error;
   const address = popStack(frame);
+  if (address.error) return address.error;
   const value = popStack(frame);
+  if (value.error) return value.error;
   const inOffset = popStack(frame);
+  if (inOffset.error) return inOffset.error;
   const inLength = popStack(frame);
+  if (inLength.error) return inLength.error;
   const outOffset = popStack(frame);
+  if (outOffset.error) return outOffset.error;
   const outLength = popStack(frame);
+  if (outLength.error) return outLength.error;
 
-  // EIP-214: Cannot transfer value in static context
-  if (frame.isStatic && value > 0n) {
+  if (frame.isStatic && value.value > 0n) {
     return { type: "WriteProtection" };
   }
 
-  // Calculate gas cost
-  let gasCost = 700n;  // Base (Tangerine Whistle+)
-
-  // Value transfer
-  if (value > 0n) {
-    gasCost += 9000n;  // CallValueTransferGas
-
-    // Check if account exists
-    const exists = accountExists(address);
-    if (!exists) {
-      gasCost += 25000n;  // CallNewAccountGas
-    }
-  }
-
-  // Cold access cost (Berlin+)
-  const accessCost = getAccessCost(address);
-  gasCost += accessCost;
-
-  // Memory expansion
-  const inEnd = inLength > 0 ? inOffset + inLength : 0;
-  const outEnd = outLength > 0 ? outOffset + outLength : 0;
-  const maxEnd = Math.max(inEnd, outEnd);
-
-  if (maxEnd > 0) {
-    gasCost += memoryExpansionCost(frame, maxEnd);
-    updateMemorySize(frame, maxEnd);
-  }
-
-  // Calculate forwarded gas (63/64 rule)
-  const afterCharge = frame.gasRemaining - gasCost;
-  const maxForward = afterCharge - afterCharge / 64n;
-  const forwardedGas = min(gas, maxForward);
-
-  // Charge total cost
-  consumeGas(frame, gasCost + forwardedGas);
-
-  // Read calldata
-  const calldata = readMemory(frame, inOffset, inLength);
-
-  // Execute call
-  const result = executeCall({
-    target: address,
-    value: value,
-    data: calldata,
-    gas: forwardedGas
+  return executeCall(frame, host, {
+    callType: "CALL",
+    gas: gas.value,
+    address: address.value,
+    value: value.value,
+    transferValue: value.value,
+    caller: frame.address,
+    isStatic: frame.isStatic,
+    collectLogs: true,
+    inOffset: inOffset.value,
+    inLength: inLength.value,
+    outOffset: outOffset.value,
+    outLength: outLength.value,
   });
-
-  // Refund unused gas
-  frame.gasRemaining += result.gasLeft;
-
-  // Copy returndata to memory
-  const copySize = min(outLength, result.returnData.length);
-  writeMemory(frame, outOffset, result.returnData.slice(0, copySize));
-
-  // Set return_data buffer
-  frame.returnData = result.returnData;
-
-  // Push success flag
-  pushStack(frame, result.success ? 1n : 0n);
-
-  frame.pc += 1;
-  return null;
 }
 ```
 </Tab>

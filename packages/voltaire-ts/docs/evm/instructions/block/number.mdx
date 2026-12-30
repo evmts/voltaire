@@ -3,9 +3,9 @@ title: "NUMBER (0x43)"
 description: "Get the current block number"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -51,19 +51,15 @@ The block number is deterministic and strictly increasing, making it reliable fo
 ### Basic Usage
 
 ```typescript
-import { number } from '@tevm/voltaire/evm/block';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { handler_0x43_NUMBER } from '@tevm/voltaire/evm/block';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
-const frame = createFrame({
-  stack: [],
-  blockContext: {
-    block_number: 19_500_000n
-  }
-});
+const frame = Frame({ stack: [] });
+frame.blockNumber = 19_500_000n;
 
-const err = number(frame);
+const err = handler_0x43_NUMBER(frame);
 console.log(frame.stack); // [19500000n]
-console.log(frame.gasRemaining); // Original - 2
+console.log(frame.gasRemaining); // 999998n (2 gas)
 ```
 
 ### Block Range Checks
@@ -73,11 +69,13 @@ console.log(frame.gasRemaining); // Original - 2
 const START_BLOCK = 19_000_000n;
 const END_BLOCK = 20_000_000n;
 
-number(frame);
+const frame = Frame();
+frame.blockNumber = 19_500_000n;
+
+handler_0x43_NUMBER(frame);
 const currentBlock = frame.stack[0];
 
-const inRange = currentBlock >= START_BLOCK && currentBlock < END_BLOCK;
-console.log(`In range: ${inRange}`);
+console.log(currentBlock >= START_BLOCK && currentBlock < END_BLOCK); // true
 ```
 
 ### Block Calculations
@@ -86,15 +84,15 @@ console.log(`In range: ${inRange}`);
 // Calculate blocks elapsed
 const DEPLOYMENT_BLOCK = 18_000_000n;
 
-number(frame);
-const currentBlock = frame.stack[0];
-const blocksElapsed = currentBlock - DEPLOYMENT_BLOCK;
+const frame = Frame();
+frame.blockNumber = 19_500_000n;
 
-// Estimate time elapsed (assuming 12 sec/block post-merge)
-const secondsElapsed = blocksElapsed * 12n;
-const daysElapsed = secondsElapsed / 86400n;
+handler_0x43_NUMBER(frame);
+const blocksElapsed = frame.stack[0] - DEPLOYMENT_BLOCK;
 
-console.log(`Blocks: ${blocksElapsed}, Days: ~${daysElapsed}`);
+// Estimate time elapsed (12 seconds per slot, ignoring missed slots)
+console.log(blocksElapsed); // 1500000n
+console.log((blocksElapsed * 12n) / 86400n); // 208n (days)
 ```
 
 ## Gas Cost
@@ -292,17 +290,15 @@ uint256 futureBlock = block.number + 1_000_000_000;
 /**
  * NUMBER opcode (0x43) - Get block number
  */
-export function number(frame: FrameType): EvmError | null {
-  // Consume gas (GasQuickStep = 2)
-  frame.gasRemaining -= 2n;
-  if (frame.gasRemaining < 0n) {
-    frame.gasRemaining = 0n;
-    return { type: "OutOfGas" };
-  }
+export function handler_0x43_NUMBER(frame: FrameType): EvmError | null {
+  const gasErr = consumeGas(frame, QuickStep);
+  if (gasErr) return gasErr;
 
-  // Push block number to stack
-  if (frame.stack.length >= 1024) return { type: "StackOverflow" };
-  frame.stack.push(frame.evm.blockContext.block_number);
+  // Use block context block number
+  const blockNumber = frame.blockNumber ?? 0n;
+
+  const pushErr = pushStack(frame, blockNumber);
+  if (pushErr) return pushErr;
 
   frame.pc += 1;
   return null;
@@ -317,11 +313,10 @@ export function number(frame: FrameType): EvmError | null {
 
 ```typescript
 // Block 0 (genesis)
-const frame = createFrame({
-  blockContext: { block_number: 0n }
-});
+const frame = Frame();
+frame.blockNumber = 0n;
 
-number(frame);
+handler_0x43_NUMBER(frame);
 console.log(frame.stack); // [0n]
 ```
 
@@ -329,11 +324,10 @@ console.log(frame.stack); // [0n]
 
 ```typescript
 // Far future block
-const frame = createFrame({
-  blockContext: { block_number: 1_000_000_000n }
-});
+const frame = Frame();
+frame.blockNumber = 1_000_000_000n;
 
-number(frame);
+handler_0x43_NUMBER(frame);
 console.log(frame.stack); // [1000000000n]
 ```
 
@@ -341,24 +335,21 @@ console.log(frame.stack); // [1000000000n]
 
 ```typescript
 // Theoretical maximum (impossible in practice)
-const frame = createFrame({
-  blockContext: { block_number: (1n << 256n) - 1n }
-});
+const frame = Frame();
+frame.blockNumber = (1n << 256n) - 1n;
 
-number(frame);
-console.log(frame.stack); // [max u256]
+handler_0x43_NUMBER(frame);
+console.log(frame.stack); // [(1n << 256n) - 1n]
 ```
 
 ### Stack Overflow
 
 ```typescript
 // Stack full (1024 items)
-const frame = createFrame({
-  stack: new Array(1024).fill(0n),
-  blockContext: { block_number: 19_500_000n }
-});
+const frame = Frame({ stack: new Array(1024).fill(0n) });
+frame.blockNumber = 19_500_000n;
 
-const err = number(frame);
+const err = handler_0x43_NUMBER(frame);
 console.log(err); // { type: "StackOverflow" }
 ```
 
@@ -366,12 +357,10 @@ console.log(err); // { type: "StackOverflow" }
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({
-  gasRemaining: 1n,
-  blockContext: { block_number: 19_500_000n }
-});
+const frame = Frame({ gasRemaining: 1n });
+frame.blockNumber = 19_500_000n;
 
-const err = number(frame);
+const err = handler_0x43_NUMBER(frame);
 console.log(err); // { type: "OutOfGas" }
 ```
 

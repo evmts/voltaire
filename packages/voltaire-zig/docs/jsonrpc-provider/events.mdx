@@ -6,7 +6,7 @@ description: Subscribe to provider events using EventEmitter pattern
 EIP-1193 providers emit events for account changes, chain changes, and connection status using the standard EventEmitter pattern.
 
 <Warning>
-This page is TypeScript-oriented. In Zig, there is no built-in eventing provider; prefer polling patterns with `eth_blockNumber`, `eth_getFilterChanges`, or `eth_getLogs` via `std.http.Client` until a Zig provider is available.
+This page is TypeScript-oriented. In Zig, use `WebSocketProvider.subscribe` from the `provider` module for `eth_subscribe` notifications, or `BlockStream.watch` from the `block` module to follow blocks over any transport.
 </Warning>
 
 ## Overview

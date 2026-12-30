@@ -1,8 +1,10 @@
 /**
  * Convert Address to Uint8Array
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param {import('./AddressType.js').AddressType} address - Address to convert
- * @returns {Uint8Array} Underlying Uint8Array
+ * @returns {Uint8Array} New Uint8Array with a copy of the address bytes
+ * @throws {never}
  *
  * @example
  * ```typescript

@@ -3,9 +3,9 @@ title: "BLOCKHASH (0x40)"
 description: "Get the hash of one of the 256 most recent complete blocks"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -31,7 +31,7 @@ hash (or 0 if unavailable)
 **Gas Cost:** 20 (GasExtStep)
 
 **Behavior:**
-- Returns block hash if `current_block - 256 < block_number < current_block`
+- Returns block hash if `current_block - 256 <= block_number < current_block`
 - Returns `0x0000...0000` if block is too old (> 256 blocks ago)
 - Returns `0x0000...0000` if block_number >= current_block
 - Returns `0x0000...0000` if block hash not available in context
@@ -69,65 +69,47 @@ block_hashes[-(current_block - block_number)]
 ### Recent Block Hash
 
 ```typescript
-import { blockhash } from '@tevm/voltaire/evm/block';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { handler_0x40_BLOCKHASH } from '@tevm/voltaire/evm/block';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // Query hash of block 17,999,999 (current: 18,000,000)
-const frame = createFrame({
-  stack: [17_999_999n],
-  blockContext: {
-    block_number: 18_000_000n,
-    block_hashes: [
-      Bytes32().fill(0xaa), // block 17,999,999
-      // ... more hashes
-    ]
-  }
-});
+const hash = 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaan;
+const frame = Frame({ stack: [17_999_999n] });
+frame.blockNumber = 18_000_000n;
+frame.blockHashes = new Map([[17_999_999n, hash]]);
 
-const err = blockhash(frame);
-console.log(frame.stack); // [hash as u256]
-console.log(frame.gasRemaining); // Original - 20
+const err = handler_0x40_BLOCKHASH(frame);
+console.log(frame.stack); // [hash]
+console.log(frame.gasRemaining); // 999980n (20 gas)
 ```
 
 ### Block Too Old
 
 ```typescript
 // Query block from 300 blocks ago (outside 256 window)
-const frame = createFrame({
-  stack: [17_999_700n],
-  blockContext: {
-    block_number: 18_000_000n,
-    block_hashes: [/* recent 256 hashes */]
-  }
-});
+const frame = Frame({ stack: [17_999_700n] });
+frame.blockNumber = 18_000_000n;
+frame.blockHashes = new Map([[17_999_700n, 0xaan]]);
 
-const err = blockhash(frame);
-console.log(frame.stack); // [0n] - Too old
+const err = handler_0x40_BLOCKHASH(frame);
+console.log(frame.stack); // [0n] - Too old, even though the map has it
 ```
 
 ### Current or Future Block
 
 ```typescript
 // Query current block (not yet complete)
-const frame = createFrame({
-  stack: [18_000_000n],
-  blockContext: {
-    block_number: 18_000_000n,
-    block_hashes: [/* hashes */]
-  }
-});
+const frame = Frame({ stack: [18_000_000n] });
+frame.blockNumber = 18_000_000n;
+frame.blockHashes = new Map([[18_000_000n, 0xaan]]);
 
-const err = blockhash(frame);
+handler_0x40_BLOCKHASH(frame);
 console.log(frame.stack); // [0n] - Current block unavailable
 
 // Query future block
-const frame2 = createFrame({
-  stack: [18_000_001n],
-  blockContext: { block_number: 18_000_000n }
-});
-
-blockhash(frame2);
-console.log(frame2.stack); // [0n] - Future block
+frame.stack = [18_000_001n];
+handler_0x40_BLOCKHASH(frame);
+console.log(frame.stack); // [0n] - Future block
 ```
 
 ### Full 256-Block Range
@@ -135,24 +117,22 @@ console.log(frame2.stack); // [0n] - Future block
 ```typescript
 // Iterate through valid range
 const currentBlock = 18_000_000n;
-
-for (let i = 1; i <= 256; i++) {
-  const queryBlock = currentBlock - BigInt(i);
-  const frame = createFrame({
-    stack: [queryBlock],
-    blockContext: {
-      block_number: currentBlock,
-      block_hashes: blockHashesArray
-    }
-  });
-
-  blockhash(frame);
-  const hash = frame.stack[0];
-
-  if (hash !== 0n) {
-    console.log(`Block ${queryBlock}: ${hash.toString(16)}`);
-  }
+const blockHashes = new Map();
+for (let age = 1n; age <= 300n; age++) {
+  blockHashes.set(currentBlock - age, age); // Stand-in hashes
 }
+
+let available = 0;
+for (let age = 0n; age <= 300n; age++) {
+  const frame = Frame({ stack: [currentBlock - age] });
+  frame.blockNumber = currentBlock;
+  frame.blockHashes = blockHashes;
+
+  handler_0x40_BLOCKHASH(frame);
+  if (frame.stack[0] !== 0n) available++;
+}
+
+console.log(available); // 256
 ```
 
 ## Gas Cost
@@ -351,48 +331,32 @@ bytes32 previousHash = blockhash(block.number - 1);
 /**
  * BLOCKHASH opcode (0x40) - Get hash of recent block
  */
-export function blockhash(frame: FrameType): EvmError | null {
-  // Consume gas (GasExtStep = 20)
-  frame.gasRemaining -= 20n;
-  if (frame.gasRemaining < 0n) {
-    frame.gasRemaining = 0n;
-    return { type: "OutOfGas" };
+export function handler_0x40_BLOCKHASH(frame: FrameType): EvmError | null {
+  const gasErr = consumeGas(frame, ExtStep);
+  if (gasErr) return gasErr;
+
+  const { value: blockNumber, error: popErr } = popStack(frame);
+  if (popErr) return popErr;
+
+  // Per Python reference:
+  // Return 0 if:
+  // 1. Requested block >= current block
+  // 2. Requested block is more than 256 blocks old
+  let hashValue = 0n;
+
+  const currentBlock = frame.blockNumber ?? 0n;
+  const blockHashes = frame.blockHashes;
+
+  if (
+    blockHashes &&
+    blockNumber < currentBlock &&
+    blockNumber >= currentBlock - 256n
+  ) {
+    hashValue = blockHashes.get(blockNumber) ?? 0n;
   }
 
-  // Pop block number
-  if (frame.stack.length < 1) return { type: "StackUnderflow" };
-  const blockNumber = frame.stack.pop();
-
-  const currentBlock = frame.evm.blockContext.block_number;
-
-  // Check if block is in valid range
-  if (blockNumber >= currentBlock || currentBlock - blockNumber > 256n) {
-    // Out of range - return zero
-    if (frame.stack.length >= 1024) return { type: "StackOverflow" };
-    frame.stack.push(0n);
-  } else {
-    // In range - get hash
-    const index = Number(currentBlock - blockNumber);
-    const blockHashes = frame.evm.blockContext.block_hashes;
-
-    if (index > 0 && index <= blockHashes.length) {
-      const actualIndex = blockHashes.length - index;
-      const blockHash = blockHashes[actualIndex];
-
-      // Convert 32-byte hash to u256
-      let hashValue = 0n;
-      for (const byte of blockHash) {
-        hashValue = (hashValue << 8n) | BigInt(byte);
-      }
-
-      if (frame.stack.length >= 1024) return { type: "StackOverflow" };
-      frame.stack.push(hashValue);
-    } else {
-      // Hash not available - return zero
-      if (frame.stack.length >= 1024) return { type: "StackOverflow" };
-      frame.stack.push(0n);
-    }
-  }
+  const pushErr = pushStack(frame, hashValue);
+  if (pushErr) return pushErr;
 
   frame.pc += 1;
   return null;
@@ -407,28 +371,23 @@ export function blockhash(frame: FrameType): EvmError | null {
 
 ```typescript
 // Block exactly at boundary (oldest available)
-const frame = createFrame({
-  stack: [currentBlock - 256n],
-  blockContext: {
-    block_number: currentBlock,
-    block_hashes: hashes256
-  }
-});
+const frame = Frame({ stack: [18_000_000n - 256n] });
+frame.blockNumber = 18_000_000n;
+frame.blockHashes = new Map([[18_000_000n - 256n, 0xaan]]);
 
-blockhash(frame);
-// Returns hash if available in array
+handler_0x40_BLOCKHASH(frame);
+console.log(frame.stack); // [0xaan]
 ```
 
 ### 257 Blocks Ago
 
 ```typescript
 // One block past the boundary
-const frame = createFrame({
-  stack: [currentBlock - 257n],
-  blockContext: { block_number: currentBlock }
-});
+const frame = Frame({ stack: [18_000_000n - 257n] });
+frame.blockNumber = 18_000_000n;
+frame.blockHashes = new Map([[18_000_000n - 257n, 0xaan]]);
 
-blockhash(frame);
+handler_0x40_BLOCKHASH(frame);
 console.log(frame.stack); // [0n] - Too old
 ```
 
@@ -436,12 +395,11 @@ console.log(frame.stack); // [0n] - Too old
 
 ```typescript
 // Query block 0 from block 1000
-const frame = createFrame({
-  stack: [0n],
-  blockContext: { block_number: 1000n }
-});
+const frame = Frame({ stack: [0n] });
+frame.blockNumber = 1000n;
+frame.blockHashes = new Map([[0n, 0xaan]]);
 
-blockhash(frame);
+handler_0x40_BLOCKHASH(frame);
 console.log(frame.stack); // [0n] - Too old (> 256 blocks)
 ```
 
@@ -449,16 +407,11 @@ console.log(frame.stack); // [0n] - Too old (> 256 blocks)
 
 ```typescript
 // No hashes available in context
-const frame = createFrame({
-  stack: [currentBlock - 10n],
-  blockContext: {
-    block_number: currentBlock,
-    block_hashes: []
-  }
-});
+const frame = Frame({ stack: [17_999_990n] });
+frame.blockNumber = 18_000_000n;
 
-blockhash(frame);
-console.log(frame.stack); // [0n] - No hashes available
+handler_0x40_BLOCKHASH(frame);
+console.log(frame.stack); // [0n] - The caller did not set blockHashes
 ```
 
 ## Benchmarks

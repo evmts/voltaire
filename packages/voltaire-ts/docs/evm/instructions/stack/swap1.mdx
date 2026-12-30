@@ -3,9 +3,9 @@ title: "SWAP1 (0x90)"
 description: "Swap top with 2nd stack item"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -31,18 +31,17 @@ SWAP1 exchanges the top stack item with the 2nd item from the top. Only these tw
 **Operation:**
 ```
 temp = stack[top]
-stack[top] = stack[top - 2]
-stack[top - 2] = temp
+stack[top] = stack[top - 1]
+stack[top - 1] = temp
 ```
 
 ## Behavior
 
-SWAP1 exchanges positions of the top item and the item at position 2 from top. Requires stack depth ≥ 2.
+SWAP1 exchanges positions of the top item and the 2nd item from the top. Requires stack depth ≥ 2.
 
 Key characteristics:
 - Requires stack depth ≥ 2
 - Only two items change positions
-- Middle items  unchanged
 - StackUnderflow if depth < 2
 - Stack depth unchanged
 
@@ -52,10 +51,10 @@ Key characteristics:
 
 ```typescript
 import { handler_0x90_SWAP1 } from '@tevm/voltaire/evm/stack/handlers';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // Swap top with 2nd item
-const frame = createFrame({
+const frame = Frame({
   stack: [200n, 100n],
   gasRemaining: 1000n
 });
@@ -210,7 +209,7 @@ export function handler_0x90_SWAP1(frame: FrameType): EvmError | null {
 
 ```typescript
 // Insufficient stack depth
-const frame = createFrame({
+const frame = Frame({
   stack: [100n]  // Only 1 items, need 2
 });
 
@@ -222,7 +221,7 @@ console.log(err); // { type: "StackUnderflow" }
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({
+const frame = Frame({
   stack: [100n, 100n],
   gasRemaining: 2n  // Need 3
 });
@@ -235,12 +234,12 @@ console.log(err); // { type: "OutOfGas" }
 
 ```typescript
 // Swap same values
-const frame = createFrame({
+const frame = Frame({
   stack: new Array(2).fill(42n)
 });
 
 handler_0x90_SWAP1(frame);
-console.log(frame.stack); // All still 42n
+console.log(frame.stack.every((item) => item === 42n)); // true
 ```
 
 ### Maximum Values
@@ -248,8 +247,8 @@ console.log(frame.stack); // All still 42n
 ```typescript
 // Swap with max uint256
 const MAX = (1n << 256n) - 1n;
-const frame = createFrame({
-  stack: [0n, MAX, 1n]
+const frame = Frame({
+  stack: [MAX, 1n]
 });
 
 handler_0x90_SWAP1(frame);

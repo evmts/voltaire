@@ -9,10 +9,11 @@ import { fromCompact } from "./fromCompact.js";
  * - 64 bytes: ECDSA r+s (with optional EIP-2098 yParity in bit 255) or Ed25519 signature
  * - 65 bytes: ECDSA r+s+v (secp256k1 only)
  *
+ * @see https://voltaire.tevm.sh/primitives/signature for Signature documentation
  * @param {Uint8Array} bytes - Signature bytes
  * @param {import('./SignatureType.js').SignatureAlgorithm | number} [algorithmOrV='secp256k1'] - Algorithm or explicit v value
  * @returns {import('./SignatureType.js').SignatureType} Signature
- * @throws {InvalidSignatureLengthError} If bytes length is invalid
+ * @throws {InvalidSignatureLengthError} If bytes is not a Uint8Array, its length is invalid for the algorithm, or the algorithm is unknown
  *
  * @example
  * ```typescript

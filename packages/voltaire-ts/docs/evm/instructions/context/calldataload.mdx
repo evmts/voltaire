@@ -3,9 +3,9 @@ title: "CALLDATALOAD (0x35)"
 description: "Load 32 bytes from call data at specified offset"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -51,7 +51,7 @@ Key characteristics:
 
 ```typescript
 import { calldataload } from '@tevm/voltaire/evm/context';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // Load from calldata
 const calldata = new Uint8Array([
@@ -59,14 +59,14 @@ const calldata = new Uint8Array([
   ...new Array(28).fill(0xAB) // Next 28 bytes
 ]);
 
-const frame = createFrame({
+const frame = Frame({
   calldata,
   stack: [0n] // offset = 0
 });
 
 const err = calldataload(frame);
 
-// Result: 0x12345678AB...AB (32 bytes)
+console.log(frame.stack[0].toString(16)); // '12345678' + 'ab'.repeat(28)
 ```
 
 ### Function Arguments
@@ -98,14 +98,14 @@ contract Example {
 // Calldata shorter than 32 bytes
 const shortCalldata = new Uint8Array([0xFF, 0xEE]);
 
-const frame = createFrame({
+const frame = Frame({
   calldata: shortCalldata,
   stack: [0n]
 });
 
 calldataload(frame);
 
-// Result: 0xFFEE000000000000000000000000000000000000000000000000000000000000
+console.log(frame.stack[0]); // 0xFFEE000000000000000000000000000000000000000000000000000000000000n
 ```
 
 ## Gas Cost
@@ -253,21 +253,23 @@ export function calldataload(frame: FrameType): EvmError | null {
   if (offsetResult.error) return offsetResult.error;
   const offset = offsetResult.value;
 
-  if (offset > 0xffffffffn) {
+  if (offset > 0xffffffff) {
     // Offset beyond reasonable range, return zero
     const pushErr = pushStack(frame, 0n);
     if (pushErr) return pushErr;
   } else {
     const off = Number(offset);
     let result = 0n;
-
-    // Load 32 bytes (zero-padded if out of bounds)
     for (let i = 0; i < 32; i++) {
-      const idx = off + i;
-      const byte = idx < frame.calldata.length ? frame.calldata[idx] : 0;
+      const addResult = addU32(off, i);
+      if (addResult.error) return addResult.error;
+      const idx = addResult.value;
+      const byte =
+        idx < frame.calldata.length
+          ? frame.calldata[idx]
+          : 0;
       result = (result << 8n) | BigInt(byte);
     }
-
     const pushErr = pushStack(frame, result);
     if (pushErr) return pushErr;
   }
@@ -285,7 +287,7 @@ export function calldataload(frame: FrameType): EvmError | null {
 ### Offset Beyond Calldata
 
 ```typescript
-const frame = createFrame({
+const frame = Frame({
   calldata: new Uint8Array([0xFF]),
   stack: [100n] // Offset beyond calldata
 });
@@ -298,20 +300,20 @@ console.log(frame.stack[0]); // 0n (all zeros)
 
 ```typescript
 // 4 bytes calldata, offset = 1
-const frame = createFrame({
+const frame = Frame({
   calldata: new Uint8Array([0xAA, 0xBB, 0xCC, 0xDD]),
   stack: [1n]
 });
 
 calldataload(frame);
-// Result: 0xBBCCDD00...00 (3 bytes data, 29 bytes padding)
+console.log(frame.stack[0]); // 0xBBCCDDn << 232n (3 bytes data, 29 bytes padding)
 ```
 
 ### Zero Offset Empty Calldata
 
 ```typescript
-const frame = createFrame({
-  calldata: Bytes(),
+const frame = Frame({
+  calldata: new Uint8Array(0),
   stack: [0n]
 });
 
@@ -322,7 +324,7 @@ console.log(frame.stack[0]); // 0n
 ### Maximum Offset
 
 ```typescript
-const frame = createFrame({
+const frame = Frame({
   calldata: new Uint8Array(100),
   stack: [(1n << 256n) - 1n] // Max u256
 });

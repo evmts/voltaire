@@ -3,16 +3,16 @@ title: "EXTCODEHASH (0x3f)"
 description: "Get keccak256 hash of external account's code"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
 **Opcode:** `0x3f`
 **Introduced:** Constantinople (EIP-1052)
 
-EXTCODEHASH returns the keccak256 hash of an account's bytecode, or 0 for empty accounts.
+EXTCODEHASH returns the keccak256 hash of an account's bytecode, or 0 if the account does not exist.
 
 ## Specification
 
@@ -33,10 +33,7 @@ hash (bytes32 as uint256)
 
 ## Behavior
 
-Returns keccak256(account.code) for contracts, or 0 for:
-- EOAs (externally owned accounts)
-- Non-existent accounts
-- Empty code (code.length == 0)
+Returns keccak256(account.code). It returns 0 only for an account with no code, no balance and a zero nonce (EIP-161 "empty"), which counts as non-existent. An existing account without code, such as a funded externally owned account, returns the hash of empty bytes: `0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470`.
 
 More efficient than EXTCODESIZE + EXTCODECOPY + KECCAK256 for code verification.
 
@@ -46,13 +43,21 @@ More efficient than EXTCODESIZE + EXTCODECOPY + KECCAK256 for code verification.
 
 ```typescript
 import { extcodehash } from '@tevm/voltaire/evm/context';
+import { Frame } from '@tevm/voltaire/evm/Frame';
+import { Keccak256 } from '@tevm/voltaire/Keccak256';
 
-const contractAddr = Address('0x...');
-const frame = createFrame({ stack: [BigInt(contractAddr)] });
+const code = new Uint8Array([0x60, 0x00]); // PUSH1 0
+const host = {
+  getCode: (address) => code,
+  getBalance: (address) => 0n,
+  getNonce: (address) => 1n,
+};
 
+const frame = Frame({ stack: [0x742d35Cc6634C0532925a3b844Bc9e7595f251e3n] });
 const err = extcodehash(frame, host);
 
-console.log(frame.stack[0]); // keccak256(code) as u256
+const hash = Keccak256.hash(code);
+console.log(frame.stack[0] === BigInt(`0x${Buffer.from(hash).toString('hex')}`)); // true
 ```
 
 ### Implementation Verification
@@ -196,7 +201,7 @@ contract UpgradeableProxy {
 
 ## Security
 
-### Empty Account Returns 0
+### Accounts Without Code
 
 ```solidity
 function checkAccount(address account) public view returns (bool) {
@@ -205,16 +210,15 @@ function checkAccount(address account) public view returns (bool) {
         hash := extcodehash(account)
     }
 
-    if (hash == 0) {
-        // Could be EOA, non-existent, or empty code
-        // Need additional checks to distinguish
-    }
+    // 0: the account does not exist
+    // keccak256(""): the account exists but has no code
+    return hash != 0 && hash != keccak256("");
 }
 ```
 
 ### Constructor Bypass
 
-Like EXTCODESIZE, returns 0 during contract construction:
+A contract under construction has a nonce of 1 but no code yet, so EXTCODEHASH returns the hash of empty bytes:
 
 ```solidity
 contract Detector {
@@ -223,13 +227,13 @@ contract Detector {
         assembly {
             hash := extcodehash(caller())
         }
-        return hash; // 0 if called from constructor
+        return hash; // keccak256("") if called from a constructor
     }
 }
 
 contract Attacker {
     constructor(Detector d) {
-        d.check(); // Returns 0!
+        d.check(); // Returns keccak256("")
     }
 }
 ```
@@ -275,34 +279,39 @@ import { Keccak256 } from "../../crypto/Keccak256/Keccak256.js";
  * Stack: [address] => [hash]
  * Gas: 700 (Istanbul+) / 2600/100 (Berlin+ cold/warm)
  */
-export function extcodehash(
-  frame: FrameType,
-  host: BrandedHost
-): EvmError | null {
+export function extcodehash(frame: FrameType, host: BrandedHost): EvmError | null {
+  // EIP-1052: EXTCODEHASH requires Constantinople hardfork or later
+  if (!supportsConstantinople(frame)) {
+    return { type: "InvalidOpcode" };
+  }
+
   const addrResult = popStack(frame);
   if (addrResult.error) return addrResult.error;
+  const addrU256 = addrResult.value;
 
-  const addr = fromNumber(addrResult.value);
+  const addr = fromNumber(addrU256);
 
-  const gasErr = consumeGas(frame, 700n); // Simplified
+  // Calculate hardfork-aware gas cost with warm/cold tracking
+  const gasCost = gasCostAccessAddress(frame, addr, 400n);
+  const gasErr = consumeGas(frame, gasCost);
   if (gasErr) return gasErr;
+  markAddressWarm(frame, addr);
 
+  // Get the code from the external address
   const code = host.getCode(addr);
+  const hasBalance = host.getBalance(addr) !== 0n;
+  const hasNonce = host.getNonce(addr) !== 0n;
+  const exists = hasBalance || hasNonce || code.length !== 0;
 
-  if (code.length === 0) {
-    // Empty account returns 0
+  if (!exists) {
     const pushErr = pushStack(frame, 0n);
     if (pushErr) return pushErr;
   } else {
-    // Compute keccak256 hash
     const hash = Keccak256.hash(code);
-
-    // Convert hash to u256 (big-endian)
     let hashU256 = 0n;
     for (let i = 0; i < hash.length; i++) {
       hashU256 = (hashU256 << 8n) | BigInt(hash[i]);
     }
-
     const pushErr = pushStack(frame, hashU256);
     if (pushErr) return pushErr;
   }
@@ -320,22 +329,29 @@ export function extcodehash(
 ### EOA Hash
 
 ```typescript
-// EOA has no code
-const eoaAddr = Address('0xUserEOA...');
-const frame = createFrame({ stack: [BigInt(eoaAddr)] });
+// An existing account without code, such as a funded EOA, returns the hash of
+// empty bytes
+const frame = Frame({ stack: [0x1234n] });
+extcodehash(frame, {
+  getCode: () => new Uint8Array(0),
+  getBalance: () => 1n,
+  getNonce: () => 0n,
+});
 
-extcodehash(frame, host);
-console.log(frame.stack[0]); // 0n
+console.log(frame.stack[0]); // 0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470n
 ```
 
 ### Non-Existent Account
 
 ```typescript
-// Random address
-const randomAddr = Address('0x9999999999999999999999999999999999999999');
-const frame = createFrame({ stack: [BigInt(randomAddr)] });
+// An account with no code, no balance and a zero nonce does not exist
+const frame = Frame({ stack: [0x9999n] });
+extcodehash(frame, {
+  getCode: () => new Uint8Array(0),
+  getBalance: () => 0n,
+  getNonce: () => 0n,
+});
 
-extcodehash(frame, host);
 console.log(frame.stack[0]); // 0n
 ```
 
@@ -344,9 +360,15 @@ console.log(frame.stack[0]); // 0n
 Some contracts may have zero-length code (rare):
 
 ```typescript
-const emptyCodeAddr = Address('0x...');
-extcodehash(frame, { getCode: () => new Uint8Array(0) });
-console.log(frame.stack[0]); // 0n
+// A contract that deployed empty code has nonce 1, so it exists
+const frame = Frame({ stack: [0x5678n] });
+extcodehash(frame, {
+  getCode: () => new Uint8Array(0),
+  getBalance: () => 0n,
+  getNonce: () => 1n,
+});
+
+console.log(frame.stack[0]); // 0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470n
 ```
 
 ## References

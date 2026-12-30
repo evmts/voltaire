@@ -3,9 +3,9 @@ title: "CALLDATASIZE (0x36)"
 description: "Get size of call data in bytes"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -49,10 +49,10 @@ Key characteristics:
 
 ```typescript
 import { calldatasize } from '@tevm/voltaire/evm/context';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 const calldata = new Uint8Array(68); // selector + 2 uint256
-const frame = createFrame({ calldata, stack: [] });
+const frame = Frame({ calldata, stack: [] });
 
 const err = calldatasize(frame);
 

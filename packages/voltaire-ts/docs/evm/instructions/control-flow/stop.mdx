@@ -3,16 +3,16 @@ title: "STOP (0x00)"
 description: "Halt execution successfully with no output data"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
 **Opcode:** `0x00`
 **Introduced:** Frontier (EVM genesis)
 
-STOP halts execution successfully without returning any output data. All state changes are preserved, remaining gas is consumed, and execution terminates with a success status.
+STOP halts execution successfully without returning any output data. All state changes are preserved, the unused gas goes back to the caller, and execution terminates with a success status.
 
 This is the simplest termination opcode - equivalent to falling off the end of bytecode or explicitly signaling completion without a return value.
 
@@ -37,7 +37,7 @@ STOP immediately terminates execution:
 1. Sets execution state to stopped
 2. Preserves all state changes (storage, logs, balance transfers)
 3. Returns no output data (empty return buffer)
-4. Remaining gas is NOT refunded (consumed by transaction)
+4. Returns the unused gas to the caller
 5. Control returns to caller with success status
 
 **Key Characteristics:**
@@ -51,11 +51,11 @@ STOP immediately terminates execution:
 ### Basic Stop
 
 ```typescript
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 import { handler_0x00_STOP } from '@tevm/voltaire/evm/control';
 
 // Stop execution
-const frame = createFrame({
+const frame = Frame({
   stack: [42n, 123n],  // Stack unchanged
   gasRemaining: 1000n
 });
@@ -64,7 +64,7 @@ const err = handler_0x00_STOP(frame);
 
 console.log(err);              // null (success)
 console.log(frame.stopped);    // true
-console.log(frame.output);     // undefined (no output)
+console.log(frame.output);     // new Uint8Array(0) (no output)
 console.log(frame.stack);      // [42n, 123n] (unchanged)
 console.log(frame.gasRemaining); // 1000n (no gas consumed)
 ```
@@ -127,28 +127,27 @@ assembly {
 
 **Cost:** 0 gas
 
-STOP is technically free because execution halts immediately. However, the transaction still consumes:
+STOP is technically free because execution halts immediately. The transaction still pays for:
 - Base transaction gas (21000)
 - Gas for executed opcodes before STOP
-- Remaining gas is NOT refunded
+
+Unused gas goes back to the caller, and at the end of the transaction to the sender.
 
 **Gas Consumption Example:**
 ```typescript
-const frame = createFrame({ gasRemaining: 5000n });
+const frame = Frame({ gasRemaining: 5000n });
 
-// Execute some operations (consume gas)
-frame.gasRemaining -= 100n;  // Some operation cost
-
-// STOP - remaining gas is lost
 handler_0x00_STOP(frame);
 
-// frame.gasRemaining = 4900n (not refunded to transaction)
+// The caller gets the unused gas back
+console.log(frame.gasRemaining); // 5000n
 ```
 
 **Comparison:**
 - STOP: 0 gas (halts execution)
 - RETURN: Memory expansion cost
-- REVERT: Memory expansion cost + refunds remaining gas
+- REVERT: Memory expansion cost
+- INVALID: All remaining gas
 
 ## Edge Cases
 
@@ -156,34 +155,22 @@ handler_0x00_STOP(frame);
 
 ```typescript
 // STOP works with empty stack (no stack interaction)
-const frame = createFrame({ stack: [] });
+const frame = Frame({ stack: [] });
 const err = handler_0x00_STOP(frame);
 
 console.log(err);           // null (success)
 console.log(frame.stopped); // true
 ```
 
-### Already Stopped
-
-```typescript
-// STOP on already-stopped frame (no-op in practice)
-const frame = createFrame({ stopped: true });
-const err = handler_0x00_STOP(frame);
-
-console.log(frame.stopped); // true
-// In real EVM, execution wouldn't reach this point
-```
-
 ### With Output Buffer
 
 ```typescript
-// STOP ignores any existing output
-const frame = createFrame({ output: new Uint8Array([1, 2, 3]) });
+// STOP does not write the output of its frame, even when memory holds data
+const frame = Frame();
+frame.memory.set(0, 0xff);
 handler_0x00_STOP(frame);
 
-// Output unchanged but ignored by caller
-console.log(frame.output); // Uint8Array([1, 2, 3])
-// Caller receives empty return data
+console.log(frame.output); // new Uint8Array(0)
 ```
 
 ## Common Usage
@@ -354,27 +341,6 @@ function safeUpdate(uint256 value) external {
     balance = value;  // State changed after all checks
 }
 ```
-
-### Gas Griefing
-
-STOP doesn't refund remaining gas - can be used in gas griefing:
-
-```solidity
-// VULNERABLE: Gas griefing attack
-function griefGas() external {
-    // Caller provides lots of gas
-    // Execute minimal code
-    assembly {
-        stop()  // Remaining gas consumed, not refunded
-    }
-    // Caller loses unused gas
-}
-```
-
-**Not a vulnerability in practice:**
-- Gas stipend for external calls (2300) prevents this
-- Caller controls gas limit
-- Only affects caller, not contract state
 
 ### STOP vs RETURN
 

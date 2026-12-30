@@ -9,7 +9,7 @@
  * - Performance numbers from index.mdx: commitment ~50ms, proof ~50ms, verify ~2ms
  */
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { hasNativeKzg } from "./test-utils.js";
 
 describe.skipIf(!hasNativeKzg)("docs/crypto/kzg/performance.mdx - Performance", async () => {
@@ -20,9 +20,12 @@ describe.skipIf(!hasNativeKzg)("docs/crypto/kzg/performance.mdx - Performance", 
 		BYTES_PER_PROOF,
 	} = await import("../../../src/crypto/KZG/index.js");
 
-	beforeAll(() => {
-		KZG.loadTrustedSetup();
-	});
+	beforeEach(() => {
+		// A test may release the shared setup. Restore it before the next case.
+		if (!KZG.isInitialized()) {
+			KZG.loadTrustedSetup();
+		}
+	}, 60000);
 
 	afterAll(() => {
 		// Ensure setup is initialized for other tests
@@ -111,8 +114,9 @@ describe.skipIf(!hasNativeKzg)("docs/crypto/kzg/performance.mdx - Performance", 
 			const { proof, y } = KZG.Proof(blob, z);
 
 			const start = performance.now();
-			KZG.verifyKzgProof(commitment, z, y, proof);
+			const valid = KZG.verifyKzgProof(commitment, z, y, proof);
 			const duration = performance.now() - start;
+			expect(valid).toBe(true);
 
 			// Verification should be fast (generous margin for CI environments)
 			expect(duration).toBeLessThan(2000);
@@ -124,8 +128,9 @@ describe.skipIf(!hasNativeKzg)("docs/crypto/kzg/performance.mdx - Performance", 
 			const proof = KZG.computeBlobKzgProof(blob, commitment);
 
 			const start = performance.now();
-			KZG.verifyBlobKzgProof(blob, commitment, proof);
+			const valid = KZG.verifyBlobKzgProof(blob, commitment, proof);
 			const duration = performance.now() - start;
+			expect(valid).toBe(true);
 
 			// Verification should be fast (generous for CI)
 			expect(duration).toBeLessThan(2000);
@@ -154,14 +159,15 @@ describe.skipIf(!hasNativeKzg)("docs/crypto/kzg/performance.mdx - Performance", 
 			}
 
 			const start = performance.now();
-			KZG.verifyBlobKzgProofBatch(blobs, commitments, proofs);
+			const valid = KZG.verifyBlobKzgProofBatch(blobs, commitments, proofs);
 			const duration = performance.now() - start;
+			expect(valid).toBe(true);
 
 			// Batch verification should be efficient (generous for CI)
 			expect(duration).toBeLessThan(5000);
 		});
 
-		it("should scale linearly with batch size", { timeout: 60000 }, () => {
+		it("verifies batches of one to six blobs within the time budget", { timeout: 60000 }, () => {
 			const batchSizes = [1, 2, 3, 4, 5, 6];
 			const durations: number[] = [];
 
@@ -181,8 +187,9 @@ describe.skipIf(!hasNativeKzg)("docs/crypto/kzg/performance.mdx - Performance", 
 				}
 
 				const start = performance.now();
-				KZG.verifyBlobKzgProofBatch(blobs, commitments, proofs);
+				const valid = KZG.verifyBlobKzgProofBatch(blobs, commitments, proofs);
 				durations.push(performance.now() - start);
+				expect(valid).toBe(true);
 			}
 
 			// All should complete in reasonable time (generous for CI)
@@ -192,23 +199,13 @@ describe.skipIf(!hasNativeKzg)("docs/crypto/kzg/performance.mdx - Performance", 
 		});
 	});
 
-	describe("Memory Efficiency", () => {
-		/**
-		 * Verify operations don't accumulate excessive memory
-		 */
-		it("should handle repeated operations without memory issues", { timeout: 60000 }, () => {
-			const iterations = 10;
-
-			for (let i = 0; i < iterations; i++) {
-				const blob = KZG.generateRandomBlob(i);
-				const commitment = KZG.Commitment(blob);
-				const proof = KZG.computeBlobKzgProof(blob, commitment);
-				KZG.verifyBlobKzgProof(blob, commitment, proof);
-			}
-
-			// If we get here without running out of memory, test passes
-			expect(true).toBe(true);
-		});
+	it("verifies each proof across ten consecutive blobs", { timeout: 60000 }, () => {
+		for (let seed = 0; seed < 10; seed++) {
+			const blob = KZG.generateRandomBlob(seed);
+			const commitment = KZG.Commitment(blob);
+			const proof = KZG.computeBlobKzgProof(blob, commitment);
+			expect(KZG.verifyBlobKzgProof(blob, commitment, proof)).toBe(true);
+		}
 	});
 
 	describe("Trusted Setup Performance", () => {
@@ -244,20 +241,10 @@ describe.skipIf(!hasNativeKzg)("docs/crypto/kzg/performance.mdx - Performance", 
 
 			// Free should be very fast (generous for CI)
 			expect(duration).toBeLessThan(1000);
-			// afterAll will reload
 		});
 	});
 
 	describe("Full Workflow Performance", () => {
-		beforeAll(
-			() => {
-				if (!KZG.isInitialized()) {
-					KZG.loadTrustedSetup();
-				}
-			},
-			{ timeout: 60000 },
-		);
-
 		/**
 		 * End-to-end performance for typical usage
 		 */

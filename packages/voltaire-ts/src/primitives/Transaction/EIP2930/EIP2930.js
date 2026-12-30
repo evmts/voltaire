@@ -44,9 +44,10 @@ export {
  * Factory function for creating EIP-2930 Transaction instances
  *
  * @type {TransactionEIP2930Constructor}
- * @param {Parameters<TransactionEIP2930Constructor>[0]} tx
  */
-export function TransactionEIP2930(tx) {
+export function TransactionEIP2930(
+	/** @type {Parameters<TransactionEIP2930Constructor>[0]} */ tx,
+) {
 	return /** @type {TransactionEIP2930Type} */ ({
 		type: Type.EIP2930,
 		chainId: tx.chainId,

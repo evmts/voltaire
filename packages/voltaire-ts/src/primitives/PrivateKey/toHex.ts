@@ -4,8 +4,10 @@ import type { PrivateKeyType } from "./PrivateKeyType.js";
 /**
  * Convert PrivateKey to hex string
  *
+ * @see https://voltaire.tevm.sh/primitives/private-key for PrivateKey documentation
  * @param this - Private key
  * @returns Hex string
+ * @throws {never}
  *
  * @example
  * ```typescript

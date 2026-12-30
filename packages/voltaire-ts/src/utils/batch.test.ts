@@ -171,7 +171,7 @@ describe("BatchQueue", () => {
 
 	describe("size", () => {
 		it("should return queue size", async () => {
-			const processBatch = vi.fn(async () => []);
+			const processBatch = vi.fn(async (items: number[]) => items);
 
 			const queue = new BatchQueue({
 				maxBatchSize: 10,
@@ -181,11 +181,15 @@ describe("BatchQueue", () => {
 
 			expect(queue.size()).toBe(0);
 
-			queue.add(1);
+			const first = queue.add(1);
 			expect(queue.size()).toBe(1);
 
-			queue.add(2);
+			const second = queue.add(2);
 			expect(queue.size()).toBe(2);
+
+			await queue.flush();
+			expect(await Promise.all([first, second])).toEqual([1, 2]);
+			expect(queue.size()).toBe(0);
 		});
 	});
 

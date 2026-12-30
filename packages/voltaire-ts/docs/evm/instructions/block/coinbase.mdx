@@ -3,9 +3,9 @@ title: "COINBASE (0x41)"
 description: "Get the beneficiary address receiving block rewards and transaction fees"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -48,8 +48,8 @@ As u256: 0x000000000000000000000000742d35cc6634c0532925a3b844bc9e7595f0beb
 ### Basic Usage
 
 ```typescript
-import { coinbase } from '@tevm/voltaire/evm/block';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { handler_0x41_COINBASE } from '@tevm/voltaire/evm/block';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 const minerAddress = new Uint8Array([
   0x74, 0x2d, 0x35, 0xcc, 0x66, 0x34, 0xc0, 0x53,
@@ -57,32 +57,30 @@ const minerAddress = new Uint8Array([
   0x95, 0xf0, 0xbe, 0xb0
 ]);
 
-const frame = createFrame({
-  stack: [],
-  blockContext: {
-    block_coinbase: minerAddress
-  }
-});
+const frame = Frame({ stack: [] });
+frame.coinbase = minerAddress;
 
-const err = coinbase(frame);
-console.log(frame.stack); // [0x742d35cc6634c0532925a3b844bc9e7595f0beb0]
-console.log(frame.gasRemaining); // Original - 2
+const err = handler_0x41_COINBASE(frame);
+console.log(frame.stack); // [0x742d35cc6634c0532925a3b844bc9e7595f0beb0n]
+console.log(frame.gasRemaining); // 999998n (2 gas)
 ```
 
 ### Extract Address from Stack
 
 ```typescript
-// Execute COINBASE
-coinbase(frame);
+// Convert the u256 back to a 20-byte address
+const frame = Frame();
+frame.coinbase = new Uint8Array(20).fill(0xaa);
+
+handler_0x41_COINBASE(frame);
 const coinbaseU256 = frame.stack[0];
 
-// Convert u256 back to address
 const addressBytes = new Uint8Array(20);
 for (let i = 0; i < 20; i++) {
   addressBytes[19 - i] = Number((coinbaseU256 >> BigInt(i * 8)) & 0xFFn);
 }
 
-console.log(addressBytes); // Original 20-byte address
+console.log(addressBytes); // new Uint8Array(20).fill(0xaa)
 ```
 
 ### Compare with Current Address
@@ -90,16 +88,15 @@ console.log(addressBytes); // Original 20-byte address
 ```typescript
 import { address } from '@tevm/voltaire/evm/context';
 
-// Get coinbase
-coinbase(frame);
-const coinbaseAddr = frame.stack[0];
+// Check if the current contract is the coinbase
+const frame = Frame({ address: new Uint8Array(20).fill(0xaa) });
+frame.coinbase = new Uint8Array(20).fill(0xbb);
 
-// Get current contract address
+handler_0x41_COINBASE(frame);
 address(frame);
-const currentAddr = frame.stack[0];
+const [coinbaseAddr, currentAddr] = frame.stack;
 
-// Check if contract is coinbase
-const isCoinbase = coinbaseAddr === currentAddr;
+console.log(coinbaseAddr === currentAddr); // false
 ```
 
 ## Gas Cost
@@ -323,24 +320,22 @@ contract CrossChainSafe {
 /**
  * COINBASE opcode (0x41) - Get block coinbase address
  */
-export function coinbase(frame: FrameType): EvmError | null {
-  // Consume gas (GasQuickStep = 2)
-  frame.gasRemaining -= 2n;
-  if (frame.gasRemaining < 0n) {
-    frame.gasRemaining = 0n;
-    return { type: "OutOfGas" };
-  }
+export function handler_0x41_COINBASE(frame: FrameType): EvmError | null {
+  const gasErr = consumeGas(frame, QuickStep);
+  if (gasErr) return gasErr;
 
-  // Convert 20-byte address to u256
-  const coinbaseAddr = frame.evm.blockContext.block_coinbase;
+  // Convert coinbase address to U256 (20-byte address as big-endian number)
   let coinbaseU256 = 0n;
-  for (let i = 0; i < 20; i++) {
-    coinbaseU256 = (coinbaseU256 << 8n) | BigInt(coinbaseAddr[i]);
+  if (frame.coinbase) {
+    const addr = frame.coinbase;
+    for (let i = 0; i < 20; i++) {
+      coinbaseU256 =
+        (coinbaseU256 << 8n) | BigInt(addr[i]);
+    }
   }
 
-  // Push to stack
-  if (frame.stack.length >= 1024) return { type: "StackOverflow" };
-  frame.stack.push(coinbaseU256);
+  const pushErr = pushStack(frame, coinbaseU256);
+  if (pushErr) return pushErr;
 
   frame.pc += 1;
   return null;
@@ -355,13 +350,10 @@ export function coinbase(frame: FrameType): EvmError | null {
 
 ```typescript
 // Coinbase set to 0x0000...0000
-const frame = createFrame({
-  blockContext: {
-    block_coinbase: new Uint8Array(20) // All zeros
-  }
-});
+const frame = Frame();
+frame.coinbase = new Uint8Array(20); // All zeros
 
-coinbase(frame);
+handler_0x41_COINBASE(frame);
 console.log(frame.stack); // [0n]
 ```
 
@@ -369,26 +361,20 @@ console.log(frame.stack); // [0n]
 
 ```typescript
 // Coinbase = 0xFFFF...FFFF
-const frame = createFrame({
-  blockContext: {
-    block_coinbase: new Uint8Array(20).fill(0xFF)
-  }
-});
+const frame = Frame();
+frame.coinbase = new Uint8Array(20).fill(0xFF);
 
-coinbase(frame);
-console.log(frame.stack); // [0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF]
+handler_0x41_COINBASE(frame);
+console.log(frame.stack); // [0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFn]
 ```
 
 ### Stack Overflow
 
 ```typescript
 // Stack already full (1024 items)
-const frame = createFrame({
-  stack: new Array(1024).fill(0n),
-  blockContext: { block_coinbase: minerAddress }
-});
+const frame = Frame({ stack: new Array(1024).fill(0n) });
 
-const err = coinbase(frame);
+const err = handler_0x41_COINBASE(frame);
 console.log(err); // { type: "StackOverflow" }
 ```
 
@@ -396,12 +382,9 @@ console.log(err); // { type: "StackOverflow" }
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({
-  gasRemaining: 1n,
-  blockContext: { block_coinbase: minerAddress }
-});
+const frame = Frame({ gasRemaining: 1n });
 
-const err = coinbase(frame);
+const err = handler_0x41_COINBASE(frame);
 console.log(err); // { type: "OutOfGas" }
 console.log(frame.gasRemaining); // 0n
 ```

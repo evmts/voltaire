@@ -152,6 +152,69 @@ describe("createJsonRpcServer", () => {
 		]);
 	});
 
+	it("isolates unencodable results and error data by request ID", async () => {
+		const cyclic: Record<string, unknown> = {};
+		cyclic.self = cyclic;
+		const { url } = await startServer({
+			async handle(method) {
+				if (method === "cycle") return cyclic;
+				if (method === "empty") return undefined;
+				if (method === "omitted") return { toJSON: () => undefined };
+				if (method === "lazy") {
+					throw {
+						code: -32000,
+						message: "failure",
+						get data() {
+							throw new Error("cannot read data");
+						},
+					};
+				}
+				if (method === "fail") {
+					throw { code: -32000, message: "failure", data: cyclic };
+				}
+				return "ok";
+			},
+		});
+		const send = async (request: unknown) => {
+			const res = await fetch(url, {
+				method: "POST",
+				body: JSON.stringify(request),
+			});
+			expect(res.status).toBe(200);
+			expect(res.headers.get("content-type")).toContain("application/json");
+			return res.json();
+		};
+		const cycle = { jsonrpc: "2.0", id: "bad", method: "cycle" };
+		const valid = { jsonrpc: "2.0", id: 1, method: "echo" };
+		const error = {
+			code: JsonRpcErrorCode.INTERNAL_ERROR,
+			message: "Internal error",
+		};
+		const failure = { jsonrpc: "2.0", id: "bad", error };
+		const success = { jsonrpc: "2.0", id: 1, result: "ok" };
+
+		expect(await send(cycle)).toEqual(failure);
+		expect(
+			await send([
+				cycle,
+				valid,
+				{ jsonrpc: "2.0", id: 0, method: "fail" },
+				{ jsonrpc: "2.0", id: 2, method: "lazy" },
+				{ jsonrpc: "2.0", id: 3, method: "empty" },
+				{ jsonrpc: "2.0", id: 4, method: "omitted" },
+				{ jsonrpc: "2.0", method: "cycle" },
+			]),
+		).toEqual([
+			failure,
+			success,
+			{ jsonrpc: "2.0", id: 0, error },
+			{ jsonrpc: "2.0", id: 2, error },
+			{ jsonrpc: "2.0", id: 3, error },
+			{ jsonrpc: "2.0", id: 4, error },
+		]);
+		expect(await send(valid)).toEqual(success);
+	});
+
 	it("returns HTTP 413 when payload exceeds maxRequestSize and 405 on GET", async () => {
 		const { url } = await startServer({ handle: async () => "ok" }, 64);
 

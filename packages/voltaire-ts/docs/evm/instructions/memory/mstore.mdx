@@ -3,9 +3,9 @@ title: "MSTORE (0x52)"
 description: "Write 32-byte word to memory at given offset"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -50,13 +50,13 @@ MSTORE pops two values: offset (top of stack) and value (next). It writes the 32
 
 ```typescript
 import { mstore } from '@tevm/voltaire/evm/memory';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
-const frame = createFrame();
+const frame = Frame();
 
 const value = 0x12345678n;
-frame.stack.push(0n);              // offset
 frame.stack.push(value);           // value
+frame.stack.push(0n);              // offset
 
 const err = mstore(frame);
 
@@ -72,11 +72,11 @@ console.log(frame.pc);              // 1 (incremented)
 ### Write All Ones
 
 ```typescript
-const frame = createFrame();
+const frame = Frame();
 
 const allOnes = (1n << 256n) - 1n;  // 0xFFFF...FFFF
-frame.stack.push(0n);              // offset
 frame.stack.push(allOnes);         // value
+frame.stack.push(0n);              // offset
 
 mstore(frame);
 
@@ -89,7 +89,7 @@ for (let i = 0; i < 32; i++) {
 ### Write Zero (Clear Memory)
 
 ```typescript
-const frame = createFrame();
+const frame = Frame();
 
 // Pre-populate memory
 for (let i = 0; i < 32; i++) {
@@ -97,8 +97,8 @@ for (let i = 0; i < 32; i++) {
 }
 
 // Clear with MSTORE 0
-frame.stack.push(0n);   // offset
 frame.stack.push(0n);   // value (zero)
+frame.stack.push(0n);   // offset
 
 mstore(frame);
 
@@ -111,10 +111,10 @@ for (let i = 0; i < 32; i++) {
 ### Write at Non-Aligned Offset
 
 ```typescript
-const frame = createFrame();
+const frame = Frame();
 
-frame.stack.push(16n);                // offset 16 (misaligned)
 frame.stack.push(0x12345678n);        // value
+frame.stack.push(16n);                // offset 16 (misaligned)
 
 mstore(frame);
 
@@ -129,21 +129,21 @@ console.log(frame.memory.get(47));    // 0x78
 ### Sequential Writes
 
 ```typescript
-const frame = createFrame();
+const frame = Frame();
 
 // Write first word
-frame.stack.push(0n);
 frame.stack.push(0x0102030405060708n);
+frame.stack.push(0n);
 mstore(frame);
 
 // Write second word
-frame.stack.push(32n);
 frame.stack.push(0x090a0b0c0d0e0f10n);
+frame.stack.push(32n);
 mstore(frame);
 
-// Check both words written
-console.log(frame.memory.get(7));   // 0x08
-console.log(frame.memory.get(39));  // 0x10
+// Each value ends at the last byte of its word
+console.log(frame.memory.get(31));  // 0x08
+console.log(frame.memory.get(63));  // 0x10
 console.log(frame.memorySize);      // 64
 ```
 
@@ -156,15 +156,16 @@ console.log(frame.memorySize);      // 64
 **Formula:**
 ```
 words_required = ceil((offset + 32) / 32)
-expansion_cost = (words_required)² / 512 + 3 * (words_required - words_old)
+memory_cost(words) = words² / 512 + 3 * words
+expansion_cost = memory_cost(words_required) - memory_cost(words_old)
 total_cost = 3 + expansion_cost
 ```
 
 **Examples:**
 
-- **Writing bytes 0-31:** 1 word, no prior expansion: 3 gas
-- **Writing bytes 1-32:** 2 words (rounds up), 1 word prior: 3 + (4 - 1) = 6 gas
-- **Writing bytes 0-4095:** ~125 words: 3 + (125² / 512 + expansion) ≈ 3 + 30 = 33 gas
+- **Writing bytes 0-31:** 1 word, empty memory: 3 + 3 = 6 gas
+- **Writing bytes 1-32:** 2 words (rounds up), 1 word prior: 3 + (6 - 3) = 6 gas
+- **Writing bytes 4064-4095:** 128 words, empty memory: 3 + (128² / 512 + 3 * 128) = 3 + 416 = 419 gas
 
 Memory cost dominates for large writes.
 
@@ -173,16 +174,16 @@ Memory cost dominates for large writes.
 ### Overwriting Memory
 
 ```typescript
-const frame = createFrame();
+const frame = Frame();
 
 // First write
-frame.stack.push(0n);
 frame.stack.push(0xAAAAAAAAn);
+frame.stack.push(0n);
 mstore(frame);
 
 // Second write (overwrite)
-frame.stack.push(0n);
 frame.stack.push(0xBBBBBBBBn);
+frame.stack.push(0n);
 mstore(frame);
 
 // Second value wins
@@ -192,16 +193,16 @@ console.log(frame.memory.get(31));  // 0xBB
 ### Partial Overlap
 
 ```typescript
-const frame = createFrame();
+const frame = Frame();
 
 // Write at offset 0
+frame.stack.push((1n << 256n) - 1n);  // 32 bytes of 0xFF
 frame.stack.push(0n);
-frame.stack.push(0xFFFFFFFFFFFFFFFFn);
 mstore(frame);
 
 // Write at offset 16 (overlaps previous)
-frame.stack.push(16n);
 frame.stack.push(0x0000000000000000n);
+frame.stack.push(16n);
 mstore(frame);
 
 // Bytes 16-31 cleared, bytes 0-15 unchanged
@@ -212,10 +213,10 @@ console.log(frame.memory.get(16));  // 0x00
 ### Out of Gas
 
 ```typescript
-const frame = createFrame({ gasRemaining: 2n });
+const frame = Frame({ gasRemaining: 2n });
 
-frame.stack.push(0n);
 frame.stack.push(0x42n);
+frame.stack.push(0n);
 
 const err = mstore(frame);
 console.log(err);  // { type: "OutOfGas" }
@@ -224,7 +225,7 @@ console.log(err);  // { type: "OutOfGas" }
 ### Stack Underflow
 
 ```typescript
-const frame = createFrame();
+const frame = Frame();
 
 // Only one value on stack
 frame.stack.push(0n);

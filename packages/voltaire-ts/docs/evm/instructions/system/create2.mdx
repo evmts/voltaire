@@ -3,9 +3,9 @@ title: "CREATE2 (0xf5)"
 description: "Create contract at deterministic address using salt - enables counterfactual deployment"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -73,90 +73,51 @@ CREATE2 performs deterministic contract deployment:
 
 ### Basic CREATE2 Deployment
 
+The handler charges gas and reads the init code. `host.create` computes the address, runs the init code and stores the result. This example uses a stub in its place.
+
 ```typescript
-import { CREATE2 } from '@tevm/voltaire/evm/system';
-import { keccak256 } from '@tevm/voltaire';
-import { Address } from '@tevm/voltaire';
+import { create2 } from '@tevm/voltaire/evm/system';
+import { Frame } from '@tevm/voltaire/evm/Frame';
+import { Host } from '@tevm/voltaire/evm/Host';
 
-// Init code: returns single byte 0x42
-const initCode = Bytecode([
-  0x60, 0x42,        // PUSH1 0x42
-  0x60, 0x00,        // PUSH1 0x00
-  0x52,              // MSTORE
-  0x60, 0x01,        // PUSH1 0x01 (length)
-  0x60, 0x1f,        // PUSH1 0x1f (offset)
-  0xf3               // RETURN
-]);
+// PUSH1 0x42, PUSH1 0, MSTORE, PUSH1 1, PUSH1 31, RETURN: deploys the byte 0x42
+const initCode = [0x60, 0x42, 0x60, 0x00, 0x52, 0x60, 0x01, 0x60, 0x1f, 0xf3];
 
-const frame = createFrame({
-  gasRemaining: 1000000n,
-  address: Address("0x1234..."),
-});
+let params;
+const deployed = new Uint8Array(20).fill(0xdd);
+const host = {
+  ...Host.createMemoryHost(),
+  create: (received) => {
+    params = received;
+    return { success: true, address: deployed, gasUsed: 0n, output: new Uint8Array(0), gasRefund: 0n };
+  },
+};
 
-// Write init code to memory
-for (let i = 0; i < initCode.length; i++) {
-  frame.memory.set(i, initCode[i]);
-}
+const frame = Frame();
+initCode.forEach((byte, offset) => frame.memory.set(offset, byte));
+frame.stack.push(7n, 10n, 0n, 0n); // salt, length, offset, value (top)
 
-// Compute address before deployment
-const salt = 0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdefn;
-const predictedAddress = predictCreate2Address(
-  frame.address,
-  salt,
-  initCode
-);
+console.log(create2(frame, host)); // null
+console.log(frame.stack[0].toString(16)); // 'dd'.repeat(20)
+console.log(params.initCode); // new Uint8Array(initCode)
+console.log(params.salt); // 7n
 
-console.log("Will deploy to:", predictedAddress);
-
-// Stack: [value=0, offset=0, length=9, salt]
-frame.stack.push(salt);          // salt
-frame.stack.push(9n);            // length
-frame.stack.push(0n);            // offset
-frame.stack.push(0n);            // value
-
-const err = CREATE2(frame);
-
-console.log(frame.stack[0]);     // Deployed address (matches prediction!)
+console.log(1_000_000n - frame.gasRemaining); // 32011n (32000 + 2 and 6 per word of init code + 3 for memory)
 ```
 
 ### Address Prediction
 
+The address is the last 20 bytes of `keccak256(0xff ++ sender ++ salt ++ keccak256(initCode))`. This is an example from EIP-1014.
+
 ```typescript
-import { Address, Hash } from '@tevm/voltaire';
-import { keccak256 } from '@tevm/voltaire';
+import { Address } from '@tevm/voltaire/Address';
 
-function predictCreate2Address(
-  creator: Address,
-  salt: bigint,
-  initCode: Uint8Array
-): Address {
-  // 1. Hash init code
-  const initCodeHash = keccak256(initCode);
+const sender = Address('0xdeadbeef00000000000000000000000000000000');
+const salt = new Uint8Array(32);
+const initCode = new Uint8Array([0x00]);
 
-  // 2. Build preimage: 0xff ++ creator ++ salt ++ initCodeHash
-  const preimage = new Uint8Array(1 + 20 + 32 + 32);
-  preimage[0] = 0xff;
-  preimage.set(creator, 1);
-
-  // Convert salt to bytes (big-endian)
-  for (let i = 0; i < 32; i++) {
-    preimage[21 + i] = Number((salt >> BigInt(8 * (31 - i))) & 0xffn);
-  }
-
-  preimage.set(initCodeHash, 53);
-
-  // 3. Hash and extract address
-  const hash = keccak256(preimage);
-  return Address(hash.slice(12));
-}
-
-// Example usage
-const creator = Address("0x742d35Cc6634C0532925a3b844Bc454e4438f44e");
-const salt = 0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdefn;
-const initCode = Bytecode();
-
-const predicted = predictCreate2Address(creator, salt, initCode);
-console.log("Contract will deploy to:", Address.toHex(predicted));
+const address = Address.calculateCreate2Address(sender, salt, initCode);
+console.log(Address.toHex(address)); // '0xb928f69bb1d91cd65274e3c79d8986362984fda3'
 ```
 
 ### Factory Pattern with CREATE2
@@ -335,7 +296,8 @@ This is the primary cost difference vs CREATE.
 Dynamic cost for reading init code from memory:
 ```
 words_needed = ceil((offset + length) / 32)
-expansion_cost = (words_needed)² / 512 + 3 * (words_needed - current_words)
+memory_cost(words) = words² / 512 + 3 * words
+expansion_cost = memory_cost(words_needed) - memory_cost(current_words)
 ```
 
 ### Deployment Cost
@@ -352,37 +314,22 @@ Same as CREATE - 63/64 rule applies.
 ### Example Calculation
 
 ```typescript
-// Deploy with 100-byte init code, returns 50-byte runtime code
-const initCodeLength = 100;
-const runtimeCodeLength = 50;
+// 100 bytes of init code are 4 words
+const host = {
+  ...Host.createMemoryHost(),
+  create: () => ({ success: true, address: new Uint8Array(20), gasUsed: 0n, output: new Uint8Array(0), gasRefund: 0n }),
+};
 
-// Base cost
-const baseCost = 32000;
+const frame = Frame({ gasRemaining: 100_000n });
+frame.stack.push(7n, 100n, 0n, 0n); // salt, length, offset, value (top)
 
-// Init code cost (Shanghai+): 2 gas/word
-const initCodeWords = Math.ceil(initCodeLength / 32);  // 4 words
-const initCodeCost = 2 * initCodeWords;  // 8 gas
+create2(frame, host);
 
-// Keccak256 cost (CREATE2-specific): 6 gas/word
-const keccak256Cost = 6 * initCodeWords;  // 24 gas
-
-// Memory expansion (assume clean memory)
-const memWords = Math.ceil(initCodeLength / 32);  // 4 words
-const memCost = Math.floor(memWords ** 2 / 512) + 3 * memWords;  // 12 gas
-
-// Deployment cost: 200 gas/byte
-const deploymentCost = 200 * runtimeCodeLength;  // 10,000 gas
-
-// Total charged to caller
-const totalCost = baseCost + initCodeCost + keccak256Cost + memCost;  // 32,044 gas
-
-// Gas forwarded to init code (assume 100,000 remaining)
-const remainingAfterCharge = 100000 - totalCost;  // 67,956 gas
-const forwardedGas = remainingAfterCharge - Math.floor(remainingAfterCharge / 64);  // 66,895 gas
-
-// Total consumed
-const totalConsumed = totalCost + forwardedGas + deploymentCost;  // 108,939 gas
+// 32000 + 4 × 2 for init code (Shanghai) + 4 × 6 for hashing + 12 for memory
+console.log(100_000n - frame.gasRemaining); // 32044n
 ```
+
+The init code then gets at most 63/64 of the remaining gas. Storing the runtime code costs 200 gas per byte, and `host.create` must charge it.
 
 ## Common Usage
 
@@ -617,78 +564,30 @@ contract Vulnerable {
  * CREATE2 opcode (0xf5)
  * Create contract at deterministic address
  */
-export function create2(frame: FrameType): EvmError | null {
-  // EIP-214: Cannot be called in static context
+export function create2(frame: FrameType, host: BrandedHost): EvmError | null {
+  if (frame.hardfork && !isAtLeast(frame.hardfork, CONSTANTINOPLE)) {
+    return { type: "InvalidOpcode" };
+  }
   if (frame.isStatic) {
     return { type: "WriteProtection" };
   }
 
-  // Pop 4 arguments
-  const value = popStack(frame);
-  const offset = popStack(frame);
-  const length = popStack(frame);
-  const salt = popStack(frame);
+  const resultValue = popStack(frame);
+  if (resultValue.error) return resultValue.error;
+  const resultOffset = popStack(frame);
+  if (resultOffset.error) return resultOffset.error;
+  const resultLength = popStack(frame);
+  if (resultLength.error) return resultLength.error;
+  const resultSalt = popStack(frame);
+  if (resultSalt.error) return resultSalt.error;
 
-  // Calculate gas cost
-  const words = Math.ceil(Number(length) / 32);
-  let gasCost = 32000n;  // Base
-  gasCost += BigInt(words * 2);   // Init code (EIP-3860)
-  gasCost += BigInt(words * 6);   // Keccak256 for address
-
-  // Memory expansion
-  if (length > 0) {
-    const end = Number(offset) + Number(length);
-    gasCost += memoryExpansionCost(frame, end);
-    updateMemorySize(frame, end);
-  }
-
-  // Charge gas
-  consumeGas(frame, gasCost);
-
-  // Read init code
-  const initCode = readMemory(frame, offset, length);
-
-  // Compute deterministic address
-  const initCodeHash = keccak256(initCode);
-  const preimage = new Uint8Array(1 + 20 + 32 + 32);
-  preimage[0] = 0xff;
-  preimage.set(frame.address, 1);
-  preimage.set(saltToBytes(salt), 21);
-  preimage.set(initCodeHash, 53);
-
-  const addressHash = keccak256(preimage);
-  const address = addressHash.slice(12);
-
-  // Check collision
-  if (accountExists(address)) {
-    pushStack(frame, 0n);  // Failure
-    frame.returnData = new Uint8Array(0);
-    return null;
-  }
-
-  // Calculate forwarded gas (63/64 rule)
-  const afterCharge = frame.gasRemaining;
-  const maxForward = afterCharge - afterCharge / 64n;
-
-  // Execute deployment
-  const result = executeCreate({
-    address: address,
-    initCode: initCode,
-    value: value,
-    gas: maxForward
+  return executeCreate(frame, host, {
+    opName: "CREATE2",
+    value: resultValue.value,
+    offset: resultOffset.value,
+    length: resultLength.value,
+    salt: resultSalt.value,
   });
-
-  // Refund unused gas
-  frame.gasRemaining += result.gasLeft;
-
-  // Set return_data
-  frame.returnData = result.success ? new Uint8Array(0) : result.output;
-
-  // Push address (0 if failed)
-  pushStack(frame, result.success ? addressToBigInt(address) : 0n);
-
-  frame.pc += 1;
-  return null;
 }
 ```
 </Tab>

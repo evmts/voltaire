@@ -8,11 +8,18 @@ import { InvalidAlgorithmError } from "./errors.js";
  *
  * Dispatches to the appropriate crypto implementation based on signature algorithm.
  *
+ * For secp256k1, v must be 27 or 28. A missing v is treated as 27, and any other v returns false.
+ *
+ * @see https://voltaire.tevm.sh/primitives/signature for Signature documentation
  * @param {import('./SignatureType.js').SignatureType} signature - Signature to verify
  * @param {Uint8Array} messageHash - 32-byte message hash that was signed
  * @param {Uint8Array} publicKey - Public key to verify against (64 bytes for ECDSA)
  * @returns {boolean} True if signature is valid, false otherwise
- * @throws {InvalidAlgorithmError} If algorithm is not supported
+ * @throws {InvalidAlgorithmError} If algorithm is not supported (including ed25519)
+ * @throws {InvalidSignatureError} If algorithm is secp256k1 and the public key is not 64 bytes
+ * @throws {InvalidPublicKeyError} If algorithm is p256 and the public key is not 64 bytes
+ * @throws {InvalidLengthError} If the signature is shorter than 64 bytes, or algorithm is secp256k1 and the message hash is not 32 bytes
+ * @throws {InvalidFormatError} If algorithm is secp256k1 and the message hash is not a Uint8Array
  *
  * @example
  * ```typescript

@@ -99,7 +99,7 @@ export function execute(
 - **MODEXP (`0x05`) Osaka rules:** When `hardfork >= Hardfork.OSAKA`, `modexp` rejects `baseLen`, `expLen`, or `modLen` above `1024` bytes (EIP-7823), uses EIP-7883 gas calculation, and consumes all supplied `gasLimit` on exceptional failure. Defaults to `Hardfork.BERLIN` when `modexp(input, gasLimit)` is called directly without `hardfork`.
 - **ECRECOVER (`0x01`) invalid signatures:** Per the Yellow Paper, an unrecoverable or malformed signature succeeds (`success: true`), consumes `3,000` gas, and returns 32 zero bytes rather than failing.
 - **POINT_EVALUATION (`0x0a`):** Automatically calls `KZG.loadTrustedSetup()` if not yet initialized and verifies the KZG proof via `KZG.verifyKzgProof`. Rejects the call unless `versionedHash == 0x01 || sha256(commitment)[1..32]` (EIP-4844 `kzg_to_versioned_hash`).
-- **BLS12-381 (`0x0b`-`0x11`):** All 7 precompiles execute real curve and pairing arithmetic via `@noble/curves/bls12-381.js`, validating curve membership and subgroup membership on deserialization.
+- **BLS12-381 (`0x0b`-`0x11`):** All 7 precompiles execute real curve and pairing arithmetic via `@noble/curves/bls12-381.js`, and check that input points are on the curve. MSM and pairing also check subgroup membership; the add precompiles do not, as EIP-2537 specifies.
 
 ## Related
 

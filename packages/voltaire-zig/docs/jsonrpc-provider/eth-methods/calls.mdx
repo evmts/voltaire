@@ -4,7 +4,7 @@ description: Execute contract calls, estimate gas, and simulate transactions
 ---
 
 <Warning>
-TypeScript-first: In Zig, build the same JSON-RPC payloads with `std.json` and POST with `std.http.Client`. Use `primitives.AbiEncoding` to encode `data` and decode results.
+TypeScript-first: In Zig, use `call` and `estimateGas` on a client from the `provider` module. Use `primitives.AbiEncoding` to encode `data` and decode results.
 </Warning>
 
 
@@ -17,18 +17,14 @@ Execute a read-only contract call without creating a transaction.
 ```zig
 const std = @import("std");
 const primitives = @import("primitives");
+const provider = @import("provider");
 const Abi = primitives.AbiEncoding;
 
-pub fn buildEthCall(allocator: std.mem.Allocator, from: []const u8, to: []const u8, data: []const u8) ![]u8 {
-    var s = std.json.Stringify.init(allocator);
-    defer s.deinit();
-    try s.beginObject();
-    try s.field("jsonrpc", "2.0");
-    try s.field("id", 1);
-    try s.field("method", "eth_call");
-    try s.field("params", .{ .{ .from = from, .to = to, .data = data }, "latest" });
-    try s.endObject();
-    return allocator.dupe(u8, s.buf.*);
+// `node` comes from `HttpProvider.provider()` or `WebSocketProvider.provider()`.
+pub fn balanceOf(gpa: std.mem.Allocator, node: provider.Provider, token: primitives.Address, owner: []const u8) ![]u8 {
+    const calldata = try balanceOfCalldata(gpa, owner);
+    defer gpa.free(calldata);
+    return node.call(gpa, .{ .to = token, .data = calldata }, .latest);
 }
 
 // Example: balanceOf(address)

@@ -4,15 +4,16 @@ import { InvalidLengthError, InvalidRangeError } from "../errors/index.js";
 /**
  * Create PrivateKey from raw bytes
  *
+ * @see https://voltaire.tevm.sh/primitives/private-key for PrivateKey documentation
  * @param {Uint8Array} bytes - Raw bytes (must be 32 bytes)
  * @returns {import('./PrivateKeyType.js').PrivateKeyType} Private key
- * @throws {InvalidLengthError} If bytes is not 32 bytes
+ * @throws {InvalidLengthError} If bytes is not a 32-byte Uint8Array
  * @throws {InvalidRangeError} If private key is out of range [1, n-1]
  *
  * @example
  * ```javascript
  * import * as PrivateKey from './primitives/PrivateKey/index.js';
- * const bytes = new Uint8Array(32);
+ * const bytes = new Uint8Array(32).fill(1); // all zeros is out of range
  * const privateKey = PrivateKey.fromBytes(bytes);
  * ```
  */

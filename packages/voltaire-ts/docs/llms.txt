@@ -85,6 +85,7 @@ Ethereum primitives and cryptography library for TypeScript and Zig. Multi-langu
 
 ### Transaction
 - [Transaction Overview](/primitives/transaction): Transaction encoding, signing, and serialization (EIP-1559, EIP-2930, EIP-4844)
+- [Tempo](/tempo): Tempo transactions, access keys, fee sponsorship and passkey signatures from `@tevm/voltaire/tempo`
 
 ### Uint
 - [Uint Overview](/primitives/uint): Unsigned integer primitives
@@ -161,7 +162,7 @@ Ethereum Name Service: offline normalization and hashing in the `Ens` primitive,
   - [G1 Operations](/crypto/bls12-381/g1-operations): G1 curve operations
   - [G2 Operations](/crypto/bls12-381/g2-operations): G2 curve operations
   - [Pairing](/crypto/bls12-381/pairing): Pairing operations
-  - [Precompiles](/crypto/bls12-381/precompiles): EVM precompile implementations
+  - [Precompiles](/evm/precompiles/bls12-381): EVM precompile implementations
   - [Performance](/crypto/bls12-381/performance): Performance benchmarks
   - [Security](/crypto/bls12-381/security): Security considerations
   - [Test Vectors](/crypto/bls12-381/test-vectors): Standard test vectors
@@ -179,6 +180,8 @@ Ethereum Name Service: offline normalization and hashing in the `Ens` primitive,
 
 - [Ed25519](/crypto/ed25519): EdDSA signature scheme
 - [P256](/crypto/p256): NIST P-256 curve
+- [WebCryptoP256](/crypto/webcrypto-p256): P-256 keys held by the Web Crypto API
+- [WebAuthnP256](/crypto/webauthn-p256): Passkey registration, signing and verification
 - [X25519](/crypto/x25519): Curve25519 key exchange
 
 ### KZG Commitments
@@ -234,15 +237,14 @@ Ethereum Name Service: offline normalization and hashing in the `Ens` primitive,
 - [BN254 Pairing (0x08)](/evm/precompiles/bn254-pairing): BN254 pairing check
 - [Blake2f (0x09)](/evm/precompiles/blake2f): Blake2 compression function
 - [Point Evaluation (0x0a)](/evm/precompiles/point-evaluation): KZG point evaluation (EIP-4844)
+- [BLS12-381 overview](/evm/precompiles/bls12-381): Addresses, gas costs and encodings of the EIP-2537 precompiles
 - [BLS12-381 G1 Add (0x0b)](/evm/precompiles/bls12-g1-add): BLS12-381 G1 addition
-- [BLS12-381 G1 Mul (0x0c)](/evm/precompiles/bls12-g1-mul): BLS12-381 G1 multiplication
-- [BLS12-381 G1 MSM (0x0d)](/evm/precompiles/bls12-g1-msm): BLS12-381 G1 multi-scalar multiplication
-- [BLS12-381 G2 Add (0x0e)](/evm/precompiles/bls12-g2-add): BLS12-381 G2 addition
-- [BLS12-381 G2 Mul (0x0f)](/evm/precompiles/bls12-g2-mul): BLS12-381 G2 multiplication
-- [BLS12-381 G2 MSM (0x10)](/evm/precompiles/bls12-g2-msm): BLS12-381 G2 multi-scalar multiplication
-- [BLS12-381 Pairing (0x11)](/evm/precompiles/bls12-pairing): BLS12-381 pairing check
-- [BLS12-381 Map Fp to G1 (0x12)](/evm/precompiles/bls12-map-fp-to-g1): BLS12-381 map field element to G1
-- [BLS12-381 Map Fp2 to G2 (0x13)](/evm/precompiles/bls12-map-fp2-to-g2): BLS12-381 map field element to G2
+- [BLS12-381 G1 MSM (0x0c)](/evm/precompiles/bls12-g1-msm): BLS12-381 G1 multi-scalar multiplication
+- [BLS12-381 G2 Add (0x0d)](/evm/precompiles/bls12-g2-add): BLS12-381 G2 addition
+- [BLS12-381 G2 MSM (0x0e)](/evm/precompiles/bls12-g2-msm): BLS12-381 G2 multi-scalar multiplication
+- [BLS12-381 Pairing (0x0f)](/evm/precompiles/bls12-pairing): BLS12-381 pairing check
+- [BLS12-381 Map Fp to G1 (0x10)](/evm/precompiles/bls12-map-fp-to-g1): BLS12-381 map field element to G1
+- [BLS12-381 Map Fp2 to G2 (0x11)](/evm/precompiles/bls12-map-fp2-to-g2): BLS12-381 map field element to G2
 - [P256VERIFY (0x100)](/evm/precompiles/p256verify): secp256r1 signature verification (EIP-7951, Osaka)
 
 ## Zig

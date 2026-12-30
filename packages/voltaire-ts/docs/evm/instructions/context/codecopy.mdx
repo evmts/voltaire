@@ -3,9 +3,9 @@ title: "CODECOPY (0x39)"
 description: "Copy executing code to memory"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -35,6 +35,22 @@ length (bytes to copy)
 Copies `length` bytes from executing code at `offset` to memory at `destOffset`. Zero-pads if code bounds exceeded.
 
 ## Examples
+
+### Run the handler
+
+```typescript
+import { codecopy } from '@tevm/voltaire/evm/context';
+import { Frame } from '@tevm/voltaire/evm/Frame';
+
+const frame = Frame({
+  bytecode: new Uint8Array([0x60, 0x2a]), // PUSH1 42
+  stack: [3n, 0n, 0n], // length, code offset, memory offset (top)
+});
+
+console.log(codecopy(frame)); // null
+console.log([0, 1, 2].map((i) => frame.memory.get(i))); // [0x60, 0x2a, 0]
+console.log(1_000_000n - frame.gasRemaining); // 9n (3 + 3 for one word copied + 3 for memory)
+```
 
 ### Copy Runtime Code
 
@@ -76,10 +92,40 @@ function deploy() public returns (address) {
 <Tab title="TypeScript">
 ```typescript
 export function codecopy(frame: FrameType): EvmError | null {
-  // Pop destOffset, offset, length
-  // Calculate gas (base + memory + copy cost)
-  // Copy bytecode to memory
-  // See full implementation in codebase
+  const destOffsetResult = popStack(frame);
+  if (destOffsetResult.error) return destOffsetResult.error;
+  const offsetResult = popStack(frame);
+  if (offsetResult.error) return offsetResult.error;
+  const lengthResult = popStack(frame);
+  if (lengthResult.error) return lengthResult.error;
+
+  const destOffset = destOffsetResult.value;
+  const offset = offsetResult.value;
+  const length = lengthResult.value;
+
+  if (length === 0n) {
+    const gasErr = consumeGas(frame, 3n);
+    if (gasErr) return gasErr;
+    frame.pc += 1;
+    return null;
+  }
+
+  if (destOffset > 0xffffffffn || length > 0xffffffffn) {
+    return { type: "OutOfBounds" };
+  }
+  const destOff = Number(destOffset);
+  const len = Number(length);
+  const endBytes = destOff + len;
+  if (endBytes > 0xffffffff) return { type: "OutOfBounds" };
+
+  const memCost = memoryExpansionCost(frame, endBytes);
+  const copyCost = BigInt(Math.ceil(len / 32) * 3);
+  const gasErr = consumeGas(frame, 3n + memCost + copyCost);
+  if (gasErr) return gasErr;
+
+  const alignedSize = Math.ceil(endBytes / 32) * 32;
+  if (alignedSize > frame.memorySize) frame.memorySize = alignedSize;
+  copyBytesWithZeroPad(frame, frame.bytecode, destOff, offset, len);
 
   frame.pc += 1;
   return null;

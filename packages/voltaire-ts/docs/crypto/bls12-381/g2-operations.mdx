@@ -60,7 +60,7 @@ const output = new Uint8Array(256);
 await bls12_381.g2Add(input, output);
 ```
 
-**Gas Cost**: 800 (EIP-2537)
+**Gas Cost**: 600 (EIP-2537)
 **Time**: ~25 μs
 
 ### Scalar Multiplication
@@ -77,7 +77,7 @@ const output = new Uint8Array(256);
 await bls12_381.g2Mul(input, output);
 ```
 
-**Gas Cost**: 45,000 (EIP-2537)
+**Gas Cost**: 22,500 (EIP-2537, one pair)
 **Time**: ~200 μs
 
 ### Multi-Scalar Multiplication

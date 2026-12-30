@@ -3,9 +3,9 @@ title: "CALLVALUE (0x34)"
 description: "Get value deposited in current call (msg.value)"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -49,10 +49,10 @@ Key characteristics:
 
 ```typescript
 import { callvalue } from '@tevm/voltaire/evm/context';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // 1 ETH sent with this call
-const frame = createFrame({
+const frame = Frame({
   value: 1000000000000000000n, // 1 ETH in wei
   stack: []
 });
@@ -344,7 +344,7 @@ export function callvalue(frame: FrameType): EvmError | null {
 
 ```typescript
 // Call with no value
-const frame = createFrame({ value: 0n });
+const frame = Frame({ value: 0n });
 callvalue(frame);
 
 console.log(frame.stack[0]); // 0n
@@ -355,7 +355,7 @@ console.log(frame.stack[0]); // 0n
 ```typescript
 // Maximum possible value (impractical but valid)
 const MAX_U256 = (1n << 256n) - 1n;
-const frame = createFrame({ value: MAX_U256 });
+const frame = Frame({ value: MAX_U256 });
 callvalue(frame);
 
 console.log(frame.stack[0]); // MAX_U256
@@ -364,7 +364,7 @@ console.log(frame.stack[0]); // MAX_U256
 ### Stack Overflow
 
 ```typescript
-const frame = createFrame({
+const frame = Frame({
   value: 1000n,
   stack: new Array(1024).fill(0n)
 });

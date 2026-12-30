@@ -3,9 +3,9 @@ title: "EXTCODESIZE (0x3b)"
 description: "Get size of external account's code"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -44,13 +44,16 @@ Returns the bytecode length of the account at the given address. Returns 0 for:
 
 ```typescript
 import { extcodesize } from '@tevm/voltaire/evm/context';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
-const contractAddr = Address('0x...');
-const frame = createFrame({ stack: [BigInt(contractAddr)] });
+const host = {
+  getCode: (address) => new Uint8Array([0x60, 0x00]) // PUSH1 0
+};
 
+const frame = Frame({ stack: [0x742d35Cc6634C0532925a3b844Bc9e7595f251e3n] });
 const err = extcodesize(frame, host);
 
-console.log(frame.stack[0]); // Code size in bytes
+console.log(frame.stack[0]); // 2n (bytes)
 ```
 
 ### Contract Detection
@@ -144,17 +147,18 @@ modifier onlyEOA() {
 <Tabs>
 <Tab title="TypeScript">
 ```typescript
-export function extcodesize(
-  frame: FrameType,
-  host: BrandedHost
-): EvmError | null {
+export function extcodesize(frame: FrameType, host: BrandedHost): EvmError | null {
   const addrResult = popStack(frame);
   if (addrResult.error) return addrResult.error;
+  const addrU256 = addrResult.value;
 
-  const addr = fromNumber(addrResult.value);
+  const addr = fromNumber(addrU256);
 
-  const gasErr = consumeGas(frame, 700n); // Simplified
+  // Calculate hardfork-aware gas cost with warm/cold tracking (EIP-150: 700 gas)
+  const gasCost = gasCostAccessAddress(frame, addr, 700n);
+  const gasErr = consumeGas(frame, gasCost);
   if (gasErr) return gasErr;
+  markAddressWarm(frame, addr);
 
   const code = host.getCode(addr);
   const pushErr = pushStack(frame, BigInt(code.length));

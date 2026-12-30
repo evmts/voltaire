@@ -25,9 +25,14 @@ const frame = Frame({
   gas: 1000n,
 });
 
-Stack.handler_0x60_PUSH1(frame); // stack: [42n], pc: 2
-Stack.handler_0x80_DUP1(frame);  // stack: [42n, 42n], pc: 3
-Stack.handler_0x50_POP(frame);   // stack: [42n], pc: 4
+Stack.handler_0x60_PUSH1(frame);
+console.log(frame.stack, frame.pc); // [42n], 2
+
+Stack.handler_0x80_DUP1(frame);
+console.log(frame.stack, frame.pc); // [42n, 42n], 3
+
+Stack.handler_0x50_POP(frame);
+console.log(frame.stack, frame.pc); // [42n], 4
 ```
 
 ## Related

@@ -3,9 +3,9 @@ title: "TSTORE (0x5d)"
 description: "Save word to transient storage (EIP-1153, Cancun, fixed 100 gas)"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -51,7 +51,7 @@ value = pop()
 // Cannot be called in static context
 if (isStatic) revert
 
-transientStorage[msg.sender][key] = value
+transientStorage[address(this)][key] = value
 gasRemaining -= 100
 ```
 
@@ -79,7 +79,7 @@ Transient storage is scoped to:
 
 TSTORE rejects writes in static call context (like SSTORE):
 
-```javascript
+```text
 // In STATICCALL context
 TSTORE(key, value)  // WriteProtection error
 ```
@@ -89,146 +89,86 @@ TSTORE(key, value)  // WriteProtection error
 ### Basic Transient Write
 
 ```typescript
-import { tstore } from '@tevm/voltaire/evm';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
-import { createMemoryHost } from '@tevm/voltaire/evm/Host';
+import { tstore } from '@tevm/voltaire/evm/storage/handlers';
+import { Frame } from '@tevm/voltaire/evm/Frame';
+import { Host } from '@tevm/voltaire/evm/Host';
 
-const host = createMemoryHost();
-const frame = createFrame({
-  stack: [0x42n, 0x1337n],  // [key, value]
-  gasRemaining: 3000n,
-  address: contractAddr,
-  isStatic: false,
-});
+const host = Host.createMemoryHost();
+const frame = Frame({ stack: [0x1337n, 0x42n], gasRemaining: 3000n }); // value, key (top)
 
-const error = tstore(frame, host);
-
-console.log(error);              // null (success)
-console.log(frame.gasRemaining); // 2900n (3000 - 100)
-
-// Verify write
-const readFrame = createFrame({
-  stack: [0x42n],
-  gasRemaining: 3000n,
-  address: contractAddr,
-});
-tload(readFrame, host);
-console.log(readFrame.stack);    // [0x1337n]
+console.log(tstore(frame, host)); // null
+console.log(host.getTransientStorage(frame.address, 0x42n)); // 0x1337n
+console.log(frame.gasRemaining); // 2900n (always 100)
 ```
 
 ### Reentrancy Guard Lock
 
 ```typescript
-// Set guard lock before external call
-const guardKey = 0x01n;
+import { tload } from '@tevm/voltaire/evm/storage/handlers';
 
-const frame = createFrame({
-  stack: [guardKey, 0x1n],  // [key, locked]
-  gasRemaining: 3000n,
-  address: contractAddr,
-  isStatic: false,
-});
+// Set the lock before an external call
+const GUARD = 1n;
+const host = Host.createMemoryHost();
+tstore(Frame({ stack: [1n, GUARD] }), host);
 
-const error = tstore(frame, host);
-
-console.log(error);              // null
-console.log(frame.gasRemaining); // 2900n
-
-// Now TLOAD(0x01) in reentrant call returns locked
+// A reentrant call reads it
+const reentrant = Frame({ stack: [GUARD] });
+tload(reentrant, host);
+console.log(reentrant.stack); // [1n]
 ```
 
 ### Guard Unlock
 
 ```typescript
-// Clear guard after external call returns
-const guardKey = 0x01n;
+// Clear the lock after the external call
+const GUARD = 1n;
+const host = Host.createMemoryHost();
+const frame = Frame({ stack: [0n, GUARD] });
+host.setTransientStorage(frame.address, GUARD, 1n);
 
-const frame = createFrame({
-  stack: [guardKey, 0n],  // [key, unlocked]
-  gasRemaining: 3000n,
-  address: contractAddr,
-  isStatic: false,
-});
-
-const error = tstore(frame, host);
-
-console.log(error);              // null
-console.log(frame.gasRemaining); // 2900n
+tstore(frame, host);
+console.log(host.getTransientStorage(frame.address, GUARD)); // 0n
 ```
 
 ### Multiple Values
 
 ```typescript
-// Store multiple transient values
-const writes = [
-  { key: 0x01n, value: 0xAAAAAn },  // FLAG
-  { key: 0x02n, value: 0xBBBBBn },  // COUNTER
-  { key: 0x03n, value: 0xCCCCCn },  // BALANCE
-];
+const host = Host.createMemoryHost();
+const frame = Frame({ gasRemaining: 5000n });
 
-let remaining = 5000n;
-for (const { key, value } of writes) {
-  const frame = createFrame({
-    stack: [key, value],
-    gasRemaining: remaining,
-    address: contractAddr,
-    isStatic: false,
-  });
-
-  const error = tstore(frame, host);
-  if (error) {
-    console.error(`Failed: ${error.type}`);
-    break;
-  }
-  remaining -= 100n;
+for (const [slot, value] of [[1n, 0xAAn], [2n, 0xBBn], [3n, 0xCCn]]) {
+  frame.stack.push(value, slot);
+  tstore(frame, host);
 }
 
-console.log(`Stored ${writes.length} values, gas remaining: ${remaining}`);
+console.log(host.getTransientStorage(frame.address, 2n)); // 0xBBn
+console.log(frame.gasRemaining); // 4700n
 ```
 
 ### Static Call Protection
 
 ```typescript
-// TSTORE fails in static call context
-const frame = createFrame({
-  stack: [0x42n, 0x1337n],
-  gasRemaining: 3000n,
-  address: contractAddr,
-  isStatic: true,  // Static call
-});
+const frame = Frame({ stack: [0x1337n, 0x42n], isStatic: true });
 
-const error = tstore(frame, host);
-console.log(error);  // { type: "WriteProtection" }
-console.log(frame.pc);  // 0 (unchanged, not executed)
+console.log(tstore(frame, Host.createMemoryHost())); // { type: "WriteProtection" }
+console.log(frame.pc); // 0
 ```
 
 ### Insufficient Gas
 
 ```typescript
-const frame = createFrame({
-  stack: [0x42n, 0x1337n],
-  gasRemaining: 50n,  // < 100
-  address: contractAddr,
-  isStatic: false,
-});
+const frame = Frame({ stack: [0x1337n, 0x42n], gasRemaining: 99n });
 
-const error = tstore(frame, host);
-console.log(error);  // { type: "OutOfGas" }
-console.log(frame.pc);  // 0 (unchanged, not executed)
+console.log(tstore(frame, Host.createMemoryHost())); // { type: "OutOfGas" }
+console.log(frame.pc); // 0
 ```
 
 ### Stack Underflow
 
 ```typescript
-const frame = createFrame({
-  stack: [0x42n],  // Missing value
-  gasRemaining: 3000n,
-  address: contractAddr,
-  isStatic: false,
-});
+const frame = Frame({ stack: [0x42n] }); // The value is missing
 
-const error = tstore(frame, host);
-console.log(error);  // { type: "StackUnderflow" }
+console.log(tstore(frame, Host.createMemoryHost())); // { type: "StackUnderflow" }
 ```
 
 ## Gas Cost
@@ -239,8 +179,8 @@ console.log(error);  // { type: "StackUnderflow" }
 |-----------|------|-------|
 | TSTORE | 100 | Fixed, no refunds |
 | SSTORE set | 20000 | New entry, 200x more |
-| SSTORE update | 5000 | Existing entry, 50x more |
-| SSTORE clear | 5000 + refund | With 4800 refund |
+| SSTORE update | 2900 | Existing entry, 29x more |
+| SSTORE clear | 2900 | Refunds 4800 |
 | MSTORE | 3 | 33x cheaper but memory-only |
 
 **Comparison:**
@@ -248,7 +188,7 @@ console.log(error);  // { type: "StackUnderflow" }
 ```
 TSTORE: 100 gas (transient, auto-cleanup)
 SSTORE set: 20000 gas (persistent, complex)
-SSTORE update: 5000 gas (persistent, still expensive)
+SSTORE update: 2900 gas (persistent, still expensive)
 MSTORE: 3 gas (memory, not persistent)
 ```
 
@@ -260,86 +200,46 @@ TSTORE provides an efficient middle ground for temporary state.
 
 ```typescript
 const MAX = (1n << 256n) - 1n;
-const frame = createFrame({
-  stack: [0x42n, MAX],
-  gasRemaining: 3000n,
-  address: contractAddr,
-  isStatic: false,
-});
+const host = Host.createMemoryHost();
+const frame = Frame({ stack: [MAX, 0x42n] });
 
-const error = tstore(frame, host);
-console.log(error);  // null
-
-// Verify stored
-const readFrame = createFrame({
-  stack: [0x42n],
-  gasRemaining: 3000n,
-  address: contractAddr,
-});
-tload(readFrame, host);
-console.log(readFrame.stack);  // [MAX]
+tstore(frame, host);
+console.log(host.getTransientStorage(frame.address, 0x42n)); // MAX
 ```
 
 ### Zero Value Write
 
 ```typescript
-// Writing 0 still costs 100 gas (no noop optimization)
-const frame = createFrame({
-  stack: [0x42n, 0n],  // [key, value=0]
-  gasRemaining: 3000n,
-  address: contractAddr,
-  isStatic: false,
-});
+// Writing zero costs the same, and there is no refund
+const frame = Frame({ stack: [0n, 0x42n], gasRemaining: 3000n });
+tstore(frame, Host.createMemoryHost());
 
-const error = tstore(frame, host);
-console.log(frame.gasRemaining);  // 2900n (always 100 cost)
+console.log(frame.gasRemaining); // 2900n
+console.log(frame.gasRefunds); // undefined
 ```
 
 ### Overwrite
 
 ```typescript
-// Writing again to same key just overwrites (100 gas)
-const frame1 = createFrame({
-  stack: [0x42n, 0x1111n],
-  gasRemaining: 3000n,
-  address: contractAddr,
-  isStatic: false,
-});
-tstore(frame1, host);
+const host = Host.createMemoryHost();
+const frame = Frame();
 
-const frame2 = createFrame({
-  stack: [0x42n, 0x2222n],  // Overwrite
-  gasRemaining: 2900n,
-  address: contractAddr,
-  isStatic: false,
-});
-tstore(frame2, host);
+for (const value of [0x1111n, 0x2222n]) {
+  frame.stack.push(value, 0x42n);
+  tstore(frame, host);
+}
 
-// Reads 0x2222n now
-const readFrame = createFrame({
-  stack: [0x42n],
-  gasRemaining: 2800n,
-  address: contractAddr,
-});
-tload(readFrame, host);
-console.log(readFrame.stack);  // [0x2222n]
+console.log(host.getTransientStorage(frame.address, 0x42n)); // 0x2222n
 ```
 
 ### Hardfork Unavailable
 
 ```typescript
-// TSTORE not available before Cancun
-const frame = createFrame({
-  stack: [0x42n, 0x1337n],
-  gasRemaining: 3000n,
-  address: contractAddr,
-  isStatic: false,
-  hardfork: "Shanghai",  // < Cancun
-});
+import { SHANGHAI } from '@tevm/voltaire/Hardfork';
 
-// Would need hardfork check
-// const error = tstore(frame, host);
-// console.log(error);  // { type: "InvalidOpcode" }
+const frame = Frame({ stack: [0x1337n, 0x42n], hardfork: SHANGHAI });
+
+console.log(tstore(frame, Host.createMemoryHost())); // { type: "InvalidOpcode" }
 ```
 
 ## Common Usage
@@ -504,9 +404,6 @@ contract Accumulator {
 <Tabs>
 <Tab title="TypeScript">
 ```typescript
-import * as Frame from "../../Frame/index.js";
-import { TStore } from "../../../primitives/GasConstants/BrandedGasConstants/constants.js";
-
 /**
  * TSTORE (0x5d) - Save word to transient storage
  *
@@ -518,30 +415,24 @@ import { TStore } from "../../../primitives/GasConstants/BrandedGasConstants/con
  *
  * EIP-1153: Transient storage opcodes (Cancun hardfork)
  */
-export function tstore(frame, host) {
-  // Note: Add hardfork validation - TSTORE requires Cancun+
-  // if (hardfork < CANCUN) return { type: "InvalidOpcode" };
+export function tstore(frame: FrameType, host: BrandedHost): EvmError | null {
+  if (frame.hardfork && !isAtLeast(frame.hardfork, CANCUN)) {
+    return { type: "InvalidOpcode" };
+  }
 
-  // EIP-1153: Cannot modify transient storage in static call
   if (frame.isStatic) {
     return { type: "WriteProtection" };
   }
 
+  const keyResult = Frame.popStack(frame);
+  if (keyResult.error) return keyResult.error;
+  const valueResult = Frame.popStack(frame);
+  if (valueResult.error) return valueResult.error;
+
   const gasError = Frame.consumeGas(frame, TStore);
   if (gasError) return gasError;
 
-  // Pop key and value from stack
-  const keyResult = Frame.popStack(frame);
-  if (keyResult.error) return keyResult.error;
-  const key = keyResult.value;
-
-  const valueResult = Frame.popStack(frame);
-  if (valueResult.error) return valueResult.error;
-  const value = valueResult.value;
-
-  // Pending host integration: store to transient storage
-  // Real implementation: host.setTransientStorage(frame.address, key, value)
-  host.setTransientStorage(frame.address, key, value);
+  host.setTransientStorage(frame.address, keyResult.value, valueResult.value);
 
   frame.pc += 1;
   return null;
@@ -888,7 +779,7 @@ contract A {
 **Storage write costs:**
 - TSTORE: 100 gas (fixed)
 - SSTORE set: 20000 gas (200x more)
-- SSTORE update: 5000 gas (50x more)
+- SSTORE update: 2900 gas (29x more)
 - MSTORE: 3 gas (33x cheaper but memory-only)
 
 **Reentrancy guard comparison:**

@@ -6,9 +6,9 @@ description: Install and make your first JSON-RPC requests with type-safe provid
 Install Voltaire and start making JSON-RPC requests to Ethereum nodes.
 
 <Warning>
-Zig currently does not ship an EIP-1193 Provider implementation. The JSON-RPC provider in Voltaire is TypeScript-first. In Zig, construct JSON-RPC requests with `std.json` and post them with your HTTP client of choice, using `primitives.AbiEncoding` to build calldata when needed.
+This page covers the TypeScript EIP-1193 provider. In Zig, use `HttpProvider` or `WebSocketProvider` from the `provider` module, and `primitives.AbiEncoding` to build calldata. See "Read from a node" in the package README.
 
-The code samples on this page remain TypeScript-oriented for now; a Zig provider and examples will follow.
+The Zig samples below use that module. The TypeScript samples use an EIP-1193 provider.
 </Warning>
 
 ## Installation
@@ -18,24 +18,14 @@ The code samples on this page remain TypeScript-oriented for now; a Zig provider
 ## Creating a Provider
 
 - TypeScript: Use any EIP-1193 provider (viem, ethers, window.ethereum).
-- Zig: Use `std.http.Client` to POST JSON-RPC to a node URL.
+- Zig: Use `HttpProvider` or `WebSocketProvider` from the `provider` module.
 
 ```zig
-const std = @import("std");
+const provider = @import("provider");
 
-pub fn makeCallExample(allocator: std.mem.Allocator) !void {
-    // Build {"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}
-    var json = std.json.Stringify.init(allocator);
-    defer json.deinit();
-    try json.beginObject();
-    try json.field("jsonrpc", "2.0");
-    try json.field("id", 1);
-    try json.field("method", "eth_blockNumber");
-    try json.field("params", &[_]u8{});
-    try json.endObject();
-
-    const body = json.buf.*; // POST this to your node’s HTTP endpoint
-}
+var http = try provider.HttpProvider.init(gpa, io, .{ .url = "https://eth.example.com" });
+defer http.deinit();
+const node = http.provider();
 ```
 
 ## Your First Request
@@ -45,8 +35,7 @@ pub fn makeCallExample(allocator: std.mem.Allocator) !void {
 Simplest request - no parameters:
 
 ```zig
-// Zig: POST {"method":"eth_blockNumber","params":[]} and parse hex result.
-// Use std.fmt.parseInt on the hex (without 0x) to get a number.
+const number = try node.getBlockNumber(gpa); // u64
 ```
 
 ### Get Account Balance
@@ -54,8 +43,7 @@ Simplest request - no parameters:
 Request with branded Address parameter:
 
 ```zig
-// Zig: send eth_getBalance with params [address, blockTag]
-// address as 0x… hex string, blockTag as "latest" or hex block number
+const balance = try node.getBalance(gpa, address, .latest); // u256, in wei
 ```
 
 ### Call Contract Method
@@ -63,8 +51,9 @@ Request with branded Address parameter:
 Execute read-only contract call:
 
 ```zig
-// Zig: build calldata with primitives.AbiEncoding then call eth_call
-// For totalSupply(): selector 0x18160ddd + no params
+// totalSupply()
+const data = try node.call(gpa, .{ .to = token, .data = &.{ 0x18, 0x16, 0x0d, 0xdd } }, .latest);
+defer gpa.free(data);
 ```
 
 ## Error Handling

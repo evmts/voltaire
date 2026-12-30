@@ -28,9 +28,22 @@ export function equals(a, b) {
 /**
  * Check if authorization equals another
  *
+ * Compares addresses byte by byte and all other fields with `===`. Two
+ * different Uint8Array objects for `r` or `s` are not equal, even when they
+ * hold the same bytes.
+ *
+ * @see https://voltaire.tevm.sh/primitives/authorization for Authorization documentation
  * @param {import("./AuthorizationType.js").AuthorizationType} auth1 - First authorization
  * @param {import("./AuthorizationType.js").AuthorizationType} auth2 - Second authorization
  * @returns {boolean} True if equal
+ * @throws {never}
+ * @example
+ * ```javascript
+ * import * as Authorization from './primitives/Authorization/index.js';
+ * const auth = Authorization.sign({ chainId: 1n, address, nonce: 0n }, privateKey);
+ * Authorization.equalsAuth(auth, { ...auth }); // true
+ * Authorization.equalsAuth(auth, { ...auth, nonce: 1n }); // false
+ * ```
  */
 export function equalsAuth(auth1, auth2) {
 	return (

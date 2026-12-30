@@ -9,7 +9,7 @@ import {
 import { KzgError, KzgInvalidBlobError } from "./errors.js";
 import { KZG } from "./KZG.js";
 import type { KzgProofType } from "./KzgProofType.js";
-import { hasNativeKzg } from "./test-utils.js";
+import { blobBatch, hasNativeKzg } from "./test-utils.js";
 
 describe.skipIf(!hasNativeKzg)("KZG Validation - Edge Cases", () => {
 	beforeAll(() => {
@@ -295,7 +295,8 @@ describe.skipIf(!hasNativeKzg)("KZG Validation - Edge Cases", () => {
 			const commitment = KZG.Commitment(blob);
 
 			// Tamper blob after commitment
-			blob[100] ^= 1;
+			const view = new DataView(blob.buffer, blob.byteOffset, blob.byteLength);
+			view.setUint8(100, view.getUint8(100) ^ 1);
 
 			const z = createFieldElement(0xdd);
 			const { proof, y } = KZG.Proof(blob, z);
@@ -345,47 +346,13 @@ describe.skipIf(!hasNativeKzg)("KZG Validation - Edge Cases", () => {
 	});
 
 	describe("Batch Verification", () => {
-		it("should verify empty arrays without error", () => {
-			const blobs: Uint8Array[] = [];
-			const commitments: Uint8Array[] = [];
-			const proofs: Uint8Array[] = [];
+		it.each([0, 1, 2, 6])("verifies a batch of %i blob proofs", (count) => {
+			const { blobs, commitments, proofs } = blobBatch(count);
+			expect(blobs).toHaveLength(count);
 
-			// Behavior: empty batch should return true (trivially valid)
-			const result = KZG.verifyBlobKzgProofBatch(blobs, commitments, proofs);
-			expect(result).toBe(true);
-		});
-
-		it("should verify single valid triplet", () => {
-			const blob = KZG.generateRandomBlob();
-			const commitment = KZG.Commitment(blob);
-
-			// For batch verification, we need proper blob proofs
-			// verifyBlobKzgProof requires specific proof format
-			// This test verifies structure
-			expect(commitment.length).toBe(BYTES_PER_COMMITMENT);
-		});
-
-		it("should verify multiple valid triplets (2 blobs)", () => {
-			const blobs = [KZG.generateRandomBlob(), KZG.generateRandomBlob()];
-			const commitments = blobs.map((b) => KZG.Commitment(b));
-
-			expect(commitments.length).toBe(2);
-			commitments.forEach((c) => {
-				expect(c.length).toBe(BYTES_PER_COMMITMENT);
-			});
-		});
-
-		it("should verify multiple valid triplets (6 blobs)", () => {
-			const count = 6;
-			const blobs = Array.from({ length: count }, () =>
-				KZG.generateRandomBlob(),
+			expect(KZG.verifyBlobKzgProofBatch(blobs, commitments, proofs)).toBe(
+				true,
 			);
-			const commitments = blobs.map((b) => KZG.Commitment(b));
-
-			expect(commitments.length).toBe(count);
-			commitments.forEach((c) => {
-				expect(c.length).toBe(BYTES_PER_COMMITMENT);
-			});
 		});
 
 		it("should reject mismatched array lengths (blobs.length !== commitments.length)", () => {

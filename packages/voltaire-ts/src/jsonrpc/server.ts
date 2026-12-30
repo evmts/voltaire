@@ -28,13 +28,46 @@ class PayloadTooLargeError extends Error {
 	}
 }
 
+const internalError = {
+	code: JsonRpcErrorCode.INTERNAL_ERROR,
+	message: "Internal error",
+};
+
+// Encode once per reply so a bad handler value cannot invalidate its batch.
+function encodeResponse(response: JsonRpcResponse): string {
+	try {
+		return JSON.stringify(
+			response,
+			function (this: unknown, key, value: unknown) {
+				// The replacer sees the value after toJSON. Optional nested properties
+				// can be omitted, but a successful reply must have its own result.
+				if (
+					this === response &&
+					key === "result" &&
+					(value === undefined ||
+						typeof value === "function" ||
+						typeof value === "symbol")
+				) {
+					throw new TypeError("Missing JSON-RPC result");
+				}
+				return value;
+			},
+		);
+	} catch {
+		return JSON.stringify(createErrorResponse(response.id, internalError));
+	}
+}
+
 function writeJson(
 	res: ServerResponse,
 	status: number,
-	payload: unknown,
+	payload: JsonRpcResponse | JsonRpcResponse[],
 ): void {
+	const body = Array.isArray(payload)
+		? `[${payload.map(encodeResponse).join(",")}]`
+		: encodeResponse(payload);
 	res.writeHead(status, { "Content-Type": "application/json" });
-	res.end(JSON.stringify(payload));
+	res.end(body);
 }
 
 async function handleHttpRequest(
@@ -64,27 +97,19 @@ async function handleHttpRequest(
 		return;
 	}
 
+	let body: string;
 	try {
-		const body = await readBody(req, maxRequestSize);
-		const response = await handleRequest(body, handler);
-		if (response === null) {
-			res.writeHead(204).end();
-			return;
-		}
-		writeJson(res, 200, response);
+		body = await readBody(req, maxRequestSize);
 	} catch (error) {
 		if (error instanceof PayloadTooLargeError) {
-			res.writeHead(413, {
-				"Content-Type": "application/json",
-				Connection: "close",
-			});
-			res.end(
-				JSON.stringify(
-					createErrorResponse(null, {
-						code: JsonRpcErrorCode.INVALID_REQUEST,
-						message: error.message,
-					}),
-				),
+			res.setHeader("Connection", "close");
+			writeJson(
+				res,
+				413,
+				createErrorResponse(null, {
+					code: JsonRpcErrorCode.INVALID_REQUEST,
+					message: error.message,
+				}),
 			);
 			return;
 		}
@@ -96,7 +121,15 @@ async function handleHttpRequest(
 				message: error instanceof Error ? error.message : "Parse error",
 			}),
 		);
+		return;
 	}
+
+	const response = await handleRequest(body, handler);
+	if (response === null) {
+		res.writeHead(204).end();
+		return;
+	}
+	writeJson(res, 200, response);
 }
 
 /**
@@ -243,7 +276,12 @@ async function handleSingleRequest(
 		return createSuccessResponse(request.id ?? null, result);
 	} catch (error) {
 		if (isNotification) return null;
-		return createErrorResponse(request.id ?? null, toJsonRpcError(error));
+		// A handler may throw an object whose properties are themselves getters.
+		try {
+			return createErrorResponse(request.id ?? null, toJsonRpcError(error));
+		} catch {
+			return createErrorResponse(request.id ?? null, internalError);
+		}
 	}
 }
 

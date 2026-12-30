@@ -9,9 +9,10 @@ import {
  * Extracts the last 20 bytes from 32-byte ABI-encoded address data.
  * Validates that the first 12 padding bytes are all zeros per ABI spec.
  *
+ * @see https://voltaire.tevm.sh/primitives/address for Address documentation
  * @param {Uint8Array} bytes - 32-byte ABI-encoded data
  * @returns {import('./AddressType.js').AddressType} Decoded Address
- * @throws {InvalidAddressLengthError} If bytes length is not 32
+ * @throws {InvalidAddressLengthError} If bytes is not a Uint8Array or its length is not 32
  * @throws {InvalidAbiEncodedPaddingError} If first 12 bytes are not all zeros
  *
  * @example

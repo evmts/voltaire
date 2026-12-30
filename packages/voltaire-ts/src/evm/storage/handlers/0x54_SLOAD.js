@@ -2,8 +2,42 @@ import {
 	ColdSload,
 	WarmStorageRead,
 } from "../../../primitives/GasConstants/constants.js";
+import {
+	BERLIN,
+	ISTANBUL,
+	isAtLeast,
+	TANGERINE_WHISTLE,
+} from "../../../primitives/Hardfork/index.js";
 import * as Hex from "../../../primitives/Hex/index.js";
 import * as Frame from "../../Frame/index.js";
+
+/**
+ * SLOAD gas before warm and cold access existed (EIP-2929, Berlin)
+ * @param {import("../../../primitives/Hardfork/HardforkType.js").HardforkType} hardfork
+ * @returns {bigint}
+ */
+function flatSloadCost(hardfork) {
+	if (isAtLeast(hardfork, ISTANBUL)) return 800n; // EIP-1884
+	if (isAtLeast(hardfork, TANGERINE_WHISTLE)) return 200n; // EIP-150
+	return 50n;
+}
+
+/**
+ * Gas for this access; marks the slot warm from Berlin on
+ * @param {import("../../Frame/FrameType.js").BrandedFrame} frame
+ * @param {bigint} key
+ * @returns {bigint}
+ */
+function accessCost(frame, key) {
+	if (frame.hardfork && !isAtLeast(frame.hardfork, BERLIN)) {
+		return flatSloadCost(frame.hardfork);
+	}
+	frame.accessedStorageKeys = frame.accessedStorageKeys ?? new Map();
+	const storageKey = getStorageMapKey(frame.address, key);
+	if (frame.accessedStorageKeys.has(storageKey)) return WarmStorageRead;
+	frame.accessedStorageKeys.set(storageKey, true);
+	return ColdSload;
+}
 
 /**
  * SLOAD (0x54) - Load word from storage
@@ -12,7 +46,8 @@ import * as Frame from "../../Frame/index.js";
  *   in: key
  *   out: value
  *
- * Gas: 100 (warm) or 2100 (cold) - EIP-2929
+ * Gas: 100 (warm) or 2100 (cold) from Berlin (EIP-2929), 800 from Istanbul,
+ * 200 from Tangerine Whistle, 50 before
  *
  * EIP-2929 (Berlin+): Warm/cold storage access tracking
  * - First access to slot: 2100 gas (cold)
@@ -29,25 +64,7 @@ export function sload(frame, host) {
 	if (keyResult.error) return keyResult.error;
 	const key = keyResult.value;
 
-	// EIP-2929: Check if slot is warm or cold
-	// Initialize accessed_storage_keys on first use
-	if (!frame.accessedStorageKeys) {
-		frame.accessedStorageKeys = new Map();
-	}
-
-	const storageKey = getStorageMapKey(frame.address, key);
-	/** @type {bigint} */
-	let gasCost = ColdSload;
-
-	// If already accessed in this transaction, it's warm
-	if (frame.accessedStorageKeys.has(storageKey)) {
-		gasCost = WarmStorageRead;
-	} else {
-		// Mark slot as accessed (warm for subsequent accesses)
-		frame.accessedStorageKeys.set(storageKey, true);
-	}
-
-	const gasError = Frame.consumeGas(frame, gasCost);
+	const gasError = Frame.consumeGas(frame, accessCost(frame, key));
 	if (gasError) return gasError;
 
 	// Load from storage via host

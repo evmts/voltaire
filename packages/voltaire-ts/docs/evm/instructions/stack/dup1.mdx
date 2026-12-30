@@ -3,9 +3,9 @@ title: "DUP1 (0x80)"
 description: "Duplicate top stack item"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -51,10 +51,10 @@ Key characteristics:
 
 ```typescript
 import { handler_0x80_DUP1 } from '@tevm/voltaire/evm/stack/handlers';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // Duplicate top item
-const frame = createFrame({
+const frame = Frame({
   stack: [100n],
   gasRemaining: 1000n
 });
@@ -101,7 +101,7 @@ All DUP1-16 operations cost the same despite different stack depths accessed.
 **Comparison:**
 | Operation | Gas | Note |
 |-----------|-----|------|
-| DUP1 | 3 | Duplicate 1th item |
+| DUP1 | 3 | Duplicate 1st item |
 | PUSH1-32 | 3 | Same cost tier |
 | POP | 2 | Cheaper |
 
@@ -210,7 +210,7 @@ export function handler_0x80_DUP1(frame: FrameType): EvmError | null {
 
 ```typescript
 // Insufficient stack depth
-const frame = createFrame({
+const frame = Frame({
   stack: []  // Only 0 items
 });
 
@@ -222,7 +222,7 @@ console.log(err); // { type: "StackUnderflow" }
 
 ```typescript
 // Stack at maximum, can't add more
-const frame = createFrame({
+const frame = Frame({
   stack: new Array(1024).fill(0n)
 });
 
@@ -234,7 +234,7 @@ console.log(err); // { type: "StackOverflow" }
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({
+const frame = Frame({
   stack: [100n],
   gasRemaining: 2n  // Need 3
 });
@@ -248,7 +248,7 @@ console.log(err); // { type: "OutOfGas" }
 ```typescript
 // Duplicate max uint256
 const MAX = (1n << 256n) - 1n;
-const frame = createFrame({
+const frame = Frame({
   stack: [MAX]
 });
 
