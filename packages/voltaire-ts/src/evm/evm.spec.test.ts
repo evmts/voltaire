@@ -14,10 +14,12 @@ import {
 	TANGERINE_WHISTLE,
 } from "../primitives/Hardfork/index.js";
 import { sdiv } from "./arithmetic/0x05_SDIV.js";
+import * as Arithmetic from "./arithmetic/index.js";
 import { handle as shl } from "./bitwise/0x1b_SHL.js";
 import { handle as shr } from "./bitwise/0x1c_SHR.js";
 import { handle as sar } from "./bitwise/0x1d_SAR.js";
 import { handle as clz } from "./bitwise/0x1e_CLZ.js";
+import * as Comparison from "./comparison/index.js";
 import { extcodesize } from "./context/0x3b_EXTCODESIZE.js";
 import { extcodecopy } from "./context/0x3c_EXTCODECOPY.js";
 import { returndatacopy } from "./context/0x3e_RETURNDATACOPY.js";
@@ -32,6 +34,8 @@ import { sha3 } from "./keccak/0x20_SHA3.js";
 import { handler_0xa0_LOG0 } from "./log/0xa0_LOG0.js";
 import { mcopy } from "./memory/0x5e_MCOPY.js";
 import { handler_0x5f_PUSH0 } from "./stack/handlers/0x5f_PUSH0.js";
+import { handler_0x7F_PUSH32 } from "./stack/handlers/0x7F_PUSH32.js";
+import { handler_0x60_PUSH1 } from "./stack/handlers/0x60_PUSH1.js";
 import { tload } from "./storage/handlers/0x5c_TLOAD.js";
 import { tstore } from "./storage/handlers/0x5d_TSTORE.js";
 import { sstore } from "./storage/handlers/0x55_SSTORE.js";
@@ -57,6 +61,59 @@ function makeFrame(overrides: Partial<Parameters<typeof createFrame>[0]> = {}) {
 }
 
 describe("EVM execution-spec correctness invariants", () => {
+	describe("Operand order (Yellow Paper, appendix H.2)", () => {
+		// PUSH1 3, PUSH1 10, OP: the last value pushed is the left operand.
+		it.each([
+			["SUB", Arithmetic.sub, 7n],
+			["DIV", Arithmetic.div, 3n],
+			["SDIV", Arithmetic.sdiv, 3n],
+			["MOD", Arithmetic.mod, 1n],
+			["SMOD", Arithmetic.smod, 1n],
+			["EXP", Arithmetic.exp, 1000n],
+			["LT", Comparison.LT, 0n],
+			["GT", Comparison.GT, 1n],
+			["SLT", Comparison.SLT, 0n],
+			["SGT", Comparison.SGT, 1n],
+		] as const)("10 %s 3", (_name, handler, expected) => {
+			const frame = makeFrame({
+				bytecode: new Uint8Array([0x60, 3, 0x60, 10]),
+			});
+			expect(handler_0x60_PUSH1(frame)).toBeNull();
+			expect(handler_0x60_PUSH1(frame)).toBeNull();
+			expect(handler(frame)).toBeNull();
+			expect(frame.stack).toEqual([expected]);
+		});
+
+		// Adjacent unsigned words on opposite sides of the signed boundary.
+		const maxSigned = new Uint8Array(32).fill(0xff);
+		maxSigned[0] = 0x7f;
+		const minSigned = new Uint8Array(32);
+		minSigned[0] = 0x80;
+
+		it.each([
+			["LT", Comparison.LT, 0n, 1n],
+			["GT", Comparison.GT, 1n, 0n],
+			["SLT", Comparison.SLT, 1n, 0n],
+			["SGT", Comparison.SGT, 0n, 1n],
+		] as const)(
+			"%s distinguishes both PUSH32 orders at the sign bit",
+			(_name, compare, minOnTop, maxOnTop) => {
+				for (const [second, top, expected] of [
+					[maxSigned, minSigned, minOnTop],
+					[minSigned, maxSigned, maxOnTop],
+				] as const) {
+					const frame = makeFrame({
+						bytecode: new Uint8Array([0x7f, ...second, 0x7f, ...top]),
+					});
+					expect(handler_0x7F_PUSH32(frame)).toBeNull();
+					expect(handler_0x7F_PUSH32(frame)).toBeNull();
+					expect(compare(frame)).toBeNull();
+					expect(frame.stack).toEqual([expected]);
+				}
+			},
+		);
+	});
+
 	describe("SSTORE (EIP-2200 / EIP-2929 / EIP-3529)", () => {
 		it("charges 22100 for cold 0->non-zero, 100 for warm noop, and refunds 4800 on London+ delete", () => {
 			const host = createMemoryHost();
@@ -176,8 +233,8 @@ describe("EVM execution-spec correctness invariants", () => {
 			});
 			frame.stack.push(0n, 0n, 0n, 0n, 0n, 0x2222n, 5_000n);
 			expect(call(frame, host)).toBeNull();
-			// Only base 700 gas consumed; forwarded gas refunded
-			expect(frame.gasRemaining).toBe(9_300n);
+			// Only the 2600 gas cold access is consumed; forwarded gas refunded
+			expect(frame.gasRemaining).toBe(7_400n);
 			expect(frame.stack).toEqual([0n]);
 		});
 

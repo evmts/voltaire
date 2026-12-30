@@ -3,9 +3,9 @@ title: "ADD (0x01)"
 description: "Addition with wrapping overflow for 256-bit unsigned integers"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -51,14 +51,14 @@ No exceptions are thrown for overflow. The result always fits in 256 bits.
 
 ```typescript
 import { add } from '@tevm/voltaire/evm/arithmetic';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // 5 + 10 = 15
-const frame = createFrame({ stack: [5n, 10n] });
+const frame = Frame({ stack: [10n, 5n] });
 const err = add(frame);
 
 console.log(frame.stack); // [15n]
-console.log(frame.gasRemaining); // Original - 3
+console.log(frame.gasRemaining); // 999997n (3 gas)
 ```
 
 ### Overflow Wrapping
@@ -66,7 +66,7 @@ console.log(frame.gasRemaining); // Original - 3
 ```typescript
 // Maximum value + 1 wraps to 0
 const MAX_U256 = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [MAX_U256, 1n] });
+const frame = Frame({ stack: [1n, MAX_U256] });
 const err = add(frame);
 
 console.log(frame.stack); // [0n]
@@ -77,7 +77,7 @@ console.log(frame.stack); // [0n]
 ```typescript
 // MAX + MAX wraps around
 const MAX_U256 = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [MAX_U256, MAX_U256] });
+const frame = Frame({ stack: [MAX_U256, MAX_U256] });
 const err = add(frame);
 
 console.log(frame.stack); // [MAX_U256 - 1n]
@@ -88,7 +88,7 @@ console.log(frame.stack); // [MAX_U256 - 1n]
 
 ```typescript
 // Adding zero
-const frame = createFrame({ stack: [42n, 0n] });
+const frame = Frame({ stack: [0n, 42n] });
 const err = add(frame);
 
 console.log(frame.stack); // [42n]
@@ -98,13 +98,13 @@ console.log(frame.stack); // [42n]
 
 ```typescript
 // a + b = b + a
-const frame1 = createFrame({ stack: [5n, 10n] });
+const frame1 = Frame({ stack: [10n, 5n] });
 add(frame1);
 
-const frame2 = createFrame({ stack: [10n, 5n] });
+const frame2 = Frame({ stack: [5n, 10n] });
 add(frame2);
 
-console.log(frame1.stack[0] === frame2.stack[0]); // true (both 15n)
+console.log(frame1.stack, frame2.stack); // [15n], [15n]
 ```
 
 ## Gas Cost
@@ -130,17 +130,17 @@ ADD is one of the cheapest operations in the EVM, sharing the lowest gas tier wi
 ```typescript
 // Largest possible overflow
 const MAX = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [MAX, MAX] });
+const frame = Frame({ stack: [MAX, MAX] });
 add(frame);
 
-// Result: 0xFFFF...FFFE (2^256 - 2)
+console.log(frame.stack); // [MAX - 1n]
 ```
 
 ### Zero Addition
 
 ```typescript
 // 0 + 0 = 0
-const frame = createFrame({ stack: [0n, 0n] });
+const frame = Frame({ stack: [0n, 0n] });
 add(frame);
 
 console.log(frame.stack); // [0n]
@@ -150,7 +150,7 @@ console.log(frame.stack); // [0n]
 
 ```typescript
 // Not enough stack items
-const frame = createFrame({ stack: [5n] });
+const frame = Frame({ stack: [5n] });
 const err = add(frame);
 
 console.log(err); // { type: "StackUnderflow" }
@@ -160,7 +160,7 @@ console.log(err); // { type: "StackUnderflow" }
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({ stack: [5n, 10n], gasRemaining: 2n });
+const frame = Frame({ stack: [10n, 5n], gasRemaining: 2n });
 const err = add(frame);
 
 console.log(err); // { type: "OutOfGas" }
@@ -266,14 +266,14 @@ import { add } from './0x01_ADD.js';
 
 describe('ADD (0x01)', () => {
   it('adds two numbers', () => {
-    const frame = createFrame([5n, 10n]);
+    const frame = createFrame([10n, 5n]);
     expect(add(frame)).toBeNull();
     expect(frame.stack).toEqual([15n]);
   });
 
   it('handles overflow wrapping', () => {
     const MAX = (1n << 256n) - 1n;
-    const frame = createFrame([MAX, 1n]);
+    const frame = createFrame([1n, MAX]);
     expect(add(frame)).toBeNull();
     expect(frame.stack).toEqual([0n]);
   });
@@ -291,7 +291,7 @@ describe('ADD (0x01)', () => {
   });
 
   it('returns OutOfGas when insufficient gas', () => {
-    const frame = createFrame([5n, 10n], 2n);
+    const frame = createFrame([10n, 5n], 2n);
     expect(add(frame)).toEqual({ type: 'OutOfGas' });
   });
 });

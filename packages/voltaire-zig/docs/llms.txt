@@ -159,7 +159,7 @@ Ethereum Name Service: offline normalization and hashing in the `Ens` primitive,
   - [G1 Operations](/crypto/bls12-381/g1-operations): G1 curve operations
   - [G2 Operations](/crypto/bls12-381/g2-operations): G2 curve operations
   - [Pairing](/crypto/bls12-381/pairing): Pairing operations
-  - [Precompiles](/crypto/bls12-381/precompiles): EVM precompile implementations
+  - [Precompiles](/evm/precompiles/bls12-381): EVM precompile implementations
   - [Performance](/crypto/bls12-381/performance): Performance benchmarks
   - [Security](/crypto/bls12-381/security): Security considerations
   - [Test Vectors](/crypto/bls12-381/test-vectors): Standard test vectors
@@ -232,15 +232,14 @@ Ethereum Name Service: offline normalization and hashing in the `Ens` primitive,
 - [BN254 Pairing (0x08)](/zig/evm/precompiles/bn254-pairing): BN254 pairing check
 - [Blake2f (0x09)](/zig/evm/precompiles/blake2f): Blake2 compression function
 - [Point Evaluation (0x0a)](/zig/evm/precompiles/point-evaluation): KZG point evaluation (EIP-4844)
-- [BLS12-381 G1 Add (0x0b)](/zig/evm/precompiles/bls12-g1-add): BLS12-381 G1 addition
-- [BLS12-381 G1 Mul (0x0c)](/zig/evm/precompiles/bls12-g1-mul): BLS12-381 G1 multiplication
-- [BLS12-381 G1 MSM (0x0d)](/zig/evm/precompiles/bls12-g1-msm): BLS12-381 G1 multi-scalar multiplication
-- [BLS12-381 G2 Add (0x0e)](/zig/evm/precompiles/bls12-g2-add): BLS12-381 G2 addition
-- [BLS12-381 G2 Mul (0x0f)](/zig/evm/precompiles/bls12-g2-mul): BLS12-381 G2 multiplication
-- [BLS12-381 G2 MSM (0x10)](/zig/evm/precompiles/bls12-g2-msm): BLS12-381 G2 multi-scalar multiplication
-- [BLS12-381 Pairing (0x11)](/zig/evm/precompiles/bls12-pairing): BLS12-381 pairing check
-- [BLS12-381 Map Fp to G1 (0x12)](/zig/evm/precompiles/bls12-map-fp-to-g1): BLS12-381 map field element to G1
-- [BLS12-381 Map Fp2 to G2 (0x13)](/zig/evm/precompiles/bls12-map-fp2-to-g2): BLS12-381 map field element to G2
+- [BLS12-381 overview](/evm/precompiles/bls12-381): Addresses, gas costs and encodings of the EIP-2537 precompiles
+- [BLS12-381 G1 Add (0x0b)](/evm/precompiles/bls12-g1-add): BLS12-381 G1 addition
+- [BLS12-381 G1 MSM (0x0c)](/evm/precompiles/bls12-g1-msm): BLS12-381 G1 multi-scalar multiplication
+- [BLS12-381 G2 Add (0x0d)](/evm/precompiles/bls12-g2-add): BLS12-381 G2 addition
+- [BLS12-381 G2 MSM (0x0e)](/evm/precompiles/bls12-g2-msm): BLS12-381 G2 multi-scalar multiplication
+- [BLS12-381 Pairing (0x0f)](/evm/precompiles/bls12-pairing): BLS12-381 pairing check
+- [BLS12-381 Map Fp to G1 (0x10)](/evm/precompiles/bls12-map-fp-to-g1): BLS12-381 map field element to G1
+- [BLS12-381 Map Fp2 to G2 (0x11)](/evm/precompiles/bls12-map-fp2-to-g2): BLS12-381 map field element to G2
 
 ## Zig
 

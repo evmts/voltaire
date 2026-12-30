@@ -20,9 +20,8 @@ const frame = Frame({ gas: 10_000n });
 Frame.pushStack(frame, 0n); // size = 0
 Frame.pushStack(frame, 0n); // offset = 0 (top)
 
-const err = Keccak.sha3(frame); // null
-const digest = Frame.popStack(frame).value;
-// 0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470n
+console.log(Keccak.sha3(frame)); // null
+console.log(Frame.popStack(frame).value); // 0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470n
 ```
 
 ## Related

@@ -3,9 +3,9 @@ title: "EXP (0x0a)"
 description: "Exponential operation for 256-bit unsigned integers with dynamic gas costs"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -54,10 +54,10 @@ The implementation uses fast exponentiation by squaring (square-and-multiply alg
 
 ```typescript
 import { exp } from '@tevm/voltaire/evm/arithmetic';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // 2^3 = 8
-const frame = createFrame({ stack: [2n, 3n] });
+const frame = Frame({ stack: [3n, 2n] });
 const err = exp(frame);
 
 console.log(frame.stack); // [8n]
@@ -68,7 +68,7 @@ console.log(frame.pc); // 1
 
 ```typescript
 // Any number^0 = 1 (including 0^0 in EVM)
-const frame = createFrame({ stack: [999n, 0n] });
+const frame = Frame({ stack: [0n, 999n] });
 const err = exp(frame);
 
 console.log(frame.stack); // [1n]
@@ -78,7 +78,7 @@ console.log(frame.stack); // [1n]
 
 ```typescript
 // 0^5 = 0
-const frame = createFrame({ stack: [0n, 5n] });
+const frame = Frame({ stack: [5n, 0n] });
 const err = exp(frame);
 
 console.log(frame.stack); // [0n]
@@ -88,7 +88,7 @@ console.log(frame.stack); // [0n]
 
 ```typescript
 // 2^256 wraps to 0
-const frame = createFrame({ stack: [2n, 256n] });
+const frame = Frame({ stack: [256n, 2n] });
 const err = exp(frame);
 
 console.log(frame.stack); // [0n]
@@ -98,7 +98,7 @@ console.log(frame.stack); // [0n]
 
 ```typescript
 // 10^18 = 1 ether in wei
-const frame = createFrame({ stack: [10n, 18n] });
+const frame = Frame({ stack: [18n, 10n] });
 const err = exp(frame);
 
 console.log(frame.stack); // [1000000000000000000n]
@@ -115,8 +115,8 @@ console.log(frame.stack); // [1000000000000000000n]
 
 The byte length is the number of bytes needed to represent the exponent:
 
-```typescript
-// Exponent byte length examples
+```text
+Exponent byte length examples:
 0: 0 bytes → 10 gas
 1-255: 1 byte → 60 gas
 256-65535: 2 bytes → 110 gas
@@ -127,23 +127,23 @@ MAX_U256: 32 bytes → 1610 gas
 ### Gas Examples
 
 ```typescript
-// exp(2, 0) - 0 bytes
-// Gas: 10 + (50 × 0) = 10
+const gasOf = (exponent) => {
+  const frame = Frame({ stack: [exponent, 2n] });
+  const before = frame.gasRemaining;
+  exp(frame);
+  return before - frame.gasRemaining;
+};
 
-// exp(2, 255) - 1 byte (0xFF)
-// Gas: 10 + (50 × 1) = 60
-
-// exp(2, 256) - 2 bytes (0x0100)
-// Gas: 10 + (50 × 2) = 110
-
-// exp(2, MAX_U256) - 32 bytes
-// Gas: 10 + (50 × 32) = 1610
+console.log(gasOf(0n)); // 10n (no exponent bytes)
+console.log(gasOf(255n)); // 60n (1 byte: 10 + 50 × 1)
+console.log(gasOf(256n)); // 110n (2 bytes: 10 + 50 × 2)
+console.log(gasOf((1n << 256n) - 1n)); // 1610n (32 bytes: 10 + 50 × 32)
 ```
 
 ### Comparison
 
-```typescript
-// Operation costs:
+```text
+Operation costs:
 ADD/SUB: 3 gas (constant)
 MUL/DIV: 5 gas (constant)
 ADDMOD/MULMOD: 8 gas (constant)
@@ -156,7 +156,7 @@ EXP: 10-1610 gas (dynamic)
 
 ```typescript
 // EVM defines 0^0 = 1 (mathematical convention varies)
-const frame = createFrame({ stack: [0n, 0n] });
+const frame = Frame({ stack: [0n, 0n] });
 exp(frame);
 
 console.log(frame.stack); // [1n]
@@ -166,12 +166,12 @@ console.log(frame.stack); // [1n]
 
 ```typescript
 // 2^255 = largest power of 2 in u256
-const frame1 = createFrame({ stack: [2n, 255n] });
+const frame1 = Frame({ stack: [255n, 2n] });
 exp(frame1);
 console.log(frame1.stack); // [1n << 255n]
 
 // 2^256 wraps to 0
-const frame2 = createFrame({ stack: [2n, 256n] });
+const frame2 = Frame({ stack: [256n, 2n] });
 exp(frame2);
 console.log(frame2.stack); // [0n]
 ```
@@ -182,7 +182,7 @@ console.log(frame2.stack); // [0n]
 const MAX_U256 = (1n << 256n) - 1n;
 
 // MAX_U256^2 wraps around
-const frame = createFrame({ stack: [MAX_U256, 2n] });
+const frame = Frame({ stack: [2n, MAX_U256] });
 exp(frame);
 
 const expected = (MAX_U256 * MAX_U256) & ((1n << 256n) - 1n);
@@ -193,7 +193,7 @@ console.log(frame.stack); // [expected]
 
 ```typescript
 // n^1 = n
-const frame = createFrame({ stack: [42n, 1n] });
+const frame = Frame({ stack: [1n, 42n] });
 exp(frame);
 
 console.log(frame.stack); // [42n]
@@ -203,7 +203,7 @@ console.log(frame.stack); // [42n]
 
 ```typescript
 // Not enough stack items
-const frame = createFrame({ stack: [5n] });
+const frame = Frame({ stack: [5n] });
 const err = exp(frame);
 
 console.log(err); // { type: "StackUnderflow" }
@@ -213,7 +213,7 @@ console.log(err); // { type: "StackUnderflow" }
 
 ```typescript
 // Insufficient gas for large exponent
-const frame = createFrame({ stack: [2n, 256n], gasRemaining: 50n });
+const frame = Frame({ stack: [256n, 2n], gasRemaining: 50n });
 const err = exp(frame);
 
 console.log(err); // { type: "OutOfGas" }
@@ -368,19 +368,19 @@ import { exp } from './0x0a_EXP.js';
 
 describe('EXP (0x0a)', () => {
   it('computes base^exponent', () => {
-    const frame = createFrame([2n, 3n]);
+    const frame = createFrame([3n, 2n]);
     expect(exp(frame)).toBeNull();
     expect(frame.stack).toEqual([8n]); // 2^3 = 8
   });
 
   it('handles exponent of 0', () => {
-    const frame = createFrame([999n, 0n]);
+    const frame = createFrame([0n, 999n]);
     expect(exp(frame)).toBeNull();
     expect(frame.stack).toEqual([1n]); // Any^0 = 1
   });
 
   it('handles base of 0', () => {
-    const frame = createFrame([0n, 5n]);
+    const frame = createFrame([5n, 0n]);
     expect(exp(frame)).toBeNull();
     expect(frame.stack).toEqual([0n]); // 0^5 = 0
   });
@@ -392,31 +392,31 @@ describe('EXP (0x0a)', () => {
   });
 
   it('handles overflow wrapping', () => {
-    const frame = createFrame([2n, 256n]);
+    const frame = createFrame([256n, 2n]);
     expect(exp(frame)).toBeNull();
     expect(frame.stack).toEqual([0n]); // 2^256 wraps to 0
   });
 
   it('computes 10^18', () => {
-    const frame = createFrame([10n, 18n]);
+    const frame = createFrame([18n, 10n]);
     expect(exp(frame)).toBeNull();
     expect(frame.stack).toEqual([1000000000000000000n]);
   });
 
   it('consumes base gas when exponent is 0', () => {
-    const frame = createFrame([999n, 0n], 100n);
+    const frame = createFrame([0n, 999n], 100n);
     expect(exp(frame)).toBeNull();
     expect(frame.gasRemaining).toBe(90n); // 100 - 10
   });
 
   it('consumes dynamic gas for 1-byte exponent', () => {
-    const frame = createFrame([2n, 255n], 1000n);
+    const frame = createFrame([255n, 2n], 1000n);
     expect(exp(frame)).toBeNull();
     expect(frame.gasRemaining).toBe(940n); // 1000 - 60
   });
 
   it('consumes dynamic gas for 2-byte exponent', () => {
-    const frame = createFrame([2n, 256n], 1000n);
+    const frame = createFrame([256n, 2n], 1000n);
     expect(exp(frame)).toBeNull();
     expect(frame.gasRemaining).toBe(890n); // 1000 - 110
   });
@@ -427,7 +427,7 @@ describe('EXP (0x0a)', () => {
   });
 
   it('returns OutOfGas when insufficient gas', () => {
-    const frame = createFrame([2n, 256n], 50n);
+    const frame = createFrame([256n, 2n], 50n);
     expect(exp(frame)).toEqual({ type: 'OutOfGas' });
   });
 });

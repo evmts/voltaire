@@ -61,7 +61,7 @@ const output = new Uint8Array(128);
 await bls12_381.g1Add(input, output);
 ```
 
-**Gas Cost**: 500 (EIP-2537)
+**Gas Cost**: 375 (EIP-2537)
 **Time**: ~15 μs (native)
 
 ### Scalar Multiplication
@@ -81,7 +81,7 @@ await bls12_381.g1Mul(input, output);
 ```
 
 **Algorithm**: GLV (Gallant-Lambert-Vanstone) endomorphism
-**Gas Cost**: 12,000 (EIP-2537)
+**Gas Cost**: 12,000 (EIP-2537, one pair)
 **Time**: ~80 μs (native)
 
 ### Multi-Scalar Multiplication (MSM)

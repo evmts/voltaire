@@ -3,9 +3,9 @@ title: "CALLER (0x33)"
 description: "Get immediate caller address (msg.sender)"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -49,19 +49,19 @@ Key characteristics:
 
 ```typescript
 import { caller } from '@tevm/voltaire/evm/context';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
-import * as Address from '@tevm/voltaire/Address';
+import { Frame } from '@tevm/voltaire/evm/Frame';
+import { Address } from '@tevm/voltaire/Address';
 
 // Immediate caller address
-const callerAddr = Address('0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb');
-const frame = createFrame({
+const callerAddr = Address('0x742d35Cc6634C0532925a3b844Bc9e7595f251e3');
+const frame = Frame({
   caller: callerAddr,
   stack: []
 });
 
 const err = caller(frame);
 
-console.log(frame.stack[0]); // 0x742d35Cc6634C0532925a3b844Bc9e7595f0bEbn
+console.log(frame.stack[0]); // 0x742d35Cc6634C0532925a3b844Bc9e7595f251e3n
 ```
 
 ### Access Control
@@ -327,18 +327,16 @@ export function caller(frame: FrameType): EvmError | null {
 
 ```typescript
 // Caller can be a contract address
-const contractCaller = Address('0xContractAddress...');
-const frame = createFrame({ caller: contractCaller });
+const frame = Frame({ caller: new Uint8Array(20).fill(0xcc) });
 
 caller(frame);
-console.log(frame.stack[0]); // Contract address as u256
+console.log(frame.stack[0].toString(16)); // 'cc'.repeat(20)
 ```
 
 ### Stack Overflow
 
 ```typescript
-const frame = createFrame({
-  caller: callerAddr,
+const frame = Frame({
   stack: new Array(1024).fill(0n)
 });
 
@@ -349,8 +347,7 @@ console.log(err); // { type: "StackOverflow" }
 ### Out of Gas
 
 ```typescript
-const frame = createFrame({
-  caller: callerAddr,
+const frame = Frame({
   gasRemaining: 1n
 });
 

@@ -3,9 +3,9 @@ title: "PC (0x58)"
 description: "Push current program counter value onto stack"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -59,7 +59,7 @@ When PC executes at position 0x02, it pushes `0x02` onto the stack.
 ### Basic PC Usage
 
 ```typescript
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 import { handler_0x58_PC } from '@tevm/voltaire/evm/control';
 
 const bytecode = new Uint8Array([
@@ -68,11 +68,11 @@ const bytecode = new Uint8Array([
   0x01,        // ADD (position 3)
 ]);
 
-const frame = createFrame({
+const frame = Frame({
   bytecode,
-  stack: [5n],
-  pc: 2  // At PC instruction
+  stack: [5n]
 });
+frame.pc = 2; // At PC instruction
 
 const err = handler_0x58_PC(frame);
 
@@ -94,15 +94,18 @@ assembly {
 ### Position-Aware Code
 
 ```typescript
+import { add } from '@tevm/voltaire/evm/arithmetic';
+import { handler_0x60_PUSH1 } from '@tevm/voltaire/evm/stack/handlers';
+
 const bytecode = new Uint8Array([
   0x58,        // PC → pushes 0
   0x60, 0x05,  // PUSH1 5
   0x01,        // ADD → 0 + 5 = 5
-  0x58,        // PC → pushes 5
-  0x01,        // ADD → 5 + 5 = 10
+  0x58,        // PC → pushes 4
+  0x01,        // ADD → 5 + 4 = 9
 ]);
 
-const frame = createFrame({ bytecode, pc: 0 });
+const frame = Frame({ bytecode });
 
 // First PC
 handler_0x58_PC(frame);
@@ -115,7 +118,7 @@ console.log(frame.stack); // [0n, 5n]
 
 // ADD
 frame.pc = 3;
-handler_0x01_ADD(frame);
+add(frame);
 console.log(frame.stack); // [5n]
 
 // Second PC
@@ -158,7 +161,7 @@ PC is cheaper than PUSH for getting current position, but PUSH is still preferre
 ```typescript
 // PC at position 0
 const bytecode = new Uint8Array([0x58, 0x00]);
-const frame = createFrame({ bytecode, pc: 0 });
+const frame = Frame({ bytecode });
 
 handler_0x58_PC(frame);
 console.log(frame.stack); // [0n]
@@ -169,7 +172,8 @@ console.log(frame.stack); // [0n]
 ```typescript
 // PC at last instruction
 const bytecode = new Uint8Array([0x00, 0x00, 0x58]);
-const frame = createFrame({ bytecode, pc: 2 });
+const frame = Frame({ bytecode });
+frame.pc = 2;
 
 handler_0x58_PC(frame);
 console.log(frame.stack); // [2n]
@@ -180,9 +184,8 @@ console.log(frame.pc);    // 3 (past bytecode - will stop)
 
 ```typescript
 // Stack at max capacity (1024 items)
-const frame = createFrame({
-  stack: new Array(1024).fill(0n),
-  pc: 0
+const frame = Frame({
+  stack: new Array(1024).fill(0n)
 });
 
 const err = handler_0x58_PC(frame);
@@ -199,7 +202,7 @@ const bytecode = new Uint8Array([
   0x58,  // PC → 3
 ]);
 
-const frame = createFrame({ bytecode, pc: 0 });
+const frame = Frame({ bytecode });
 
 // Execute all PC instructions
 for (let i = 0; i < 4; i++) {

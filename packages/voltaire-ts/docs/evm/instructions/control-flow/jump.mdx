@@ -3,9 +3,9 @@ title: "JUMP (0x56)"
 description: "Unconditional jump to valid JUMPDEST destination"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -56,7 +56,7 @@ JUMP alters program flow by changing the program counter:
 ### Basic Jump
 
 ```typescript
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 import { handler_0x56_JUMP } from '@tevm/voltaire/evm/control';
 
 // Bytecode with JUMPDEST at position 5
@@ -69,11 +69,11 @@ const bytecode = new Uint8Array([
   0x60, 0x2a,  // PUSH1 42
 ]);
 
-const frame = createFrame({
+const frame = Frame({
   bytecode,
-  stack: [5n],  // Jump to position 5
-  pc: 2         // At JUMP instruction
+  stack: [5n]  // Jump to position 5
 });
+frame.pc = 2; // At JUMP instruction
 
 const err = handler_0x56_JUMP(frame);
 
@@ -131,16 +131,16 @@ const bytecode = new Uint8Array([
   0x60, 0x00,  // PUSH1 0 (NOT a JUMPDEST)
 ]);
 
-const frame = createFrame({
+const frame = Frame({
   bytecode,
-  stack: [5n],  // Try to jump to PUSH1
-  pc: 2
+  stack: [5n]  // Try to jump to PUSH1
 });
+frame.pc = 2;
 
 const err = handler_0x56_JUMP(frame);
 
 console.log(err); // { type: "InvalidJump" }
-console.log(frame.pc); // 2 (unchanged - jump failed)
+console.log(frame.pc); // 2 (unchanged, because the jump failed)
 ```
 
 ### Jump Into PUSH Data
@@ -153,11 +153,11 @@ const bytecode = new Uint8Array([
   0x61, 0x5b, 0x00,  // PUSH2 0x5b00 (0x5b is PUSH data, not instruction)
 ]);
 
-const frame = createFrame({
+const frame = Frame({
   bytecode,
-  stack: [4n],  // Try to jump to byte that looks like JUMPDEST
-  pc: 2
+  stack: [4n]  // Try to jump to byte that looks like JUMPDEST
 });
+frame.pc = 2;
 
 const err = handler_0x56_JUMP(frame);
 
@@ -191,10 +191,9 @@ Total:      12 gas (minimum for jump operation)
 // Jump destination exceeds bytecode length
 const bytecode = new Uint8Array([0x56]); // Just JUMP
 
-const frame = createFrame({
+const frame = Frame({
   bytecode,
-  stack: [1000n],  // Beyond bytecode
-  pc: 0
+  stack: [1000n]  // Beyond bytecode
 });
 
 const err = handler_0x56_JUMP(frame);
@@ -206,24 +205,22 @@ console.log(err); // { type: "InvalidJump" }
 ### Destination Too Large
 
 ```typescript
-// Destination doesn't fit in u32
-const frame = createFrame({
-  stack: [0x100000000n],  // > u32::MAX
-  pc: 0
+// A destination of 2^32 or more is past the end of any bytecode
+const frame = Frame({
+  stack: [0x100000000n]
 });
 
 const err = handler_0x56_JUMP(frame);
 
-console.log(err); // { type: "OutOfBounds" }
+console.log(err); // { type: "InvalidJump" }
 ```
 
 ### Stack Underflow
 
 ```typescript
 // No destination on stack
-const frame = createFrame({
-  stack: [],
-  pc: 0
+const frame = Frame({
+  stack: []
 });
 
 const err = handler_0x56_JUMP(frame);
@@ -241,11 +238,11 @@ const bytecode = new Uint8Array([
   0x56,        // JUMP (back to position 0)
 ]);
 
-const frame = createFrame({
+const frame = Frame({
   bytecode,
-  stack: [0n],
-  pc: 3
+  stack: [0n]
 });
+frame.pc = 3;
 
 handler_0x56_JUMP(frame);
 console.log(frame.pc); // 0 (jumped to self)
@@ -357,21 +354,18 @@ import { MidStep } from "../../primitives/GasConstants/constants.js";
  * @returns Error if operation fails
  */
 export function handler_0x56_JUMP(frame: FrameType): EvmError | null {
-  const gasErr = consumeGas(frame, MidStep);
-  if (gasErr) return gasErr;
-
   const { value: dest, error } = popStack(frame);
   if (error) return error;
 
-  // Check if destination fits in u32 range
-  if (dest > 0xffffffffn) {
-    return { type: "OutOfBounds" };
+  const gasErr = consumeGas(frame, MidStep);
+  if (gasErr) return gasErr;
+
+  if (dest >= BigInt(frame.bytecode.length)) {
+    return { type: "InvalidJump" };
   }
 
   const destPc = Number(dest);
-
-  // Validate jump destination
-  if (!isValidJumpDest(frame.bytecode, destPc)) {
+  if (!isValidJumpDestCached(frame.bytecode, destPc)) {
     return { type: "InvalidJump" };
   }
 
@@ -430,12 +424,12 @@ describe('JUMP (0x56)', () => {
     expect(handler_0x56_JUMP(frame)).toEqual({ type: 'InvalidJump' });
   });
 
-  it('rejects destination larger than u32', () => {
+  it('rejects destination past 2^32', () => {
     const frame = createFrame({
       stack: [0x100000000n],
     });
 
-    expect(handler_0x56_JUMP(frame)).toEqual({ type: 'OutOfBounds' });
+    expect(handler_0x56_JUMP(frame)).toEqual({ type: 'InvalidJump' });
   });
 
   it('handles stack underflow', () => {

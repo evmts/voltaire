@@ -173,12 +173,7 @@ describe("docs/crypto/bn254/test-vectors.mdx", () => {
 	});
 
 	describe("ECPAIRING Test Vectors", () => {
-		/**
-		 * API DISCREPANCY: Bilinearity tests are skipped in the main test suite
-		 * (src/crypto/bn254.test.ts) because the pairing implementation is still
-		 * being refined. These tests document expected behavior once complete.
-		 */
-		it.skip("should verify bilinearity: e(aP, Q) = e(P, aQ)", async () => {
+		it("should verify bilinearity: e(aP, Q) = e(P, aQ)", async () => {
 			const { BN254 } = await import("../../../src/crypto/bn254/BN254.js");
 
 			const g1 = BN254.G1.generator();

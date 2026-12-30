@@ -3,9 +3,9 @@ title: "DIV (0x04)"
 description: "Unsigned integer division with division-by-zero returning zero"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -52,21 +52,21 @@ The result is always the integer quotient with remainder discarded. Use MOD to g
 
 ```typescript
 import { div } from '@tevm/voltaire/evm/arithmetic';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // 10 / 2 = 5
-const frame = createFrame({ stack: [10n, 2n] });
+const frame = Frame({ stack: [2n, 10n] });
 const err = div(frame);
 
 console.log(frame.stack); // [5n]
-console.log(frame.gasRemaining); // Original - 5
+console.log(frame.gasRemaining); // 999995n (5 gas)
 ```
 
 ### Division with Remainder
 
 ```typescript
 // 10 / 3 = 3 (remainder 1 discarded)
-const frame = createFrame({ stack: [10n, 3n] });
+const frame = Frame({ stack: [3n, 10n] });
 const err = div(frame);
 
 console.log(frame.stack); // [3n]
@@ -76,7 +76,7 @@ console.log(frame.stack); // [3n]
 
 ```typescript
 // Division by zero returns 0 (no exception)
-const frame = createFrame({ stack: [42n, 0n] });
+const frame = Frame({ stack: [0n, 42n] });
 const err = div(frame);
 
 console.log(frame.stack); // [0n]
@@ -87,7 +87,7 @@ console.log(err); // null (no error!)
 
 ```typescript
 // Identity: n / 1 = n
-const frame = createFrame({ stack: [42n, 1n] });
+const frame = Frame({ stack: [1n, 42n] });
 const err = div(frame);
 
 console.log(frame.stack); // [42n]
@@ -98,7 +98,7 @@ console.log(frame.stack); // [42n]
 ```typescript
 // Large number division
 const MAX = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [MAX, 2n] });
+const frame = Frame({ stack: [2n, MAX] });
 const err = div(frame);
 
 // Result: floor(MAX / 2) = 2^255 - 1
@@ -125,7 +125,7 @@ Division is ~67% more expensive than addition but significantly cheaper than rep
 
 ```typescript
 // 0 / 0 = 0 (special case)
-const frame = createFrame({ stack: [0n, 0n] });
+const frame = Frame({ stack: [0n, 0n] });
 div(frame);
 
 console.log(frame.stack); // [0n]
@@ -135,7 +135,7 @@ console.log(frame.stack); // [0n]
 
 ```typescript
 // n / n = 1 (except when n = 0)
-const frame = createFrame({ stack: [42n, 42n] });
+const frame = Frame({ stack: [42n, 42n] });
 div(frame);
 
 console.log(frame.stack); // [1n]
@@ -152,9 +152,9 @@ const cases = [
 ];
 
 for (const [a, b] of cases) {
-  const frame = createFrame({ stack: [a, b] });
+  const frame = Frame({ stack: [b, a] });
   div(frame);
-  console.log(frame.stack[0]); // Truncated quotients
+  console.log(frame.stack[0]); // a / b (BigInt division also truncates)
 }
 ```
 
@@ -163,7 +163,7 @@ for (const [a, b] of cases) {
 ```typescript
 // MAX / MAX = 1
 const MAX = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [MAX, MAX] });
+const frame = Frame({ stack: [MAX, MAX] });
 div(frame);
 
 console.log(frame.stack); // [1n]
@@ -281,19 +281,19 @@ import { div } from './0x04_DIV.js';
 
 describe('DIV (0x04)', () => {
   it('divides two numbers', () => {
-    const frame = createFrame([10n, 2n]);
+    const frame = createFrame([2n, 10n]);
     expect(div(frame)).toBeNull();
     expect(frame.stack).toEqual([5n]);
   });
 
   it('truncates remainder', () => {
-    const frame = createFrame([10n, 3n]);
+    const frame = createFrame([3n, 10n]);
     expect(div(frame)).toBeNull();
     expect(frame.stack).toEqual([3n]);
   });
 
   it('handles division by zero', () => {
-    const frame = createFrame([42n, 0n]);
+    const frame = createFrame([0n, 42n]);
     expect(div(frame)).toBeNull();
     expect(frame.stack).toEqual([0n]);
   });
@@ -305,7 +305,7 @@ describe('DIV (0x04)', () => {
   });
 
   it('handles division by one', () => {
-    const frame = createFrame([42n, 1n]);
+    const frame = createFrame([1n, 42n]);
     expect(div(frame)).toBeNull();
     expect(frame.stack).toEqual([42n]);
   });
@@ -317,7 +317,7 @@ describe('DIV (0x04)', () => {
   });
 
   it('consumes correct gas (5)', () => {
-    const frame = createFrame([10n, 2n], 100n);
+    const frame = createFrame([2n, 10n], 100n);
     expect(div(frame)).toBeNull();
     expect(frame.gasRemaining).toBe(95n);
   });

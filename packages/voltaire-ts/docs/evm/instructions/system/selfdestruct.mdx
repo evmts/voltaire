@@ -3,14 +3,14 @@ title: "SELFDESTRUCT (0xff)"
 description: "Transfer remaining balance and mark contract for deletion (being deprecated)"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
 **Opcode:** 0xff
-**Gas:** 5,000 (warm) / 30,000 (cold)
+**Gas:** 5,000 (warm) / 7,600 (cold), plus 25,000 to create the recipient
 **Hardfork:** Frontier
 **Stack Input:** address (recipient of remaining balance)
 **Stack Output:** (none)
@@ -68,18 +68,29 @@ Planned removal in future hardfork. Use alternatives:
 ## Gas Cost
 
 ```typescript
-const baseCost = 5000n;
+import { Address } from '@tevm/voltaire/Address';
+import { selfdestruct } from '@tevm/voltaire/evm/system';
+import { Frame } from '@tevm/voltaire/evm/Frame';
+import { Host } from '@tevm/voltaire/evm/Host';
 
-// Cold access (Berlin+)
-const coldCost = isColdAccess(recipient) ? 25000n : 0n;
+const costOf = (balance, beneficiaryBalance, isWarm = false) => {
+  const host = Host.createMemoryHost();
+  const beneficiary = new Uint8Array(20).fill(0xbb);
+  const frame = Frame({ stack: [BigInt(`0x${'bb'.repeat(20)}`)] });
+  host.setBalance(frame.address, balance);
+  host.setBalance(beneficiary, beneficiaryBalance);
+  if (isWarm) frame.accessedAddresses = new Set([Address.toHex(beneficiary)]);
+  selfdestruct(frame, host);
+  return 1_000_000n - frame.gasRemaining;
+};
 
-// New account (if recipient doesn't exist and balance > 0)
-const newAccountCost = (balance > 0 && !accountExists(recipient)) ? 25000n : 0n;
-
-const totalCost = baseCost + coldCost + newAccountCost;
+console.log(costOf(1n, 1n, true)); // 5000n (the beneficiary is warm)
+console.log(costOf(1n, 1n)); // 7600n (+ 2600 for a cold beneficiary)
+console.log(costOf(1n, 0n)); // 32600n (+ 25000 to create the beneficiary)
+console.log(costOf(0n, 0n)); // 7600n (nothing to send, so no new account)
 ```
 
-### Range: 5,000 - 55,000 gas
+### Range: 5,000 - 32,600 gas
 
 ## Examples
 
@@ -145,7 +156,7 @@ contract Ephemeral {
 | Frontier | Introduced - deletes code, refunds 24,000 gas |
 | Tangerine Whistle (EIP-150) | Gas cost: 0 → 5,000 |
 | Spurious Dragon (EIP-161) | Don't create empty accounts |
-| Berlin (EIP-2929) | +25,000 gas for cold access |
+| Berlin (EIP-2929) | +2,600 gas for cold access |
 | London (EIP-3529) | Removed 24,000 gas refund |
 | Cancun (EIP-6780) | **Only deletes code in same transaction as creation** |
 | Future (EIP-4758) | Full removal planned |
@@ -329,45 +340,20 @@ contract Pausable {
 /**
  * SELFDESTRUCT opcode (0xff)
  */
-export function selfdestruct(frame: FrameType): EvmError | null {
-  // Pop recipient address
-  if (frame.stack.length < 1) return { type: "StackUnderflow" };
-  const recipient = frame.stack.pop()!;
+export function selfdestruct(frame: FrameType, host: BrandedHost): EvmError | null {
+  const popped = popStack(frame);
+  if (popped.error) return popped.error;
+  const beneficiary = bigintToAddress(popped.value);
 
-  // Calculate gas cost
-  const baseCost = 5000n;
-  const isCold = !frame.accessedAddresses.has(recipient);
-  const coldCost = isCold ? 25000n : 0n;
+  const gasErr = consumeGas(frame, selfdestructCost(frame, host, beneficiary));
+  if (gasErr) return gasErr;
+  if (frame.isStatic) return { type: "WriteProtection" };
+  markAddressWarm(frame, beneficiary);
 
-  const balance = frame.balance;
-  const recipientExists = frame.host.accountExists(recipient);
-  const newAccountCost = (balance > 0n && !recipientExists) ? 25000n : 0n;
-
-  const totalCost = baseCost + coldCost + newAccountCost;
-
-  // Consume gas
-  frame.gasRemaining -= totalCost;
-  if (frame.gasRemaining < 0n) {
-    frame.gasRemaining = 0n;
-    return { type: "OutOfGas" };
+  if (!runs(frame, LONDON)) {
+    frame.gasRefunds = (frame.gasRefunds ?? 0n) + SelfdestructRefund;
   }
-
-  // Transfer balance
-  frame.host.transfer(frame.address, recipient, balance);
-
-  // Post-Cancun (EIP-6780): Only delete if created in same transaction
-  if (frame.hardfork >= Hardfork.CANCUN) {
-    if (frame.createdInTransaction) {
-      frame.host.markForDeletion(frame.address);
-    }
-  } else {
-    // Pre-Cancun: Always mark for deletion
-    frame.host.markForDeletion(frame.address);
-  }
-
-  // Halt execution
   frame.stopped = true;
-
   return null;
 }
 ```
@@ -378,56 +364,25 @@ export function selfdestruct(frame: FrameType): EvmError | null {
 ## Testing
 
 ```typescript
-describe('SELFDESTRUCT opcode', () => {
-  it('should transfer balance and mark for deletion (pre-Cancun)', () => {
-    const frame = createFrame({
-      stack: [recipientAddress],
-      balance: 1000n,
-      hardfork: Hardfork.LONDON
-    });
+const frame = Frame({ stack: [0x1234n] });
 
-    selfdestruct(frame);
+console.log(selfdestruct(frame, Host.createMemoryHost())); // null
+console.log(frame.stopped); // true
 
-    expect(frame.stopped).toBe(true);
-    expect(host.getBalance(recipientAddress)).toBe(1000n);
-    expect(host.isMarkedForDeletion(frame.address)).toBe(true);
-  });
-
-  it('should NOT delete code if created in different transaction (Cancun)', () => {
-    const frame = createFrame({
-      stack: [recipientAddress],
-      hardfork: Hardfork.CANCUN,
-      createdInTransaction: false
-    });
-
-    selfdestruct(frame);
-
-    expect(frame.stopped).toBe(true);
-    expect(host.isMarkedForDeletion(frame.address)).toBe(false);  // Not deleted!
-  });
-
-  it('should charge cold access cost', () => {
-    const frame = createFrame({
-      stack: [coldAddress],
-      accessedAddresses: new Set()
-    });
-
-    const gasBefore = frame.gasRemaining;
-    selfdestruct(frame);
-    const gasUsed = gasBefore - frame.gasRemaining;
-
-    expect(gasUsed).toBe(30000n);  // 5000 + 25000 cold
-  });
-});
+// A static call cannot destroy the contract
+const inner = Frame({ stack: [0x1234n], isStatic: true });
+console.log(selfdestruct(inner, Host.createMemoryHost())); // { type: "WriteProtection" }
 ```
+
+The handler charges gas and stops the frame. The code that runs the transaction moves the balance and deletes the account.
 
 ## Benchmarks
 
 | Scenario | Gas Cost |
 |----------|----------|
 | Warm recipient, exists | 5,000 |
-| Cold recipient, exists | 30,000 |
-| Cold recipient, new account | 55,000 |
+| Cold recipient, exists | 7,600 |
+| Cold recipient, new account | 32,600 |
 
 ## References
 

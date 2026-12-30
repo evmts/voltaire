@@ -3,9 +3,9 @@ title: "ADDMOD (0x08)"
 description: "Modular addition for 256-bit unsigned integers with arbitrary modulus"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -56,14 +56,14 @@ The key advantage over `ADD` then `MOD` is that ADDMOD avoids intermediate overf
 
 ```typescript
 import { addmod } from '@tevm/voltaire/evm/arithmetic';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // (5 + 10) % 3 = 15 % 3 = 0
-const frame = createFrame({ stack: [5n, 10n, 3n] });
+const frame = Frame({ stack: [3n, 10n, 5n] });
 const err = addmod(frame);
 
 console.log(frame.stack); // [0n]
-console.log(frame.gasRemaining); // Original - 8
+console.log(frame.gasRemaining); // 999992n (8 gas)
 ```
 
 ### Overflow-Safe Addition
@@ -71,7 +71,7 @@ console.log(frame.gasRemaining); // Original - 8
 ```typescript
 // MAX + MAX would overflow in ADD, but ADDMOD handles it
 const MAX_U256 = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [MAX_U256, MAX_U256, 100n] });
+const frame = Frame({ stack: [100n, MAX_U256, MAX_U256] });
 const err = addmod(frame);
 
 // (MAX + MAX) % 100 = (2^256 - 2) % 100
@@ -83,7 +83,7 @@ console.log(frame.stack); // [expected]
 
 ```typescript
 // Division by zero returns 0
-const frame = createFrame({ stack: [5n, 10n, 0n] });
+const frame = Frame({ stack: [0n, 10n, 5n] });
 const err = addmod(frame);
 
 console.log(frame.stack); // [0n]
@@ -93,7 +93,7 @@ console.log(frame.stack); // [0n]
 
 ```typescript
 // Any number mod 1 is 0
-const frame = createFrame({ stack: [999n, 888n, 1n] });
+const frame = Frame({ stack: [1n, 888n, 999n] });
 const err = addmod(frame);
 
 console.log(frame.stack); // [0n]
@@ -103,7 +103,7 @@ console.log(frame.stack); // [0n]
 
 ```typescript
 // Result when sum < modulus
-const frame = createFrame({ stack: [5n, 10n, 1000n] });
+const frame = Frame({ stack: [1000n, 10n, 5n] });
 const err = addmod(frame);
 
 console.log(frame.stack); // [15n] (no reduction needed)
@@ -131,7 +131,7 @@ Despite higher cost, ADDMOD is more efficient than separate ADD + MOD operations
 const MAX = (1n << 256n) - 1n;
 
 // MAX + MAX mod 7
-const frame = createFrame({ stack: [MAX, MAX, 7n] });
+const frame = Frame({ stack: [7n, MAX, MAX] });
 addmod(frame);
 
 const expected = (MAX + MAX) % 7n;
@@ -142,12 +142,12 @@ console.log(frame.stack); // [expected]
 
 ```typescript
 // a + 0 = a (mod N)
-const frame1 = createFrame({ stack: [42n, 0n, 17n] });
+const frame1 = Frame({ stack: [17n, 0n, 42n] });
 addmod(frame1);
-console.log(frame1.stack); // [42n % 17n = 8n]
+console.log(frame1.stack); // [8n] (42 % 17)
 
 // 0 + 0 = 0 (mod N)
-const frame2 = createFrame({ stack: [0n, 0n, 17n] });
+const frame2 = Frame({ stack: [17n, 0n, 0n] });
 addmod(frame2);
 console.log(frame2.stack); // [0n]
 ```
@@ -156,7 +156,7 @@ console.log(frame2.stack); // [0n]
 
 ```typescript
 // Not enough stack items
-const frame = createFrame({ stack: [5n, 10n] });
+const frame = Frame({ stack: [10n, 5n] });
 const err = addmod(frame);
 
 console.log(err); // { type: "StackUnderflow" }
@@ -166,7 +166,7 @@ console.log(err); // { type: "StackUnderflow" }
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({ stack: [5n, 10n, 3n], gasRemaining: 7n });
+const frame = Frame({ stack: [3n, 10n, 5n], gasRemaining: 7n });
 const err = addmod(frame);
 
 console.log(err); // { type: "OutOfGas" }
@@ -284,31 +284,31 @@ import { addmod } from './0x08_ADDMOD.js';
 
 describe('ADDMOD (0x08)', () => {
   it('computes (a + b) % N', () => {
-    const frame = createFrame([5n, 10n, 3n]);
+    const frame = createFrame([3n, 10n, 5n]);
     expect(addmod(frame)).toBeNull();
     expect(frame.stack).toEqual([0n]); // 15 % 3 = 0
   });
 
   it('returns 0 when N is 0', () => {
-    const frame = createFrame([5n, 10n, 0n]);
+    const frame = createFrame([0n, 10n, 5n]);
     expect(addmod(frame)).toBeNull();
     expect(frame.stack).toEqual([0n]);
   });
 
   it('handles large values without overflow', () => {
     const MAX = (1n << 256n) - 1n;
-    const frame = createFrame([MAX, MAX, 7n]);
+    const frame = createFrame([7n, MAX, MAX]);
     expect(addmod(frame)).toBeNull();
     expect(frame.stack).toEqual([(MAX + MAX) % 7n]);
   });
 
   it('returns StackUnderflow with insufficient stack', () => {
-    const frame = createFrame([5n, 10n]);
+    const frame = createFrame([10n, 5n]);
     expect(addmod(frame)).toEqual({ type: 'StackUnderflow' });
   });
 
   it('returns OutOfGas when insufficient gas', () => {
-    const frame = createFrame([5n, 10n, 3n], 7n);
+    const frame = createFrame([3n, 10n, 5n], 7n);
     expect(addmod(frame)).toEqual({ type: 'OutOfGas' });
   });
 });

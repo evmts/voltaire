@@ -3,9 +3,9 @@ title: "SGT (0x13)"
 description: "Signed greater than comparison using two's complement representation"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -55,15 +55,15 @@ SGT pops two values from the stack, interprets them as signed 256-bit two's comp
 ### Positive Values
 
 ```typescript
-import { sgt } from '@tevm/voltaire/evm/comparison';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { SGT } from '@tevm/voltaire/evm/comparison';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // 20 > 10 = 1 (both positive)
-const frame = createFrame({ stack: [10n, 20n] });
-const err = sgt(frame);
+const frame = Frame({ stack: [10n, 20n] });
+const err = SGT(frame);
 
 console.log(frame.stack); // [1n]
-console.log(frame.gasRemaining); // Original - 3
+console.log(frame.gasRemaining); // 999997n (3 gas)
 ```
 
 ### Positive Greater Than Negative
@@ -71,8 +71,8 @@ console.log(frame.gasRemaining); // Original - 3
 ```typescript
 // 10 > -1 = 1 (true)
 const NEG_1 = (1n << 256n) - 1n;  // Two's complement -1
-const frame = createFrame({ stack: [NEG_1, 10n] });
-sgt(frame);
+const frame = Frame({ stack: [NEG_1, 10n] });
+SGT(frame);
 
 console.log(frame.stack); // [1n]
 ```
@@ -82,8 +82,8 @@ console.log(frame.stack); // [1n]
 ```typescript
 // -1 > 10 = 0 (false, -1 < 10)
 const NEG_1 = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [10n, NEG_1] });
-sgt(frame);
+const frame = Frame({ stack: [10n, NEG_1] });
+SGT(frame);
 
 console.log(frame.stack); // [0n]
 ```
@@ -94,8 +94,8 @@ console.log(frame.stack); // [0n]
 // -5 > -10 = 1 (true)
 const NEG_5 = (1n << 256n) - 5n;
 const NEG_10 = (1n << 256n) - 10n;
-const frame = createFrame({ stack: [NEG_10, NEG_5] });
-sgt(frame);
+const frame = Frame({ stack: [NEG_10, NEG_5] });
+SGT(frame);
 
 console.log(frame.stack); // [1n]
 ```
@@ -105,14 +105,14 @@ console.log(frame.stack); // [1n]
 ```typescript
 // 0 > -1 = 1 (true)
 const NEG_1 = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [NEG_1, 0n] });
-sgt(frame);
+const frame = Frame({ stack: [NEG_1, 0n] });
+SGT(frame);
 
 console.log(frame.stack); // [1n]
 
 // 1 > 0 = 1 (true)
-const frame2 = createFrame({ stack: [0n, 1n] });
-sgt(frame2);
+const frame2 = Frame({ stack: [0n, 1n] });
+SGT(frame2);
 console.log(frame2.stack); // [1n]
 ```
 
@@ -122,8 +122,8 @@ console.log(frame2.stack); // [1n]
 // MAX_INT256 > MIN_INT256 = 1
 const MIN_INT256 = 1n << 255n;  // -2^255
 const MAX_INT256 = (1n << 255n) - 1n;  // 2^255 - 1
-const frame = createFrame({ stack: [MIN_INT256, MAX_INT256] });
-sgt(frame);
+const frame = Frame({ stack: [MIN_INT256, MAX_INT256] });
+SGT(frame);
 
 console.log(frame.stack); // [1n]
 ```
@@ -131,17 +131,19 @@ console.log(frame.stack); // [1n]
 ### Contrast with Unsigned GT
 
 ```typescript
+import { GT } from '@tevm/voltaire/evm/comparison';
+
 // 2^255 has bit 255 set
 const SIGN_BIT = 1n << 255n;
 
 // SGT: -2^255 > 1 = 0 (false, signed)
-const frame1 = createFrame({ stack: [1n, SIGN_BIT] });
-sgt(frame1);
+const frame1 = Frame({ stack: [1n, SIGN_BIT] });
+SGT(frame1);
 console.log(frame1.stack); // [0n]
 
 // GT: 2^255 > 1 = 1 (true, unsigned - 2^255 is huge positive)
-const frame2 = createFrame({ stack: [1n, SIGN_BIT] });
-gt(frame2);
+const frame2 = Frame({ stack: [1n, SIGN_BIT] });
+GT(frame2);
 console.log(frame2.stack); // [1n]
 ```
 
@@ -164,32 +166,44 @@ SGT shares the lowest gas tier with all comparison operations:
 ### Signed Boundary Values
 
 ```typescript
+const sgt = (a, b) => {
+  const frame = Frame({ stack: [b, a] });
+  SGT(frame);
+  return frame.stack[0];
+};
+
 const MIN_INT256 = 1n << 255n;  // -2^255
 const MAX_INT256 = (1n << 255n) - 1n;  // 2^255 - 1
 const NEG_1 = (1n << 256n) - 1n;  // -1
 
 // MAX > MIN
-sgt(createFrame({ stack: [MIN_INT256, MAX_INT256] }));  // [1n]
+console.log(sgt(MAX_INT256, MIN_INT256)); // 1n
 
 // MIN < MAX
-sgt(createFrame({ stack: [MAX_INT256, MIN_INT256] }));  // [0n]
+console.log(sgt(MIN_INT256, MAX_INT256)); // 0n
 
 // 0 > -1
-sgt(createFrame({ stack: [NEG_1, 0n] }));  // [1n]
+console.log(sgt(0n, NEG_1)); // 1n
 
 // -1 < 0
-sgt(createFrame({ stack: [0n, NEG_1] }));  // [0n]
+console.log(sgt(NEG_1, 0n)); // 0n
 ```
 
 ### Equal Values
 
 ```typescript
+const sgt = (a, b) => {
+  const frame = Frame({ stack: [b, a] });
+  SGT(frame);
+  return frame.stack[0];
+};
+
 // Any value compared to itself
 const NEG_10 = (1n << 256n) - 10n;
 
-sgt(createFrame({ stack: [20n, 20n] }));  // [0n]
-sgt(createFrame({ stack: [NEG_10, NEG_10] }));  // [0n]
-sgt(createFrame({ stack: [0n, 0n] }));  // [0n]
+console.log(sgt(20n, 20n)); // 0n
+console.log(sgt(NEG_10, NEG_10)); // 0n
+console.log(sgt(0n, 0n)); // 0n
 ```
 
 ### Sign Bit Boundary
@@ -202,29 +216,33 @@ const MAX_POS = (1n << 255n) - 1n;
 const MIN_NEG = 1n << 255n;
 
 // Unsigned: MIN_NEG > MAX_POS
-gt(createFrame({ stack: [MAX_POS, MIN_NEG] }));  // [1n]
+const unsigned = Frame({ stack: [MAX_POS, MIN_NEG] });
+GT(unsigned);
+console.log(unsigned.stack); // [1n]
 
 // Signed: MIN_NEG < MAX_POS
-sgt(createFrame({ stack: [MAX_POS, MIN_NEG] }));  // [0n]
+const signed = Frame({ stack: [MAX_POS, MIN_NEG] });
+SGT(signed);
+console.log(signed.stack); // [0n]
 ```
 
 ### Stack Underflow
 
 ```typescript
 // Not enough stack items
-const frame = createFrame({ stack: [10n] });
-const err = sgt(frame);
+const frame = Frame({ stack: [10n] });
+const err = SGT(frame);
 
 console.log(err); // { type: "StackUnderflow" }
-console.log(frame.stack); // [10n] (unchanged)
+console.log(frame.stack); // [] (the only item was removed before the check failed)
 ```
 
 ### Out of Gas
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({ stack: [10n, 20n], gasRemaining: 2n });
-const err = sgt(frame);
+const frame = Frame({ stack: [10n, 20n], gasRemaining: 2n });
+const err = SGT(frame);
 
 console.log(err); // { type: "OutOfGas" }
 console.log(frame.gasRemaining); // 0n

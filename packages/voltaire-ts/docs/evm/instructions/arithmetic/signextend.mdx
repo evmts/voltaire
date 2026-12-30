@@ -3,9 +3,9 @@ title: "SIGNEXTEND (0x0b)"
 description: "Sign extension for converting smaller signed integers to 256-bit signed representation"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -62,15 +62,15 @@ The sign bit is at position `byte_index * 8 + 7` (the MSB of that byte):
 
 ```typescript
 import { signextend } from '@tevm/voltaire/evm/arithmetic';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // Extend positive int8 value 0x7F (127)
-const frame1 = createFrame({ stack: [0n, 0x7fn] });
+const frame1 = Frame({ stack: [0x7fn, 0n] });
 const err1 = signextend(frame1);
 console.log(frame1.stack); // [0x7Fn] - positive, stays same
 
 // Extend negative int8 value 0xFF (-1)
-const frame2 = createFrame({ stack: [0n, 0xffn] });
+const frame2 = Frame({ stack: [0xffn, 0n] });
 const err2 = signextend(frame2);
 const MAX_U256 = (1n << 256n) - 1n;
 console.log(frame2.stack); // [MAX_U256] - all bits set (two's complement -1)
@@ -80,12 +80,12 @@ console.log(frame2.stack); // [MAX_U256] - all bits set (two's complement -1)
 
 ```typescript
 // Extend positive int16 value 0x7FFF (32767)
-const frame1 = createFrame({ stack: [1n, 0x7fffn] });
+const frame1 = Frame({ stack: [0x7fffn, 1n] });
 signextend(frame1);
 console.log(frame1.stack); // [0x7FFFn] - positive
 
 // Extend negative int16 value 0x8000 (-32768)
-const frame2 = createFrame({ stack: [1n, 0x8000n] });
+const frame2 = Frame({ stack: [0x8000n, 1n] });
 signextend(frame2);
 
 // Sign bit at position 15 is set, extend with 1s
@@ -99,7 +99,7 @@ console.log(frame2.stack); // [expected]
 ```typescript
 // Value 0x123 with byte_index 0
 // Should keep only lower 8 bits
-const frame = createFrame({ stack: [0n, 0x123n] });
+const frame = Frame({ stack: [0x123n, 0n] });
 signextend(frame);
 
 console.log(frame.stack); // [0x23n] - upper bits cleared
@@ -110,7 +110,7 @@ console.log(frame.stack); // [0x23n] - upper bits cleared
 ```typescript
 // byte_index >= 31 means already full 256-bit
 const MAX_U256 = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [31n, MAX_U256] });
+const frame = Frame({ stack: [MAX_U256, 31n] });
 signextend(frame);
 
 console.log(frame.stack); // [MAX_U256] - unchanged
@@ -120,7 +120,7 @@ console.log(frame.stack); // [MAX_U256] - unchanged
 
 ```typescript
 // Sign extending 0 always gives 0
-const frame = createFrame({ stack: [0n, 0n] });
+const frame = Frame({ stack: [0n, 0n] });
 signextend(frame);
 
 console.log(frame.stack); // [0n]
@@ -147,7 +147,7 @@ Despite bit manipulation complexity, SIGNEXTEND costs the same as MUL/DIV due to
 ```typescript
 // Byte 30 means sign bit at position 247 (30*8+7)
 const value = 1n << 247n; // Sign bit set
-const frame = createFrame({ stack: [30n, value] });
+const frame = Frame({ stack: [value, 30n] });
 signextend(frame);
 
 // Extend with 1s above bit 247
@@ -161,7 +161,7 @@ console.log(frame.stack); // [expected]
 
 ```typescript
 // byte_index > 31 treated same as 31 (no change)
-const frame = createFrame({ stack: [1000n, 0xffn] });
+const frame = Frame({ stack: [0xffn, 1000n] });
 signextend(frame);
 
 console.log(frame.stack); // [0xFFn] - no extension
@@ -171,7 +171,7 @@ console.log(frame.stack); // [0xFFn] - no extension
 
 ```typescript
 // Value 0x80 (byte 0, bit 7 set)
-const frame = createFrame({ stack: [0n, 0x80n] });
+const frame = Frame({ stack: [0x80n, 0n] });
 signextend(frame);
 
 // 0x80 = 10000000, sign bit set
@@ -184,7 +184,7 @@ console.log(frame.stack); // [expected]
 
 ```typescript
 // Not enough stack items
-const frame = createFrame({ stack: [0n] });
+const frame = Frame({ stack: [0n] });
 const err = signextend(frame);
 
 console.log(err); // { type: "StackUnderflow" }
@@ -194,7 +194,7 @@ console.log(err); // { type: "StackUnderflow" }
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({ stack: [0n, 0x7fn], gasRemaining: 4n });
+const frame = Frame({ stack: [0x7fn, 0n], gasRemaining: 4n });
 const err = signextend(frame);
 
 console.log(err); // { type: "OutOfGas" }
@@ -373,20 +373,20 @@ import { signextend } from './0x0b_SIGNEXTEND.js';
 
 describe('SIGNEXTEND (0x0b)', () => {
   it('extends positive 1-byte value', () => {
-    const frame = createFrame([0n, 0x7fn]);
+    const frame = createFrame([0x7fn, 0n]);
     expect(signextend(frame)).toBeNull();
     expect(frame.stack).toEqual([0x7fn]); // Positive, stays same
   });
 
   it('extends negative 1-byte value', () => {
-    const frame = createFrame([0n, 0xffn]);
+    const frame = createFrame([0xffn, 0n]);
     expect(signextend(frame)).toBeNull();
     const MAX = (1n << 256n) - 1n;
     expect(frame.stack).toEqual([MAX]); // All 1s
   });
 
   it('extends negative 2-byte value', () => {
-    const frame = createFrame([1n, 0x8000n]);
+    const frame = createFrame([0x8000n, 1n]);
     expect(signextend(frame)).toBeNull();
     // Sign bit at position 15 set, extend with 1s
     const MAX = (1n << 256n) - 1n;
@@ -395,20 +395,20 @@ describe('SIGNEXTEND (0x0b)', () => {
   });
 
   it('clears upper bits when sign bit is 0', () => {
-    const frame = createFrame([0n, 0x123n]);
+    const frame = createFrame([0x123n, 0n]);
     expect(signextend(frame)).toBeNull();
     expect(frame.stack).toEqual([0x23n]); // Keep lower 8 bits only
   });
 
   it('handles byte index 31 (no extension)', () => {
     const MAX = (1n << 256n) - 1n;
-    const frame = createFrame([31n, MAX]);
+    const frame = createFrame([MAX, 31n]);
     expect(signextend(frame)).toBeNull();
     expect(frame.stack).toEqual([MAX]); // No change
   });
 
   it('handles byte index > 31 (no extension)', () => {
-    const frame = createFrame([32n, 0xffn]);
+    const frame = createFrame([0xffn, 32n]);
     expect(signextend(frame)).toBeNull();
     expect(frame.stack).toEqual([0xffn]); // No change
   });
@@ -425,7 +425,7 @@ describe('SIGNEXTEND (0x0b)', () => {
   });
 
   it('returns OutOfGas when insufficient gas', () => {
-    const frame = createFrame([0n, 0x7fn], 4n);
+    const frame = createFrame([0x7fn, 0n], 4n);
     expect(signextend(frame)).toEqual({ type: 'OutOfGas' });
   });
 });

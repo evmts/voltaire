@@ -3,9 +3,9 @@ title: "SHA3 (0x20)"
 description: "Keccak-256 opcode that hashes arbitrary memory regions"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -39,7 +39,7 @@ hash (256-bit Keccak-256 digest as uint256)
 ```
 
 **Operation:**
-```typescript
+```text
 data = memory[offset : offset + size]
 hash = keccak256(data)  // Actual Keccak-256, not NIST SHA3-256
 push hash to stack
@@ -50,7 +50,7 @@ push hash to stack
 SHA3 reads a variable-length byte sequence from memory, computes its Keccak-256 hash, and pushes the result to the stack:
 
 1. **Pop operands:** Remove `offset` and `size` from stack (in that order)
-2. **Validate:** Ensure offset/size fit in u32 range; calculate gas costs
+2. **Validate:** Return `OutOfBounds` if the offset or the size is above `Number.MAX_SAFE_INTEGER`; calculate gas costs
 3. **Charge gas:** Base (30) + per-word (6 * ceil(size/32)) + memory expansion
 4. **Expand memory:** If accessing memory beyond current size, allocate word-aligned pages
 5. **Read data:** Copy bytes `[offset, offset+size)` from memory
@@ -66,9 +66,10 @@ Special case: If size=0, return cached hash of empty data (0xc5d2460186f7...) wi
 
 ```typescript
 import { sha3 } from '@tevm/voltaire/evm/keccak';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // Hash "transfer(address,uint256)" to get selector
-const frame = createFrame();
+const frame = Frame();
 
 // Write signature to memory
 const sig = "transfer(address,uint256)";
@@ -77,15 +78,17 @@ for (let i = 0; i < bytes.length; i++) {
   frame.memory.set(i, bytes[i]);
 }
 
-// Push offset=0, size=25
-frame.stack.push(0n);      // offset
+// The offset is on top of the size
 frame.stack.push(25n);     // size
+frame.stack.push(0n);      // offset
 
 // Execute SHA3
 sha3(frame);
 
-// Result: 0xa9059cbb2ab09eb219583f4a59a5d0623ade346d962bcd4e46b11da047c9049b
-// Selector: 0xa9059cbb (first 4 bytes)
+console.log(frame.stack); // [0xa9059cbb2ab09eb219583f4a59a5d0623ade346d962bcd4e46b11da047c9049bn]
+
+// The selector is the first 4 bytes
+console.log(frame.stack[0] >> 224n); // 0xa9059cbbn
 ```
 
 ### Event Topic Hash
@@ -129,23 +132,20 @@ All SHA3 operations cost minimum 30 gas (GasKeccak256Base).
 Additional 6 gas per 32-byte word (rounded up):
 
 ```typescript
-function wordCount(bytes) {
-  return Math.ceil(bytes / 32);
-}
+const gasOf = (size) => {
+  const frame = Frame({ stack: [size, 0n] }); // offset = 0
+  frame.memorySize = 96; // Already allocated, so there is no expansion cost
+  const before = frame.gasRemaining;
+  sha3(frame);
+  return before - frame.gasRemaining;
+};
 
-function sha3Gas(size) {
-  const baseGas = 30;
-  const wordGas = 6 * wordCount(size);
-  return baseGas + wordGas;
-}
-
-// Examples:
-sha3Gas(0)    // 30 + 0 = 30
-sha3Gas(1)    // 30 + 6 = 36 (rounds up to 1 word)
-sha3Gas(32)   // 30 + 6 = 36 (exactly 1 word)
-sha3Gas(33)   // 30 + 12 = 42 (rounds up to 2 words)
-sha3Gas(64)   // 30 + 12 = 42 (exactly 2 words)
-sha3Gas(65)   // 30 + 18 = 48 (rounds up to 3 words)
+console.log(gasOf(0n)); // 30n (30 + 0)
+console.log(gasOf(1n)); // 36n (30 + 6, rounds up to 1 word)
+console.log(gasOf(32n)); // 36n (30 + 6, exactly 1 word)
+console.log(gasOf(33n)); // 42n (30 + 12, rounds up to 2 words)
+console.log(gasOf(64n)); // 42n (30 + 12, exactly 2 words)
+console.log(gasOf(65n)); // 48n (30 + 18, rounds up to 3 words)
 ```
 
 ### Memory Expansion Cost
@@ -153,22 +153,18 @@ sha3Gas(65)   // 30 + 18 = 48 (rounds up to 3 words)
 Reading memory beyond current size triggers expansion cost:
 
 ```typescript
-function memoryExpansionCost(currentSize, accessEnd) {
-  const newSize = Math.ceil(accessEnd / 32) * 32;  // Word-align
-  if (newSize <= currentSize) return 0;
+// memory_cost(words) = words² / 512 + 3 * words, rounded down
+const gasOf = (offset, size) => {
+  const frame = Frame({ stack: [size, offset], gasRemaining: 10_000_000n });
+  sha3(frame);
+  return 10_000_000n - frame.gasRemaining;
+};
 
-  // Quadratic cost: (newWords^2 - oldWords^2) / 512 + (newWords - oldWords) * 3
-  const oldWords = currentSize / 32;
-  const newWords = newSize / 32;
-  return (newWords * newWords - oldWords * oldWords) / 512
-         + (newWords - oldWords) * 3;
-}
+// 10 bytes at offset 0 allocate 1 word: 30 + 6 + 3
+console.log(gasOf(0n, 10n)); // 39n
 
-// Example: Read 10 bytes at offset 0 (requires 1 word = 32 bytes)
-memoryExpansionCost(0, 10)  // (1 - 0)/512 + (1 - 0)*3 = 3
-
-// Example: Read 1 byte at offset 1000000 (requires 31251 words)
-// Cost is thousands of gas due to quadratic growth
+// 1 byte at offset 1000000 allocates 31251 words: 30 + 6 + 2001223
+console.log(gasOf(1_000_000n, 1n)); // 2001259n
 ```
 
 ### Total Cost
@@ -403,11 +399,10 @@ Finding two different inputs with the same hash requires ~2^128 operations (birt
 
 **Critical:** Ethereum uses Keccak-256, NOT NIST SHA3-256. Never assume compatibility:
 
-```typescript
-// These are DIFFERENT:
-const evmHash = keccak256("data");           // Ethereum opcode
-const nistHash = sha3_256("data");           // NIST standard (with 0x06 padding)
-// evmHash !== nistHash
+```text
+Hash of the empty string:
+Keccak-256 (SHA3 opcode)  c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470
+NIST SHA3-256             a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a
 ```
 
 ### Predictable Randomness Anti-Pattern
@@ -429,12 +424,13 @@ bytes32 randomness = keccak256(abi.encodePacked(block.timestamp, msg.sender));
 
 ```typescript
 // SHA3 with very large size triggers quadratic memory expansion cost
-const frame = createFrame();
+const frame = Frame();
 frame.stack.push(0x100000n);  // 1MB of data
 frame.stack.push(0n);         // offset 0
 
-// Gas cost is astronomical due to memory expansion
-// Even with large gas limit, operation may fail
+// 32768 words of memory cost 2195456 gas and hashing them costs 196638 more.
+// Frame() starts with 1000000 gas.
+console.log(sha3(frame)); // { type: "OutOfGas" }
 ```
 
 ### Uninitialized Memory Reads
@@ -449,11 +445,12 @@ assert(hash1 != hash2);
 
 ### Integer Overflow Prevention
 
-Stack values are u256, memory offsets are u32. Validation ensures no overflow:
+Stack values are u256, but the handler indexes memory with numbers. It rejects offsets and sizes above `Number.MAX_SAFE_INTEGER`:
 
 ```typescript
-// If offset + size > 2^32, operation fails
-// This prevents integer overflow in memory address calculation
+const frame = Frame({ stack: [1n, 1n << 200n] }); // size = 1, offset = 2^200
+
+console.log(sha3(frame)); // { type: "OutOfBounds" }
 ```
 
 ## Benchmarks
@@ -462,12 +459,12 @@ Gas costs reflect computational and memory expenses:
 
 | Input Size | Words | Base Gas | Word Gas | Memory | Total | Per Byte |
 |------------|-------|----------|----------|--------|-------|----------|
-| 0 bytes | 0 | 30 | 0 | 3 | 33 | - |
+| 0 bytes | 0 | 30 | 0 | 0 | 30 | - |
 | 1 byte | 1 | 30 | 6 | 3 | 39 | 39.0 |
 | 32 bytes | 1 | 30 | 6 | 3 | 39 | 1.2 |
 | 64 bytes | 2 | 30 | 12 | 6 | 48 | 0.75 |
-| 256 bytes | 8 | 30 | 48 | 12 | 90 | 0.35 |
-| 1024 bytes | 32 | 30 | 192 | 48 | 270 | 0.26 |
+| 256 bytes | 8 | 30 | 48 | 24 | 102 | 0.40 |
+| 1024 bytes | 32 | 30 | 192 | 98 | 320 | 0.31 |
 
 ## References
 

@@ -341,7 +341,7 @@ describe("SELFDESTRUCT (0xff)", () => {
 		expect(frame.gasRemaining).toBeLessThan(initialGas);
 	});
 
-	test("consumes base gas", () => {
+	test("consumes base gas and cold account access", () => {
 		const frame = createFrame();
 		frame.stack = [0n]; // beneficiary
 		const initialGas = frame.gasRemaining;
@@ -349,8 +349,8 @@ describe("SELFDESTRUCT (0xff)", () => {
 		const err = selfdestruct(frame);
 
 		expect(err).toBeNull();
-		// Base cost: 5000
-		expect(initialGas - frame.gasRemaining).toBe(5000n);
+		// 5000 base, 2600 to reach a cold beneficiary
+		expect(initialGas - frame.gasRemaining).toBe(7600n);
 	});
 
 	test("sets stopped flag", () => {

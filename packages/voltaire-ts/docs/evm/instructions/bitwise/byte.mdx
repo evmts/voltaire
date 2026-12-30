@@ -3,9 +3,9 @@ title: "BYTE (0x1a)"
 description: "Extract single byte from 256-bit word at specified big-endian index"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -60,24 +60,24 @@ else:
 ### Extract MSB (Most Significant Byte)
 
 ```typescript
-import { byte } from '@tevm/voltaire/evm/bitwise';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { BYTE } from '@tevm/voltaire/evm/bitwise';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // Extract byte 0 (MSB)
-const value = 0x123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEFn;
-const frame = createFrame({ stack: [0n, value] });
-const err = byte(frame);
+const value = 0x0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEFn;
+const frame = Frame({ stack: [value, 0n] });
+const err = BYTE(frame);
 
-console.log(frame.stack[0].toString(16));  // '12' (first byte)
+console.log(frame.stack[0].toString(16));  // '1' (the first byte is 0x01)
 ```
 
 ### Extract LSB (Least Significant Byte)
 
 ```typescript
 // Extract byte 31 (LSB)
-const value = 0x123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEFn;
-const frame = createFrame({ stack: [31n, value] });
-byte(frame);
+const value = 0x0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEFn;
+const frame = Frame({ stack: [value, 31n] });
+BYTE(frame);
 
 console.log(frame.stack[0].toString(16));  // 'ef' (last byte)
 ```
@@ -87,8 +87,8 @@ console.log(frame.stack[0].toString(16));  // 'ef' (last byte)
 ```typescript
 // Extract byte 15 (middle of 32-byte value)
 const value = 0x000000000000000000000000000000FF00000000000000000000000000000000n;
-const frame = createFrame({ stack: [15n, value] });
-byte(frame);
+const frame = Frame({ stack: [value, 15n] });
+BYTE(frame);
 
 console.log(frame.stack[0].toString(16));  // 'ff'
 ```
@@ -98,8 +98,8 @@ console.log(frame.stack[0].toString(16));  // 'ff'
 ```typescript
 // Index >= 32 returns 0
 const value = 0x123456789ABCDEFn;
-const frame = createFrame({ stack: [32n, value] });
-byte(frame);
+const frame = Frame({ stack: [value, 32n] });
+BYTE(frame);
 
 console.log(frame.stack[0]);  // 0n
 ```
@@ -108,10 +108,10 @@ console.log(frame.stack[0]);  // 0n
 
 ```typescript
 // Extract specific byte from address
-const addr = 0x000000000000000000000000dEaDbEeFcAfE1234567890ABCDEf12345678n;
+const addr = 0x000000000000000000000000dEaDbEeFcAfE1234567890ABCDEf1234567890ABn;
 // Address starts at byte 12 (160 bits / 8 = 20 bytes, offset from byte 12)
-const frame = createFrame({ stack: [12n, addr] });
-byte(frame);
+const frame = Frame({ stack: [addr, 12n] });
+BYTE(frame);
 
 console.log(frame.stack[0].toString(16));  // 'de' (first byte of address)
 ```
@@ -122,20 +122,14 @@ console.log(frame.stack[0].toString(16));  // 'de' (first byte of address)
 // Extract all 32 bytes
 const value = 0x0123456789ABCDEFn;  // Only lower bytes set
 
-for (let i = 0; i < 32; i++) {
-  const frame = createFrame({ stack: [BigInt(i), value] });
-  byte(frame);
-  const byteVal = frame.stack[0];
+const bytes = Array.from({ length: 32 }, (_, i) => {
+  const frame = Frame({ stack: [value, BigInt(i)] });
+  BYTE(frame);
+  return frame.stack[0];
+});
 
-  if (byteVal !== 0n) {
-    console.log(`Byte ${i}: 0x${byteVal.toString(16)}`);
-  }
-}
-// Output:
-// Byte 24: 0x01
-// Byte 25: 0x23
-// Byte 26: 0x45
-// ...
+console.log(bytes.slice(0, 24).every((byte) => byte === 0n)); // true
+console.log(bytes.slice(24)); // [0x01n, 0x23n, 0x45n, 0x67n, 0x89n, 0xABn, 0xCDn, 0xEFn]
 ```
 
 ## Gas Cost
@@ -155,8 +149,8 @@ BYTE shares the lowest gas tier with:
 ```typescript
 // Byte 0 is most significant byte
 const value = 0xFF00000000000000000000000000000000000000000000000000000000000000n;
-const frame = createFrame({ stack: [0n, value] });
-byte(frame);
+const frame = Frame({ stack: [value, 0n] });
+BYTE(frame);
 
 console.log(frame.stack[0].toString(16));  // 'ff'
 ```
@@ -166,8 +160,8 @@ console.log(frame.stack[0].toString(16));  // 'ff'
 ```typescript
 // Byte 31 is least significant byte
 const value = 0x00000000000000000000000000000000000000000000000000000000000000FFn;
-const frame = createFrame({ stack: [31n, value] });
-byte(frame);
+const frame = Frame({ stack: [value, 31n] });
+BYTE(frame);
 
 console.log(frame.stack[0].toString(16));  // 'ff'
 ```
@@ -179,9 +173,9 @@ console.log(frame.stack[0].toString(16));  // 'ff'
 const value = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFn;
 
 for (const idx of [32n, 100n, 256n, (1n << 255n)]) {
-  const frame = createFrame({ stack: [idx, value] });
-  byte(frame);
-  console.log(frame.stack[0]);  // 0n for all
+  const frame = Frame({ stack: [value, idx] });
+  BYTE(frame);
+  console.log(frame.stack[0]);  // 0n (every time)
 }
 ```
 
@@ -189,8 +183,8 @@ for (const idx of [32n, 100n, 256n, (1n << 255n)]) {
 
 ```typescript
 // All bytes are 0
-const frame = createFrame({ stack: [15n, 0n] });
-byte(frame);
+const frame = Frame({ stack: [0n, 15n] });
+BYTE(frame);
 
 console.log(frame.stack[0]);  // 0n
 ```
@@ -200,8 +194,8 @@ console.log(frame.stack[0]);  // 0n
 ```typescript
 // All bytes are 0xFF
 const MAX = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [15n, MAX] });
-byte(frame);
+const frame = Frame({ stack: [MAX, 15n] });
+BYTE(frame);
 
 console.log(frame.stack[0].toString(16));  // 'ff'
 ```
@@ -210,8 +204,8 @@ console.log(frame.stack[0].toString(16));  // 'ff'
 
 ```typescript
 // Insufficient stack items
-const frame = createFrame({ stack: [5n] });
-const err = byte(frame);
+const frame = Frame({ stack: [5n] });
+const err = BYTE(frame);
 
 console.log(err);  // { type: "StackUnderflow" }
 ```
@@ -220,8 +214,8 @@ console.log(err);  // { type: "StackUnderflow" }
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({ stack: [5n, 0x123n], gasRemaining: 2n });
-const err = byte(frame);
+const frame = Frame({ stack: [0x123n, 5n], gasRemaining: 2n });
+const err = BYTE(frame);
 
 console.log(err);  // { type: "OutOfGas" }
 console.log(frame.gasRemaining);  // 0n
@@ -340,7 +334,7 @@ function isUtf8Continuation(bytes32 data, uint256 byteIndex) pure returns (bool)
 /**
  * BYTE opcode (0x1a) - Extract byte at index i from value x
  */
-export function byte(frame: FrameType): EvmError | null {
+export function BYTE(frame: FrameType): EvmError | null {
   // Consume gas (GasFastestStep = 3)
   frame.gasRemaining -= 3n;
   if (frame.gasRemaining < 0n) {
@@ -382,41 +376,41 @@ import { byte } from './byte.js';
 describe('BYTE (0x1a)', () => {
   it('extracts MSB (byte 0)', () => {
     const value = 0xFF00000000000000000000000000000000000000000000000000000000000000n;
-    const frame = createFrame({ stack: [0n, value] });
+    const frame = createFrame({ stack: [value, 0n] });
     expect(byte(frame)).toBeNull();
     expect(frame.stack[0]).toBe(0xFFn);
   });
 
   it('extracts LSB (byte 31)', () => {
     const value = 0x00000000000000000000000000000000000000000000000000000000000000FFn;
-    const frame = createFrame({ stack: [31n, value] });
+    const frame = createFrame({ stack: [value, 31n] });
     expect(byte(frame)).toBeNull();
     expect(frame.stack[0]).toBe(0xFFn);
   });
 
   it('extracts middle byte', () => {
     const value = 0x000000000000000000000000000000AB00000000000000000000000000000000n;
-    const frame = createFrame({ stack: [15n, value] });
+    const frame = createFrame({ stack: [value, 15n] });
     expect(byte(frame)).toBeNull();
     expect(frame.stack[0]).toBe(0xABn);
   });
 
   it('returns 0 for index >= 32', () => {
     const value = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFn;
-    const frame = createFrame({ stack: [32n, value] });
+    const frame = createFrame({ stack: [value, 32n] });
     expect(byte(frame)).toBeNull();
     expect(frame.stack[0]).toBe(0n);
   });
 
   it('returns 0 for large index', () => {
     const value = 0x123456n;
-    const frame = createFrame({ stack: [1000n, value] });
+    const frame = createFrame({ stack: [value, 1000n] });
     expect(byte(frame)).toBeNull();
     expect(frame.stack[0]).toBe(0n);
   });
 
   it('extracts from zero value', () => {
-    const frame = createFrame({ stack: [15n, 0n] });
+    const frame = createFrame({ stack: [0n, 15n] });
     expect(byte(frame)).toBeNull();
     expect(frame.stack[0]).toBe(0n);
   });
@@ -424,7 +418,7 @@ describe('BYTE (0x1a)', () => {
   it('extracts all bytes from MAX value', () => {
     const MAX = (1n << 256n) - 1n;
     for (let i = 0; i < 32; i++) {
-      const frame = createFrame({ stack: [BigInt(i), MAX] });
+      const frame = createFrame({ stack: [MAX, BigInt(i)] });
       expect(byte(frame)).toBeNull();
       expect(frame.stack[0]).toBe(0xFFn);
     }
@@ -436,7 +430,7 @@ describe('BYTE (0x1a)', () => {
   });
 
   it('returns OutOfGas when insufficient gas', () => {
-    const frame = createFrame({ stack: [5n, 0x123n], gasRemaining: 2n });
+    const frame = createFrame({ stack: [0x123n, 5n], gasRemaining: 2n });
     expect(byte(frame)).toEqual({ type: 'OutOfGas' });
   });
 });

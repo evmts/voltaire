@@ -3,9 +3,9 @@ title: "AND (0x16)"
 description: "Bitwise AND operation for bit masking and flag management on 256-bit values"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -54,14 +54,14 @@ AND pops two values from the stack, performs bitwise AND on each corresponding b
 ### Basic Masking
 
 ```typescript
-import { and } from '@tevm/voltaire/evm/bitwise';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { AND } from '@tevm/voltaire/evm/bitwise';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // Extract lower 8 bits (least significant byte)
 const value = 0x123456789ABCDEFn;
 const mask = 0xFFn;
-const frame = createFrame({ stack: [value, mask] });
-const err = and(frame);
+const frame = Frame({ stack: [mask, value] });
+const err = AND(frame);
 
 console.log(frame.stack); // [0xEFn]
 ```
@@ -72,11 +72,10 @@ console.log(frame.stack); // [0xEFn]
 // Extract 160-bit address from packed uint256
 const packed = 0x000000000000000000000000dEaDbEeFcAfE1234567890abcdef1234567890ABn;
 const addressMask = (1n << 160n) - 1n;  // 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
-const frame = createFrame({ stack: [packed, addressMask] });
-and(frame);
+const frame = Frame({ stack: [addressMask, packed] });
+AND(frame);
 
-console.log(frame.stack[0].toString(16));
-// 'deadbeefcafe1234567890abcdef1234567890ab'
+console.log(frame.stack[0].toString(16)); // 'deadbeefcafe1234567890abcdef1234567890ab'
 ```
 
 ### Check Multiple Flags
@@ -85,8 +84,8 @@ console.log(frame.stack[0].toString(16));
 // Check if both FLAG_A and FLAG_B are set
 const FLAGS_AB = (1n << 0n) | (1n << 1n);  // 0b11
 const value = 0b1011n;  // Has flags 0, 1, 3
-const frame = createFrame({ stack: [value, FLAGS_AB] });
-and(frame);
+const frame = Frame({ stack: [FLAGS_AB, value] });
+AND(frame);
 
 const hasBoth = frame.stack[0] === FLAGS_AB;
 console.log(hasBoth);  // true (bits 0 and 1 are both set)
@@ -95,13 +94,13 @@ console.log(hasBoth);  // true (bits 0 and 1 are both set)
 ### Isolate Specific Bytes
 
 ```typescript
-// Extract bytes 12-15 (middle 4 bytes of address-like value)
+// Extract the first 4 bytes of a 20-byte value
 const value = 0x1122334455667788990011223344556677889900n;
 const mask = 0xFFFFFFFF00000000000000000000000000000000n;
-const frame = createFrame({ stack: [value, mask] });
-and(frame);
+const frame = Frame({ stack: [mask, value] });
+AND(frame);
 
-const extracted = frame.stack[0] >> 160n;
+const extracted = frame.stack[0] >> 128n;
 console.log(extracted.toString(16));  // '11223344'
 ```
 
@@ -112,13 +111,13 @@ console.log(extracted.toString(16));  // '11223344'
 const a = 0xAAAAAAAAn;
 const b = 0x55555555n;
 
-const frame1 = createFrame({ stack: [a, b] });
-and(frame1);
+const frame1 = Frame({ stack: [b, a] });
+AND(frame1);
 
-const frame2 = createFrame({ stack: [b, a] });
-and(frame2);
+const frame2 = Frame({ stack: [a, b] });
+AND(frame2);
 
-console.log(frame1.stack[0] === frame2.stack[0]);  // true (both = 0)
+console.log(frame1.stack, frame2.stack);  // [0n], [0n]
 ```
 
 ## Gas Cost
@@ -140,8 +139,8 @@ AND shares the lowest gas tier with:
 // AND with all ones
 const MAX = (1n << 256n) - 1n;
 const value = 0x123456n;
-const frame = createFrame({ stack: [value, MAX] });
-and(frame);
+const frame = Frame({ stack: [MAX, value] });
+AND(frame);
 
 console.log(frame.stack[0] === value);  // true (identity)
 ```
@@ -151,8 +150,8 @@ console.log(frame.stack[0] === value);  // true (identity)
 ```typescript
 // AND with zero
 const value = 0x123456n;
-const frame = createFrame({ stack: [value, 0n] });
-and(frame);
+const frame = Frame({ stack: [0n, value] });
+AND(frame);
 
 console.log(frame.stack[0]);  // 0n
 ```
@@ -162,8 +161,8 @@ console.log(frame.stack[0]);  // 0n
 ```typescript
 // MAX & MAX = MAX
 const MAX = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [MAX, MAX] });
-and(frame);
+const frame = Frame({ stack: [MAX, MAX] });
+AND(frame);
 
 console.log(frame.stack[0] === MAX);  // true
 ```
@@ -174,8 +173,8 @@ console.log(frame.stack[0] === MAX);  // true
 // Alternating bit patterns
 const pattern1 = 0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAn;
 const pattern2 = 0x5555555555555555555555555555555555555555555555555555555555555555n;
-const frame = createFrame({ stack: [pattern1, pattern2] });
-and(frame);
+const frame = Frame({ stack: [pattern2, pattern1] });
+AND(frame);
 
 console.log(frame.stack[0]);  // 0n (no overlapping bits)
 ```
@@ -184,8 +183,8 @@ console.log(frame.stack[0]);  // 0n (no overlapping bits)
 
 ```typescript
 // Insufficient stack items
-const frame = createFrame({ stack: [0x123n] });
-const err = and(frame);
+const frame = Frame({ stack: [0x123n] });
+const err = AND(frame);
 
 console.log(err);  // { type: "StackUnderflow" }
 ```
@@ -194,8 +193,8 @@ console.log(err);  // { type: "StackUnderflow" }
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({ stack: [0x123n, 0x456n], gasRemaining: 2n });
-const err = and(frame);
+const frame = Frame({ stack: [0x456n, 0x123n], gasRemaining: 2n });
+const err = AND(frame);
 
 console.log(err);  // { type: "OutOfGas" }
 console.log(frame.gasRemaining);  // 0n
@@ -306,7 +305,7 @@ import { op_and } from './and.js';
 
 describe('AND (0x16)', () => {
   it('performs basic AND', () => {
-    const frame = createFrame({ stack: [0b1100n, 0b1010n] });
+    const frame = createFrame({ stack: [0b1010n, 0b1100n] });
     expect(op_and(frame)).toBeNull();
     expect(frame.stack[0]).toBe(0b1000n);
   });
@@ -314,7 +313,7 @@ describe('AND (0x16)', () => {
   it('extracts address mask', () => {
     const packed = 0x000000000000000000000000deadbeefn;
     const mask = (1n << 160n) - 1n;
-    const frame = createFrame({ stack: [packed, mask] });
+    const frame = createFrame({ stack: [mask, packed] });
     expect(op_and(frame)).toBeNull();
     expect(frame.stack[0]).toBe(0xdeadbeefn);
   });
@@ -322,13 +321,13 @@ describe('AND (0x16)', () => {
   it('handles identity (AND with all ones)', () => {
     const MAX = (1n << 256n) - 1n;
     const value = 0x123456n;
-    const frame = createFrame({ stack: [value, MAX] });
+    const frame = createFrame({ stack: [MAX, value] });
     expect(op_and(frame)).toBeNull();
     expect(frame.stack[0]).toBe(value);
   });
 
   it('handles null element (AND with zero)', () => {
-    const frame = createFrame({ stack: [0x123456n, 0n] });
+    const frame = createFrame({ stack: [0n, 0x123456n] });
     expect(op_and(frame)).toBeNull();
     expect(frame.stack[0]).toBe(0n);
   });
@@ -336,8 +335,8 @@ describe('AND (0x16)', () => {
   it('is commutative', () => {
     const a = 0xAAAAn;
     const b = 0x5555n;
-    const frame1 = createFrame({ stack: [a, b] });
-    const frame2 = createFrame({ stack: [b, a] });
+    const frame1 = createFrame({ stack: [b, a] });
+    const frame2 = createFrame({ stack: [a, b] });
     op_and(frame1);
     op_and(frame2);
     expect(frame1.stack[0]).toBe(frame2.stack[0]);
@@ -349,7 +348,7 @@ describe('AND (0x16)', () => {
   });
 
   it('returns OutOfGas when insufficient gas', () => {
-    const frame = createFrame({ stack: [0x123n, 0x456n], gasRemaining: 2n });
+    const frame = createFrame({ stack: [0x456n, 0x123n], gasRemaining: 2n });
     expect(op_and(frame)).toEqual({ type: 'OutOfGas' });
   });
 });

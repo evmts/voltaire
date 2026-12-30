@@ -3,9 +3,9 @@ title: "MLOAD (0x51)"
 description: "Load 32-byte word from memory at given offset"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -51,9 +51,9 @@ MLOAD pops an offset from the stack, reads 32 bytes starting at that offset, and
 
 ```typescript
 import { mload } from '@tevm/voltaire/evm/memory';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
-const frame = createFrame();
+const frame = Frame();
 
 // Write test data at offset 0
 frame.memory.set(0, 0x12);
@@ -65,14 +65,14 @@ frame.memory.set(3, 0x78);
 frame.stack.push(0n);  // offset
 const err = mload(frame);
 
-console.log(frame.stack[0]);  // 0x12345678_00000000_...00000000n
+console.log(frame.stack[0]);  // 0x12345678n << 224n
 console.log(frame.pc);         // 1 (incremented)
 ```
 
 ### Load from Uninitialized Memory
 
 ```typescript
-const frame = createFrame();
+const frame = Frame();
 frame.stack.push(0n);  // offset
 
 mload(frame);
@@ -85,7 +85,7 @@ console.log(frame.memorySize);  // 32 (expanded to 1 word)
 ### Load with Non-Zero Offset
 
 ```typescript
-const frame = createFrame();
+const frame = Frame();
 
 // Write pattern starting at offset 32
 for (let i = 0; i < 32; i++) {
@@ -96,13 +96,13 @@ frame.stack.push(32n);  // offset
 mload(frame);
 
 // Result: bytes 0-31 (each byte contains its index)
-console.log(frame.stack[0]);  // 0x00010203_...1f n
+console.log(frame.stack[0]);  // 0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1fn
 ```
 
 ### Multiple Reads
 
 ```typescript
-const frame = createFrame();
+const frame = Frame();
 
 // Initialize memory
 for (let i = 0; i < 64; i++) {
@@ -131,15 +131,16 @@ console.log(word1 !== word2);  // true (different data)
 **Formula:**
 ```
 words_required = ceil((offset + 32) / 32)
-expansion_cost = (words_required)² / 512 + 3 * (words_required - words_old)
+memory_cost(words) = words² / 512 + 3 * words
+expansion_cost = memory_cost(words_required) - memory_cost(words_old)
 total_cost = 3 + expansion_cost
 ```
 
 **Examples:**
 
-- **Reading bytes 0-31:** 1 word, no prior expansion: 3 gas
-- **Reading bytes 1-32:** 2 words (rounds up), 1 word prior: 3 + (4 - 1) = 6 gas
-- **Reading bytes 0-4095:** ~125 words: 3 + (125² / 512 + expansion) ≈ 3 + 30 = 33 gas
+- **Reading bytes 0-31:** 1 word, empty memory: 3 + 3 = 6 gas
+- **Reading bytes 1-32:** 2 words (rounds up), 1 word prior: 3 + (6 - 3) = 6 gas
+- **Reading bytes 4064-4095:** 128 words, empty memory: 3 + (128² / 512 + 3 * 128) = 3 + 416 = 419 gas
 
 Memory is expensive for large accesses due to quadratic expansion formula.
 
@@ -149,7 +150,7 @@ Memory is expensive for large accesses due to quadratic expansion formula.
 
 ```typescript
 // Reading at non-word-aligned offset
-const frame = createFrame();
+const frame = Frame();
 
 // Write at offset 1
 frame.memory.set(1, 0xff);
@@ -158,25 +159,25 @@ mload(frame);
 
 // Reads bytes 1-32, expands memory to 2 words (64 bytes)
 console.log(frame.memorySize);  // 64
-console.log(frame.stack[0]);    // 0xff000000_...00000000n
+console.log(frame.stack[0]);    // 0xffn << 248n
 ```
 
 ### Maximum Offset
 
 ```typescript
-const frame = createFrame({ gasRemaining: 1000000000n });
+const frame = Frame({ gasRemaining: 1000000000n });
 
 const maxOffset = BigInt(Number.MAX_SAFE_INTEGER);
 frame.stack.push(maxOffset);
 
 const err = mload(frame);
-console.log(err);  // May be OutOfGas if expansion is too large
+console.log(err);  // { type: "OutOfGas" } (the expansion costs more than all the gas)
 ```
 
 ### Out of Bounds
 
 ```typescript
-const frame = createFrame({ gasRemaining: 2n });
+const frame = Frame({ gasRemaining: 2n });
 
 frame.stack.push(0n);
 const err = mload(frame);
@@ -187,7 +188,7 @@ console.log(err);  // { type: "OutOfGas" }
 ### Stack Underflow
 
 ```typescript
-const frame = createFrame();
+const frame = Frame();
 
 // No offset on stack
 const err = mload(frame);

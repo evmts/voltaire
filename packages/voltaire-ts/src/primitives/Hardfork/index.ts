@@ -2,6 +2,7 @@
 import { allIds as _allIds } from "./allIds.js";
 import { allNames as _allNames } from "./allNames.js";
 import { compare as _compare } from "./compare.js";
+import * as constants from "./constants.js";
 import { equals as _equals } from "./equals.js";
 import { fromString as _fromString } from "./fromString.js";
 import { gt as _gt } from "./gt.js";
@@ -96,6 +97,7 @@ export const range: (start: HardforkType, end: HardforkType) => HardforkType[] =
 
 // Namespace export
 export const Hardfork = {
+	...constants,
 	fromString,
 	toString,
 	isValidName,

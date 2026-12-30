@@ -5,6 +5,8 @@ import { popStack } from "../../Frame/popStack.js";
 /**
  * POP opcode (0x50) - Remove top item from stack
  *
+ * Gas: 2 (GasQuickStep)
+ *
  * @param {import("../../Frame/FrameType.js").BrandedFrame} frame - Frame instance
  * @returns {import("../../Frame/FrameType.js").EvmError | null} Error if operation fails
  */

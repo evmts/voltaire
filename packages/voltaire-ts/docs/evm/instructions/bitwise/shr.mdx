@@ -3,9 +3,9 @@ title: "SHR (0x1c)"
 description: "Logical shift right operation for efficient division by powers of 2 (EIP-145, Constantinople+)"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -56,12 +56,12 @@ Result is value shifted right by shift positions, with zeros filling vacated hig
 ### Basic Right Shift
 
 ```typescript
-import { shr } from '@tevm/voltaire/evm/bitwise';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { SHR } from '@tevm/voltaire/evm/bitwise';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // Shift 0xFF00 right by 8 bits (divide by 256)
-const frame = createFrame({ stack: [8n, 0xFF00n] });
-const err = shr(frame);
+const frame = Frame({ stack: [0xFF00n, 8n] });
+const err = SHR(frame);
 
 console.log(frame.stack[0].toString(16));  // 'ff'
 ```
@@ -71,8 +71,8 @@ console.log(frame.stack[0].toString(16));  // 'ff'
 ```typescript
 // Shift right by N = divide by 2^N
 // 40 >> 3 = 40 / 8 = 5
-const frame = createFrame({ stack: [3n, 40n] });
-shr(frame);
+const frame = Frame({ stack: [40n, 3n] });
+SHR(frame);
 
 console.log(frame.stack[0]);  // 5n
 ```
@@ -82,8 +82,8 @@ console.log(frame.stack[0]);  // 5n
 ```typescript
 // Shift by 0 positions = identity
 const value = 0x123456n;
-const frame = createFrame({ stack: [0n, value] });
-shr(frame);
+const frame = Frame({ stack: [value, 0n] });
+SHR(frame);
 
 console.log(frame.stack[0] === value);  // true
 ```
@@ -93,8 +93,8 @@ console.log(frame.stack[0] === value);  // true
 ```typescript
 // Shift >= 256 results in 0
 const value = 0xFFFFFFFFn;
-const frame = createFrame({ stack: [256n, value] });
-shr(frame);
+const frame = Frame({ stack: [value, 256n] });
+SHR(frame);
 
 console.log(frame.stack[0]);  // 0n
 ```
@@ -104,8 +104,8 @@ console.log(frame.stack[0]);  // 0n
 ```typescript
 // Extract upper 128 bits
 const value = 0x123456789ABCDEF0n << 128n | 0xFEDCBA9876543210n;
-const frame = createFrame({ stack: [128n, value] });
-shr(frame);
+const frame = Frame({ stack: [value, 128n] });
+SHR(frame);
 
 console.log(frame.stack[0].toString(16));  // '123456789abcdef0'
 ```
@@ -115,8 +115,8 @@ console.log(frame.stack[0].toString(16));  // '123456789abcdef0'
 ```typescript
 // SHR treats as unsigned (zero-fill)
 const negativeValue = 1n << 255n;  // MSB set (negative in two's complement)
-const frame = createFrame({ stack: [1n, negativeValue] });
-shr(frame);
+const frame = Frame({ stack: [negativeValue, 1n] });
+SHR(frame);
 
 // Result: MSB is now 0 (zero-filled, becomes positive)
 const expected = 1n << 254n;  // 0x4000...0000
@@ -145,8 +145,8 @@ assembly { result := shr(shift, value) }  // 3 gas
 
 ```typescript
 // Shifting zero always yields zero
-const frame = createFrame({ stack: [100n, 0n] });
-shr(frame);
+const frame = Frame({ stack: [0n, 100n] });
+SHR(frame);
 
 console.log(frame.stack[0]);  // 0n
 ```
@@ -156,8 +156,8 @@ console.log(frame.stack[0]);  // 0n
 ```typescript
 // No shift = identity
 const value = 0xDEADBEEFn;
-const frame = createFrame({ stack: [0n, value] });
-shr(frame);
+const frame = Frame({ stack: [value, 0n] });
+SHR(frame);
 
 console.log(frame.stack[0] === value);  // true
 ```
@@ -167,8 +167,8 @@ console.log(frame.stack[0] === value);  // true
 ```typescript
 // Shift right by 1 = divide by 2 (truncate)
 const value = 43n;
-const frame = createFrame({ stack: [1n, value] });
-shr(frame);
+const frame = Frame({ stack: [value, 1n] });
+SHR(frame);
 
 console.log(frame.stack[0]);  // 21n (truncated)
 ```
@@ -178,8 +178,8 @@ console.log(frame.stack[0]);  // 21n (truncated)
 ```typescript
 // Shift to LSB position
 const value = 1n << 255n;  // MSB set
-const frame = createFrame({ stack: [255n, value] });
-shr(frame);
+const frame = Frame({ stack: [value, 255n] });
+SHR(frame);
 
 console.log(frame.stack[0]);  // 1n
 ```
@@ -189,9 +189,9 @@ console.log(frame.stack[0]);  // 1n
 ```typescript
 // Any shift >= 256 yields 0
 for (const shift of [256n, 257n, 1000n, (1n << 200n)]) {
-  const frame = createFrame({ stack: [shift, 0xFFFFn] });
-  shr(frame);
-  console.log(frame.stack[0]);  // 0n for all
+  const frame = Frame({ stack: [0xFFFFn, shift] });
+  SHR(frame);
+  console.log(frame.stack[0]);  // 0n (every time)
 }
 ```
 
@@ -200,8 +200,8 @@ for (const shift of [256n, 257n, 1000n, (1n << 200n)]) {
 ```typescript
 // SHR treats MSB as regular bit (unsigned)
 const value = (1n << 255n) | 0xFFn;  // MSB set + lower bits
-const frame = createFrame({ stack: [8n, value] });
-shr(frame);
+const frame = Frame({ stack: [value, 8n] });
+SHR(frame);
 
 // Result: MSB shifted right, zero-filled
 const expected = (1n << 247n) | 0n;
@@ -213,8 +213,8 @@ console.log(frame.stack[0] === expected);  // true (MSB now at bit 247)
 ```typescript
 // Low bits are discarded
 const value = 0xFFFFn;  // Binary: ...1111111111111111
-const frame = createFrame({ stack: [4n, value] });
-shr(frame);
+const frame = Frame({ stack: [value, 4n] });
+SHR(frame);
 
 console.log(frame.stack[0].toString(16));  // 'fff' (lower 4 bits discarded)
 ```
@@ -223,11 +223,11 @@ console.log(frame.stack[0].toString(16));  // 'fff' (lower 4 bits discarded)
 
 ```typescript
 // SHR is invalid before Constantinople
-const frame = createFrame({
-  stack: [8n, 0xFF00n],
+const frame = Frame({
+  stack: [0xFF00n, 8n],
   hardfork: 'byzantium'  // Before Constantinople
 });
-const err = shr(frame);
+const err = SHR(frame);
 
 console.log(err);  // { type: "InvalidOpcode" }
 ```
@@ -236,8 +236,8 @@ console.log(err);  // { type: "InvalidOpcode" }
 
 ```typescript
 // Insufficient stack items
-const frame = createFrame({ stack: [8n] });
-const err = shr(frame);
+const frame = Frame({ stack: [8n] });
+const err = SHR(frame);
 
 console.log(err);  // { type: "StackUnderflow" }
 ```
@@ -246,8 +246,8 @@ console.log(err);  // { type: "StackUnderflow" }
 
 ```typescript
 // Insufficient gas
-const frame = createFrame({ stack: [8n, 0xFF00n], gasRemaining: 2n });
-const err = shr(frame);
+const frame = Frame({ stack: [0xFF00n, 8n], gasRemaining: 2n });
+const err = SHR(frame);
 
 console.log(err);  // { type: "OutOfGas" }
 console.log(frame.gasRemaining);  // 0n
@@ -328,7 +328,7 @@ function getNibble(uint256 value, uint256 nibblePos) pure returns (uint8) {
 /**
  * SHR opcode (0x1c) - Logical shift right operation (EIP-145)
  */
-export function shr(frame: FrameType): EvmError | null {
+export function SHR(frame: FrameType): EvmError | null {
   // Check hardfork (Constantinople or later)
   if (frame.hardfork.isBefore('constantinople')) {
     return { type: "InvalidOpcode" };
@@ -374,40 +374,40 @@ import { shr } from './shr.js';
 
 describe('SHR (0x1c)', () => {
   it('shifts right by 8 bits', () => {
-    const frame = createFrame({ stack: [8n, 0xFF00n] });
+    const frame = createFrame({ stack: [0xFF00n, 8n] });
     expect(shr(frame)).toBeNull();
     expect(frame.stack[0]).toBe(0xFFn);
   });
 
   it('divides by power of 2', () => {
-    const frame = createFrame({ stack: [3n, 40n] });
+    const frame = createFrame({ stack: [40n, 3n] });
     expect(shr(frame)).toBeNull();
     expect(frame.stack[0]).toBe(5n);  // 40 / 2^3
   });
 
   it('handles zero shift (identity)', () => {
     const value = 0x123456n;
-    const frame = createFrame({ stack: [0n, value] });
+    const frame = createFrame({ stack: [value, 0n] });
     expect(shr(frame)).toBeNull();
     expect(frame.stack[0]).toBe(value);
   });
 
   it('returns 0 for shift >= 256', () => {
-    const frame = createFrame({ stack: [256n, 0xFFFFFFFFn] });
+    const frame = createFrame({ stack: [0xFFFFFFFFn, 256n] });
     expect(shr(frame)).toBeNull();
     expect(frame.stack[0]).toBe(0n);
   });
 
   it('extracts MSB', () => {
     const value = 1n << 255n;
-    const frame = createFrame({ stack: [255n, value] });
+    const frame = createFrame({ stack: [value, 255n] });
     expect(shr(frame)).toBeNull();
     expect(frame.stack[0]).toBe(1n);
   });
 
   it('zero-fills on negative values (logical shift)', () => {
     const value = 1n << 255n;  // MSB set (negative if signed)
-    const frame = createFrame({ stack: [1n, value] });
+    const frame = createFrame({ stack: [value, 1n] });
     expect(shr(frame)).toBeNull();
 
     // Logical shift: zero-filled
@@ -416,21 +416,21 @@ describe('SHR (0x1c)', () => {
 
   it('truncates low bits', () => {
     const value = 0xFFFFn;
-    const frame = createFrame({ stack: [4n, value] });
+    const frame = createFrame({ stack: [value, 4n] });
     expect(shr(frame)).toBeNull();
     expect(frame.stack[0]).toBe(0xFFFn);
   });
 
   it('extracts high bits', () => {
     const value = (0x123456n << 128n) | 0xABCDEFn;
-    const frame = createFrame({ stack: [128n, value] });
+    const frame = createFrame({ stack: [value, 128n] });
     expect(shr(frame)).toBeNull();
     expect(frame.stack[0]).toBe(0x123456n);
   });
 
   it('returns InvalidOpcode before Constantinople', () => {
     const frame = createFrame({
-      stack: [8n, 0xFF00n],
+      stack: [0xFF00n, 8n],
       hardfork: 'byzantium'
     });
     expect(shr(frame)).toEqual({ type: 'InvalidOpcode' });
@@ -442,7 +442,7 @@ describe('SHR (0x1c)', () => {
   });
 
   it('returns OutOfGas when insufficient gas', () => {
-    const frame = createFrame({ stack: [8n, 0xFF00n], gasRemaining: 2n });
+    const frame = createFrame({ stack: [0xFF00n, 8n], gasRemaining: 2n });
     expect(shr(frame)).toEqual({ type: 'OutOfGas' });
   });
 });

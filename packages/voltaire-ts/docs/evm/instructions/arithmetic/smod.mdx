@@ -3,9 +3,9 @@ title: "SMOD (0x07)"
 description: "Signed modulo operation using two's complement representation"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -58,10 +58,10 @@ SMOD interprets 256-bit values as signed integers using two's complement:
 
 ```typescript
 import { smod } from '@tevm/voltaire/evm/arithmetic';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
 // 10 % 3 = 1
-const frame = createFrame({ stack: [10n, 3n] });
+const frame = Frame({ stack: [3n, 10n] });
 const err = smod(frame);
 
 console.log(frame.stack); // [1n]
@@ -73,7 +73,7 @@ console.log(frame.stack); // [1n]
 // -10 % 3 = -1 (result has same sign as dividend)
 // -10 in two's complement: 2^256 - 10
 const neg10 = (1n << 256n) - 10n;
-const frame = createFrame({ stack: [neg10, 3n] });
+const frame = Frame({ stack: [3n, neg10] });
 smod(frame);
 
 // Result: -1 in two's complement
@@ -86,7 +86,7 @@ console.log(frame.stack); // [neg1]
 ```typescript
 // 10 % -3 = 1 (result has sign of dividend, not modulus)
 const neg3 = (1n << 256n) - 3n;
-const frame = createFrame({ stack: [10n, neg3] });
+const frame = Frame({ stack: [neg3, 10n] });
 smod(frame);
 
 console.log(frame.stack); // [1n]
@@ -98,7 +98,7 @@ console.log(frame.stack); // [1n]
 // -10 % -3 = -1 (result follows dividend sign)
 const neg10 = (1n << 256n) - 10n;
 const neg3 = (1n << 256n) - 3n;
-const frame = createFrame({ stack: [neg10, neg3] });
+const frame = Frame({ stack: [neg3, neg10] });
 smod(frame);
 
 const neg1 = (1n << 256n) - 1n;
@@ -111,7 +111,7 @@ console.log(frame.stack); // [neg1]
 // MIN_INT % -1 = 0 (special case)
 const MIN_INT = 1n << 255n;
 const negOne = (1n << 256n) - 1n;
-const frame = createFrame({ stack: [MIN_INT, negOne] });
+const frame = Frame({ stack: [negOne, MIN_INT] });
 smod(frame);
 
 console.log(frame.stack); // [0n]
@@ -137,7 +137,7 @@ No gas overhead for sign handling.
 ```typescript
 // Signed modulo by zero returns 0
 const neg10 = (1n << 256n) - 10n;
-const frame = createFrame({ stack: [neg10, 0n] });
+const frame = Frame({ stack: [0n, neg10] });
 smod(frame);
 
 console.log(frame.stack); // [0n]
@@ -149,17 +149,17 @@ console.log(frame.stack); // [0n]
 // MIN_INT % -1 = 0
 const MIN_INT = 1n << 255n;
 const negOne = (1n << 256n) - 1n;
-const frame1 = createFrame({ stack: [MIN_INT, negOne] });
+const frame1 = Frame({ stack: [negOne, MIN_INT] });
 smod(frame1);
 console.log(frame1.stack); // [0n]
 
 // MIN_INT % 1 = 0
-const frame2 = createFrame({ stack: [MIN_INT, 1n] });
+const frame2 = Frame({ stack: [1n, MIN_INT] });
 smod(frame2);
 console.log(frame2.stack); // [0n]
 
 // MIN_INT % MIN_INT = 0
-const frame3 = createFrame({ stack: [MIN_INT, MIN_INT] });
+const frame3 = Frame({ stack: [MIN_INT, MIN_INT] });
 smod(frame3);
 console.log(frame3.stack); // [0n]
 ```
@@ -169,7 +169,7 @@ console.log(frame3.stack); // [0n]
 ```typescript
 // 0 % -5 = 0
 const neg5 = (1n << 256n) - 5n;
-const frame = createFrame({ stack: [0n, neg5] });
+const frame = Frame({ stack: [neg5, 0n] });
 smod(frame);
 
 console.log(frame.stack); // [0n]
@@ -178,14 +178,15 @@ console.log(frame.stack); // [0n]
 ### Sign Comparison with Other Languages
 
 ```typescript
-// EVM SMOD: Result sign matches dividend
-// -7 % 2 = -1
+// SMOD: the result has the sign of the dividend, as in C, C++ and JavaScript
+const neg7 = (1n << 256n) - 7n;
+const frame = Frame({ stack: [2n, neg7] });
+smod(frame);
 
-// Python: Result sign matches divisor
-// -7 % 2 = 1
+console.log(BigInt.asIntN(256, frame.stack[0])); // -1n
+console.log(-7n % 2n); // -1n
 
-// C/C++: Result sign matches dividend (like EVM)
-// -7 % 2 = -1
+// Python: the result has the sign of the divisor, so -7 % 2 is 1
 ```
 
 ## Common Usage
@@ -314,44 +315,44 @@ describe('SMOD (0x07)', () => {
   const toSigned = (n: bigint) => n < 0n ? (1n << 256n) + n : n;
 
   it('computes positive modulo', () => {
-    const frame = createFrame([10n, 3n]);
+    const frame = createFrame([3n, 10n]);
     expect(smod(frame)).toBeNull();
     expect(frame.stack).toEqual([1n]);
   });
 
   it('handles negative dividend', () => {
-    const frame = createFrame([toSigned(-10n), 3n]);
+    const frame = createFrame([3n, toSigned(-10n)]);
     expect(smod(frame)).toBeNull();
     expect(frame.stack).toEqual([toSigned(-1n)]);
   });
 
   it('handles negative modulus', () => {
-    const frame = createFrame([10n, toSigned(-3n)]);
+    const frame = createFrame([toSigned(-3n), 10n]);
     expect(smod(frame)).toBeNull();
     expect(frame.stack).toEqual([1n]);
   });
 
   it('handles both negative', () => {
-    const frame = createFrame([toSigned(-10n), toSigned(-3n)]);
+    const frame = createFrame([toSigned(-3n), toSigned(-10n)]);
     expect(smod(frame)).toBeNull();
     expect(frame.stack).toEqual([toSigned(-1n)]);
   });
 
   it('handles MIN_INT % -1', () => {
-    const frame = createFrame([MIN_INT, MAX_UINT]);
+    const frame = createFrame([MAX_UINT, MIN_INT]);
     expect(smod(frame)).toBeNull();
     expect(frame.stack).toEqual([0n]);
   });
 
   it('handles modulo by zero', () => {
-    const frame = createFrame([toSigned(-10n), 0n]);
+    const frame = createFrame([0n, toSigned(-10n)]);
     expect(smod(frame)).toBeNull();
     expect(frame.stack).toEqual([0n]);
   });
 
   it('result sign matches dividend', () => {
     // -7 % 2 = -1 (not 1)
-    const frame = createFrame([toSigned(-7n), 2n]);
+    const frame = createFrame([2n, toSigned(-7n)]);
     expect(smod(frame)).toBeNull();
     expect(frame.stack).toEqual([toSigned(-1n)]);
   });

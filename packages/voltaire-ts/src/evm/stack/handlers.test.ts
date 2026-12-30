@@ -75,7 +75,7 @@ describe("POP (0x50)", () => {
 		expect(frame.pc).toBe(0);
 	});
 
-	it("consumes correct gas amount (2)", () => {
+	it("consumes 2 gas", () => {
 		const frame = createFrame([1n], new Uint8Array(), 0, 100n);
 		const err = handler_0x50_POP(frame);
 

@@ -898,7 +898,17 @@
     },
     {
       "source": "/crypto/bls12-381/precompiles",
-      "destination": "/crypto/bls12-381",
+      "destination": "/evm/precompiles/bls12-381",
+      "permanent": true
+    },
+    {
+      "source": "/evm/precompiles/bls12-g1-mul",
+      "destination": "/evm/precompiles/bls12-g1-msm",
+      "permanent": true
+    },
+    {
+      "source": "/evm/precompiles/bls12-g2-mul",
+      "destination": "/evm/precompiles/bls12-g2-msm",
       "permanent": true
     },
     {
@@ -1847,10 +1857,8 @@
                     "pages": [
                       "evm/precompiles/bls12-381/index",
                       "evm/precompiles/bls12-g1-add",
-                      "evm/precompiles/bls12-g1-mul",
                       "evm/precompiles/bls12-g1-msm",
                       "evm/precompiles/bls12-g2-add",
-                      "evm/precompiles/bls12-g2-mul",
                       "evm/precompiles/bls12-g2-msm",
                       "evm/precompiles/bls12-pairing",
                       "evm/precompiles/bls12-map-fp-to-g1",

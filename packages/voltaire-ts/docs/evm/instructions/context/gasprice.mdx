@@ -3,9 +3,9 @@ title: "GASPRICE (0x3a)"
 description: "Get transaction gas price in wei"
 ---
 
-<Warning>
-**This page is a placeholder.** All examples on this page are currently AI-generated and are not correct. This documentation will be completed in the future with accurate, tested examples.
-</Warning>
+<Note>
+The TypeScript examples on this page run in the test suite. The Solidity and assembly snippets, and the source and test excerpts, are not tested and can contain errors.
+</Note>
 
 ## Overview
 
@@ -49,9 +49,9 @@ Key characteristics:
 
 ```typescript
 import { gasprice } from '@tevm/voltaire/evm/context';
-import { createFrame } from '@tevm/voltaire/evm/Frame';
+import { Frame } from '@tevm/voltaire/evm/Frame';
 
-const frame = createFrame({ stack: [] });
+const frame = Frame({ stack: [] });
 const txGasPrice = 20_000_000_000n; // 20 gwei
 
 const err = gasprice(frame, txGasPrice);
@@ -154,10 +154,7 @@ import { pushStack } from "../Frame/pushStack.js";
  * Stack: [] => [gasPrice]
  * Gas: 2 (GasQuickStep)
  */
-export function gasprice(
-  frame: FrameType,
-  gasPrice: bigint
-): EvmError | null {
+export function gasprice(frame: FrameType, gasPrice: bigint): EvmError | null {
   const gasErr = consumeGas(frame, 2n);
   if (gasErr) return gasErr;
 
