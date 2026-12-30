@@ -6,6 +6,7 @@ import {
 import {
 	BERLIN,
 	CONSTANTINOPLE,
+	DEFAULT,
 	ISTANBUL,
 	isAtLeast,
 	TANGERINE_WHISTLE,
@@ -15,7 +16,7 @@ import {
  * Calculate gas cost for account access with warm/cold distinction (EIP-2929)
  * without mutating `frame.accessedAddresses` (call `markAddressWarm` AFTER `consumeGas` succeeds).
  *
- * Hardfork-dependent costs:
+ * Hardfork-dependent costs (the latest hardfork when the frame has none):
  * - Berlin+: 2600 (cold) / 100 (warm) - EIP-2929
  * - Istanbul-Berlin: 700 (uniform)
  * - Tangerine Whistle-Istanbul: `tangerineCost` (400 for BALANCE/EXTCODEHASH, 700 for EXTCODESIZE/EXTCODECOPY)
@@ -27,10 +28,7 @@ import {
  * @returns {bigint} Gas cost for the access
  */
 export function gasCostAccessAddress(frame, address, tangerineCost = 400n) {
-	// Default: Istanbul+ (700 gas uniform)
-	if (!frame.hardfork) return 700n;
-
-	const hardfork = frame.hardfork;
+	const hardfork = frame.hardfork ?? DEFAULT;
 
 	// Berlin+: EIP-2929 warm/cold tracking (read-only until gas consumption succeeds)
 	if (isAtLeast(hardfork, BERLIN)) {
@@ -59,7 +57,7 @@ export function gasCostAccessAddress(frame, address, tangerineCost = 400n) {
  * @param {import("../../primitives/Address/AddressType.js").AddressType} address - Accessed address
  */
 export function markAddressWarm(frame, address) {
-	if (!frame.hardfork || !isAtLeast(frame.hardfork, BERLIN)) return;
+	if (!isAtLeast(frame.hardfork ?? DEFAULT, BERLIN)) return;
 	if (!frame.accessedAddresses) {
 		frame.accessedAddresses = new Set();
 	}

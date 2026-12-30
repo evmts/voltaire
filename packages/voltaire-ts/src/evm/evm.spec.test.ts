@@ -203,8 +203,8 @@ describe("EVM execution-spec correctness invariants", () => {
 			});
 			frame.stack.push(0n, 0n, 0n, 0n, 0n, 0x2222n, 5_000n);
 			expect(call(frame, host)).toBeNull();
-			// Only base 700 gas consumed; forwarded gas refunded
-			expect(frame.gasRemaining).toBe(9_300n);
+			// Only the 2600 gas cold access is consumed; forwarded gas refunded
+			expect(frame.gasRemaining).toBe(7_400n);
 			expect(frame.stack).toEqual([0n]);
 		});
 
