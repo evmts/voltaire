@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Hide exception and stream error messages in JSON-RPC replies. Handlers can still provide explicit JSON-RPC error objects with a numeric code and public message.
+- Add an optional `onRpcComplete` hook to the JSON-RPC HTTP server. It reports handler duration, outcome, and notification status without exposing request or response data. Existing configurations need no changes.
 - The JSON-RPC HTTP server returns an internal error (`-32603`) with the original request ID when a result or error payload cannot be encoded. Other replies in the batch are preserved.
 
 ## 0.7.0

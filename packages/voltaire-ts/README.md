@@ -61,6 +61,48 @@ const calldata = erc20.encode("transfer", [recipient.toHex(), amount]);
 - **Cryptography:** `Keccak256`, `SHA256`, `Blake2`, `Ripemd160`, `HMAC`, `Secp256k1`, `P256`, `Ed25519`, `Bls12381`, `BN254`, `X25519`, `MlDsa` (`MlDsa44`/`65`/`87`), `MlKem` (`MlKem512`/`768`/`1024`), `LeanSphincs`, `EIP712`, `KZG`, `Bip39`, `HDWallet`, `Keystore`, `AesGcm`, `ChaCha20Poly1305`
 - **EVM & JSON-RPC:** `evm`, `precompiles`, `jsonrpc`, `provider`, `contract`, `stream`, `utils`
 
+## JSON-RPC handler metrics
+
+In Node.js, pass `onRpcComplete` to `createJsonRpcServer` to count calls and measure handler time locally. This example uses an ephemeral loopback port and records one successful call.
+
+```typescript
+import { once } from "node:events";
+import { createJsonRpcServer } from "@tevm/voltaire/jsonrpc";
+
+const handler = { handle: async () => "ok" };
+const totals = { success: 0, error: 0, notifications: 0, durationMs: 0 };
+const rpc = createJsonRpcServer(handler, {
+	host: "127.0.0.1",
+	port: 0,
+	onRpcComplete({ notification, outcome, durationMs }) {
+		totals[outcome]++;
+		if (notification) totals.notifications++;
+		totals.durationMs += durationMs;
+	},
+});
+try {
+	await once(rpc.server, "listening");
+	const response = await fetch(rpc.url, {
+		method: "POST",
+		body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+	});
+	await response.json();
+	if (totals.success !== 1) throw new Error("Missing completion event");
+} finally {
+	await rpc.close();
+}
+```
+
+The hook receives only the three fields shown, once per dispatched call, including each valid batch member. Requests rejected before dispatch produce no event.
+
+- For calls with an ID (including `null`), `outcome` reflects the encoded reply. A thrown error or an unencodable result counts as `"error"`.
+- Notifications have no reply. Their outcome reflects whether the handler succeeded, even when its return value cannot be encoded.
+- `durationMs` measures the handler through async settlement. It excludes subsequent batch waiting, encoding, and observer work.
+
+An unreadable request body returns a generic parse error. Plain exceptions from the handler return a generic internal error. To send an intentional client-facing error, throw an object with an integer `code`, a public `message` and optional public `data`. Keep private diagnostics in the handler. The completion hook receives none of these details. The separate `onError` callback handles HTTP server errors such as a port already in use.
+
+The server ignores observer errors and does not wait for returned promises. Keep synchronous work brief and flush any exports at shutdown. Omit the hook to disable measurement.
+
 ## Tevm Ecosystem
 
 Voltaire is the primitives and cryptography foundation for the [Tevm](https://tevm.sh) Ethereum stack: [Guillotine](https://guillotine.tevm.sh), [guillotine-mini](https://mini.tevm.sh), [ZEVM](https://zevm.sh), [Tevm](https://tevm.sh), [`tevm-effect`](https://github.com/evmts/tevm-effect), [Stax](https://stack.tevm.sh), and [Tevm Games](https://games.tevm.sh).
