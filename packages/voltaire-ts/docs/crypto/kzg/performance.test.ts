@@ -9,7 +9,7 @@
  * - Performance numbers from index.mdx: commitment ~50ms, proof ~50ms, verify ~2ms
  */
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { hasNativeKzg } from "./test-utils.js";
 
 describe.skipIf(!hasNativeKzg)("docs/crypto/kzg/performance.mdx - Performance", async () => {
@@ -20,9 +20,12 @@ describe.skipIf(!hasNativeKzg)("docs/crypto/kzg/performance.mdx - Performance", 
 		BYTES_PER_PROOF,
 	} = await import("../../../src/crypto/KZG/index.js");
 
-	beforeAll(() => {
-		KZG.loadTrustedSetup();
-	});
+	beforeEach(() => {
+		// A test may release the shared setup. Restore it before the next case.
+		if (!KZG.isInitialized()) {
+			KZG.loadTrustedSetup();
+		}
+	}, 60000);
 
 	afterAll(() => {
 		// Ensure setup is initialized for other tests
@@ -238,15 +241,10 @@ describe.skipIf(!hasNativeKzg)("docs/crypto/kzg/performance.mdx - Performance", 
 
 			// Free should be very fast (generous for CI)
 			expect(duration).toBeLessThan(1000);
-			// afterAll will reload
 		});
 	});
 
 	describe("Full Workflow Performance", () => {
-		beforeAll(() => {
-			if (!KZG.isInitialized()) KZG.loadTrustedSetup();
-		}, 60000);
-
 		/**
 		 * End-to-end performance for typical usage
 		 */

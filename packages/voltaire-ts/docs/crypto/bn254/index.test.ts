@@ -63,8 +63,7 @@ describe("docs/crypto/bn254/index.mdx", () => {
 			// Compute pairing
 			const result = BN254.Pairing.pair(g1, g2);
 
-			// Result should be defined and not 1 (not infinity pairing)
-			expect(result).toBeDefined();
+			// Not 1, so the pairing is non-degenerate
 			expect(result.value).not.toBe(1n);
 		});
 	});
