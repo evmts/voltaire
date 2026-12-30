@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import {
 	B_G2_C0,
 	B_G2_C1,
+	FP_MOD,
 	FR_MOD,
 	G2_GENERATOR_X_C0,
 	G2_GENERATOR_X_C1,
@@ -410,19 +411,24 @@ describe("G2 curve operations", () => {
 			expect(G2.isZero(result)).toBe(true);
 		});
 
-		test("frobenius map produces valid point", () => {
-			const gen = G2.generator();
-			const result = G2.frobenius(gen);
-			expect(G2.isOnCurve(result)).toBe(true);
+		// The endomorphism has eigenvalue p on the order-r subgroup. An on-curve
+		// check alone would also accept a map with the wrong sign.
+		test("frobenius(Q) = pQ on the subgroup", () => {
+			for (const k of [1n, 15n, FR_MOD - 1n]) {
+				const point = G2.mul(G2.generator(), k);
+				expect(G2.equal(G2.frobenius(point), G2.mul(point, FP_MOD))).toBe(true);
+			}
 		});
 
-		test("frobenius repeated", () => {
-			const gen = G2.generator();
-			let point = gen;
-			for (let i = 1; i <= 4; i++) {
-				point = G2.frobenius(point);
-				expect(G2.isOnCurve(point)).toBe(true);
+		test("frobenius(Q, n) applies the map n times and has order 12", () => {
+			const point = G2.mul(G2.generator(), 23n);
+			let iterated = point;
+			for (let n = 0n; n < 12n; n++) {
+				expect(G2.equal(G2.frobenius(point, n), iterated)).toBe(true);
+				if (n > 0n) expect(G2.equal(iterated, point)).toBe(false);
+				iterated = G2.frobenius(iterated);
 			}
+			expect(G2.equal(iterated, point)).toBe(true);
 		});
 	});
 

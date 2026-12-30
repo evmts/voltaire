@@ -26,19 +26,6 @@ describe("docs/crypto/bn254/pairing.mdx", () => {
 	 */
 
 	describe("Basic Pairing", () => {
-		it("should compute pairing of generators", async () => {
-			const { BN254 } = await import("../../../src/crypto/bn254/BN254.js");
-
-			const g1 = BN254.G1.generator();
-			const g2 = BN254.G2.generator();
-
-			const result = BN254.Pairing.pair(g1, g2);
-
-			expect(result).toBeDefined();
-			// e(G1, G2) != 1 (not degenerate)
-			expect(result.value).not.toBe(1n);
-		});
-
 		it("should return 1 for pairing with G1 infinity", async () => {
 			const { BN254 } = await import("../../../src/crypto/bn254/BN254.js");
 
@@ -124,16 +111,16 @@ describe("docs/crypto/bn254/pairing.mdx", () => {
 			];
 
 			const result = BN254.Pairing.multiPairing(pairs);
-			expect(result).toBeDefined();
+			// 2 * 3 + 5 * 7 = 41
+			expect(result.value).toBe(
+				BN254.Pairing.pair(BN254.G1.mul(g1, 41n), g2).value,
+			);
 		});
 	});
 
 	describe("Pairing Properties (Mathematical)", () => {
 		/**
 		 * Bilinearity: e(aP, bQ) = e(P, Q)^(ab)
-		 *
-		 * NOTE: Some bilinearity tests are skipped in the main test file
-		 * because the implementation is still being refined.
 		 */
 
 		it("should be non-degenerate", async () => {
@@ -152,13 +139,9 @@ describe("docs/crypto/bn254/pairing.mdx", () => {
 		/**
 		 * Common zkSNARK verification pattern:
 		 * Check e(A, B) = e(C, D) by computing e(A, B) * e(-C, D) = 1
-		 *
-		 * API DISCREPANCY: Bilinearity tests are skipped in the main test suite
-		 * (src/crypto/bn254.test.ts) because the pairing implementation is still
-		 * being refined. These tests document expected behavior once complete.
 		 */
 
-		it.skip("should support zkSNARK-style verification pattern", async () => {
+		it("should support zkSNARK-style verification pattern", async () => {
 			const { BN254 } = await import("../../../src/crypto/bn254/BN254.js");
 
 			const g1 = BN254.G1.generator();
