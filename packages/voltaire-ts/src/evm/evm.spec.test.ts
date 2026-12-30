@@ -34,6 +34,7 @@ import { sha3 } from "./keccak/0x20_SHA3.js";
 import { handler_0xa0_LOG0 } from "./log/0xa0_LOG0.js";
 import { mcopy } from "./memory/0x5e_MCOPY.js";
 import { handler_0x5f_PUSH0 } from "./stack/handlers/0x5f_PUSH0.js";
+import { handler_0x7F_PUSH32 } from "./stack/handlers/0x7F_PUSH32.js";
 import { handler_0x60_PUSH1 } from "./stack/handlers/0x60_PUSH1.js";
 import { tload } from "./storage/handlers/0x5c_TLOAD.js";
 import { tstore } from "./storage/handlers/0x5d_TSTORE.js";
@@ -82,6 +83,35 @@ describe("EVM execution-spec correctness invariants", () => {
 			expect(handler(frame)).toBeNull();
 			expect(frame.stack).toEqual([expected]);
 		});
+
+		// Adjacent unsigned words on opposite sides of the signed boundary.
+		const maxSigned = new Uint8Array(32).fill(0xff);
+		maxSigned[0] = 0x7f;
+		const minSigned = new Uint8Array(32);
+		minSigned[0] = 0x80;
+
+		it.each([
+			["LT", Comparison.LT, 0n, 1n],
+			["GT", Comparison.GT, 1n, 0n],
+			["SLT", Comparison.SLT, 1n, 0n],
+			["SGT", Comparison.SGT, 0n, 1n],
+		] as const)(
+			"%s distinguishes both PUSH32 orders at the sign bit",
+			(_name, compare, minOnTop, maxOnTop) => {
+				for (const [second, top, expected] of [
+					[maxSigned, minSigned, minOnTop],
+					[minSigned, maxSigned, maxOnTop],
+				] as const) {
+					const frame = makeFrame({
+						bytecode: new Uint8Array([0x7f, ...second, 0x7f, ...top]),
+					});
+					expect(handler_0x7F_PUSH32(frame)).toBeNull();
+					expect(handler_0x7F_PUSH32(frame)).toBeNull();
+					expect(compare(frame)).toBeNull();
+					expect(frame.stack).toEqual([expected]);
+				}
+			},
+		);
 	});
 
 	describe("SSTORE (EIP-2200 / EIP-2929 / EIP-3529)", () => {

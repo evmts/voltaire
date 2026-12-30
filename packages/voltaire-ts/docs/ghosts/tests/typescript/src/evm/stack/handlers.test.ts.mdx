@@ -75,7 +75,7 @@ describe("POP (0x50)", () => {
 	});
 
 	it("returns OutOfGas when insufficient gas", () => {
-		const frame = createFrame([1n], new Uint8Array(), 0, 2n);
+		const frame = createFrame([1n], new Uint8Array(), 0, 1n);
 		const err = handler_0x50_POP(frame);
 
 		expect(err).toEqual({ type: "OutOfGas" });
@@ -83,12 +83,12 @@ describe("POP (0x50)", () => {
 		expect(frame.pc).toBe(0);
 	});
 
-	it("consumes correct gas amount (3)", () => {
+	it("consumes 2 gas", () => {
 		const frame = createFrame([1n], new Uint8Array(), 0, 100n);
 		const err = handler_0x50_POP(frame);
 
 		expect(err).toBeNull();
-		expect(frame.gasRemaining).toBe(97n);
+		expect(frame.gasRemaining).toBe(98n);
 	});
 });
 
@@ -123,13 +123,14 @@ describe("PUSH1 (0x60)", () => {
 		expect(frame.pc).toBe(2);
 	});
 
-	it("returns InvalidOpcode when bytecode too short", () => {
+	it("zero-pads truncated immediate bytes at EOF (Yellow Paper §9.4.2)", () => {
 		const bytecode = new Uint8Array([0x60]);
 		const frame = createFrame([], bytecode);
 		const err = handler_0x60_PUSH1(frame);
 
-		expect(err).toEqual({ type: "InvalidOpcode" });
-		expect(frame.pc).toBe(0);
+		expect(err).toBeNull();
+		expect(frame.stack).toEqual([0n]);
+		expect(frame.pc).toBe(2);
 	});
 
 	it("returns StackOverflow when stack at max (1024)", () => {
@@ -201,13 +202,14 @@ describe("PUSH32 (0x7F)", () => {
 		expect(frame.pc).toBe(33);
 	});
 
-	it("returns InvalidOpcode when bytecode too short", () => {
+	it("zero-pads truncated immediate bytes at EOF (Yellow Paper §9.4.2)", () => {
 		const bytecode = new Uint8Array([0x7f, 1, 2, 3]);
 		const frame = createFrame([], bytecode);
 		const err = handler_0x7F_PUSH32(frame);
 
-		expect(err).toEqual({ type: "InvalidOpcode" });
-		expect(frame.pc).toBe(0);
+		expect(err).toBeNull();
+		expect(frame.stack).toEqual([0x010203n << (29n * 8n)]);
+		expect(frame.pc).toBe(33);
 	});
 
 	it("returns StackOverflow when stack at max (1024)", () => {
