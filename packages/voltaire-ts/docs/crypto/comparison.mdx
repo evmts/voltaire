@@ -50,7 +50,7 @@ flowchart TD
 | Key recovery | Yes (`v = 27 \| 28`) | No | No | No |
 | Aggregation | No | No | No | Native (G1 addition) |
 | ECDH support | Yes (`Secp256k1.ecdh`) | Yes (`P256.ecdh`) | Use `X25519` | No |
-| EVM precompile | `0x01` (`ECRECOVER`, 3,000 gas) | L2 RIP-7212 / EIP-7951 | None | `0x0b`-`0x13` (Prague) |
+| EVM precompile | `0x01` (`ECRECOVER`, 3,000 gas) | L2 RIP-7212 / EIP-7951 | None | `0x0b`-`0x11` (Prague) |
 | Hardware support | Ledger, Trezor | Secure Enclave, WebAuthn, TPM | Hardware security keys | Validator HSMs |
 
 ### Field Primes and Curve Orders
@@ -101,7 +101,7 @@ const valid = P256.verify(p256Sig, p256Hash, p256Pub);
 | Effective security | ~100-bit (post-TNFS) | 128-bit |
 | G1 uncompressed (EVM) | 64 bytes | 128 bytes |
 | G2 uncompressed (EVM) | 128 bytes | 256 bytes |
-| EVM precompiles | `0x06`, `0x07`, `0x08` (Byzantium) | `0x0b`-`0x13` (Prague) |
+| EVM precompiles | `0x06`, `0x07`, `0x08` (Byzantium) | `0x0b`-`0x11` (Prague) |
 | Primary use | Groth16 / PLONK verification | Consensus BLS signatures, EIP-4844 KZG |
 
 ## Symmetric Encryption
