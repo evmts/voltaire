@@ -39,11 +39,13 @@ const IMPORT = /^import [^;]*;$/gm;
  * one. The "Implementation" and "Testing" sections can also hold excerpts of
  * the package's own source and tests, which are left out.
  */
-export const examplesOf = (page: string): Example[] => {
+export const examplesOf = (input: string): Example[] => {
+	// Use the same line endings for headings, imports and inline assertions.
+	const page = input.replace(/\r\n?/g, "\n");
 	const imports = new Set<string>();
 	return [
 		...page.matchAll(
-			/```(?:typescript|ts|javascript|js)(?:[ \t]+[^\n]*)?\r?\n([\s\S]*?)```/g,
+			/```(?:typescript|ts|javascript|js)(?:[ \t]+[^\n]*)?\n([\s\S]*?)```/g,
 		),
 	]
 		.filter(
@@ -73,6 +75,49 @@ const compile = (source: string) =>
 		},
 	});
 
+/** Parentheses and type annotations do not change a reference at runtime. */
+const unwrap = (expression: ts.Expression) => {
+	let node = expression;
+	while (
+		ts.isParenthesizedExpression(node) ||
+		ts.isAsExpression(node) ||
+		ts.isSatisfiesExpression(node) ||
+		ts.isTypeAssertionExpression(node) ||
+		ts.isNonNullExpression(node)
+	) {
+		node = node.expression;
+	}
+	return node;
+};
+
+/** Compare simple references without evaluating the documented expression.
+ * Normalize each receiver and literal key, but keep computed keys distinct. */
+const referenceOf = (
+	expression: ts.Expression,
+	file: ts.SourceFile,
+): string | undefined => {
+	const node = unwrap(expression);
+	if (ts.isIdentifier(node)) return node.text;
+	if (
+		!ts.isPropertyAccessExpression(node) &&
+		!ts.isElementAccessExpression(node)
+	)
+		return undefined;
+
+	const receiver = unwrap(node.expression);
+	const base = referenceOf(receiver, file) ?? receiver.getText(file);
+	const key = ts.isPropertyAccessExpression(node)
+		? node.name
+		: unwrap(node.argumentExpression);
+	const name =
+		(ts.isPropertyAccessExpression(node) && ts.isIdentifier(key)) ||
+		ts.isStringLiteral(key) ||
+		ts.isNumericLiteral(key)
+			? JSON.stringify(key.text)
+			: key.getText(file);
+	return `${base}[${name}]`;
+};
+
 /** Parse a comment as the argument list of a call, so commas inside values
  * stay inside their own argument. */
 const expectedArguments = (text: string) => {
@@ -87,7 +132,10 @@ const expectedArguments = (text: string) => {
 		!ts.isCallExpression(statement.expression)
 	)
 		return;
-	return statement.expression.arguments.map((arg) => arg.getText(file));
+	return statement.expression.arguments.map((arg) => ({
+		text: arg.getText(file),
+		reference: referenceOf(arg, file),
+	}));
 };
 
 /**
@@ -153,20 +201,19 @@ const instrumentLogs = ({ body, line }: Example) => {
 				throw new Error(`line ${at}: write the call on one line, with \`;\``);
 			// Evaluate comments in place because they may use the example's names.
 			const args = node.arguments.map((arg) => arg.getText(source));
+			const references = node.arguments.map((arg) => referenceOf(arg, source));
 			const values = readings(tail[1] ?? "");
 			const documented = values.map((expected) => {
-				for (const [index, arg] of node.arguments.entries()) {
+				for (const [index, arg] of expected.entries()) {
 					if (
-						(ts.isIdentifier(arg) ||
-							ts.isPropertyAccessExpression(arg) ||
-							ts.isElementAccessExpression(arg)) &&
-						expected[index] === args[index]
+						arg.reference !== undefined &&
+						arg.reference === references[index]
 					)
 						throw new Error(
 							`line ${at}: document an independent expected value`,
 						);
 				}
-				return `() => [${expected.join(", ")}]`;
+				return `() => [${expected.map((arg) => arg.text).join(", ")}]`;
 			});
 			lines[start.line] = `$log(${at}, [${documented}], [${args}]);`;
 			count++;
