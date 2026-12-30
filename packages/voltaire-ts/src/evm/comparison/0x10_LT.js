@@ -6,11 +6,11 @@ import { pushStack } from "../Frame/pushStack.js";
 /**
  * LT opcode (0x10) - Less than comparison (unsigned)
  *
- * Pops two values from stack and pushes 1 if first < second, 0 otherwise.
+ * Pops two values from stack and pushes 1 if the top value < the second, 0 otherwise.
  * All comparisons are unsigned 256-bit integers.
  *
  * Gas: 3 (GasFastestStep)
- * Stack: a b -> (a < b ? 1 : 0)
+ * Stack: a (top), b -> (a < b ? 1 : 0)
  *
  * @param {import("../Frame/FrameType.js").BrandedFrame} frame - Execution frame
  * @returns {import("../Frame/FrameType.js").EvmError | null} Error if operation fails
@@ -20,14 +20,14 @@ export function handle(frame) {
 	const gasErr = consumeGas(frame, FastestStep);
 	if (gasErr) return gasErr;
 
-	// Pop operands (b is top, a is second)
-	const bResult = popStack(frame);
-	if (bResult.error) return bResult.error;
-	const b = bResult.value;
-
+	// Pop operands (a is top, b is second)
 	const aResult = popStack(frame);
 	if (aResult.error) return aResult.error;
 	const a = aResult.value;
+
+	const bResult = popStack(frame);
+	if (bResult.error) return bResult.error;
+	const b = bResult.value;
 
 	// Compare: a < b
 	const result = a < b ? 1n : 0n;

@@ -42,9 +42,11 @@ describe("docs/crypto/bn254/zk-usage.mdx", () => {
 			const g1 = BN254.G1.generator();
 			const g2 = BN254.G2.generator();
 
-			// Simulate proof components (in reality, these come from prover)
-			const proofA = BN254.G1.mul(g1, 2n);
-			const proofB = BN254.G2.mul(g2, 3n);
+			// Simulate proof components (in reality, these come from prover).
+			// They satisfy A * B = alpha * beta + L * gamma + C * delta:
+			// 25 * 5 = 5 * 6 + 9 * 7 + 4 * 8
+			const proofA = BN254.G1.mul(g1, 25n);
+			const proofB = BN254.G2.mul(g2, 5n);
 			const proofC = BN254.G1.mul(g1, 4n);
 
 			// Simulate verification key (in reality, from trusted setup)
@@ -56,8 +58,6 @@ describe("docs/crypto/bn254/zk-usage.mdx", () => {
 			// Simulate public input contribution
 			const publicInputs = BN254.G1.mul(g1, 9n);
 
-			// In a real verification, we'd check the pairing equation
-			// This test just verifies the structure works
 			const pairs: Array<
 				[
 					ReturnType<typeof BN254.G1.generator>,
@@ -70,12 +70,27 @@ describe("docs/crypto/bn254/zk-usage.mdx", () => {
 				[BN254.G1.negate(proofC), vkDelta],
 			];
 
-			// Multi-pairing computation (for gas estimation purposes)
-			const result = BN254.Pairing.multiPairing(pairs);
-			expect(result).toBeDefined();
+			expect(BN254.Pairing.pairingCheck(pairs)).toBe(true);
 
-			// Pairing check would be called for actual verification
-			// (This specific equation won't be true with random values)
+			// Changing any proof element breaks the equation
+			expect(
+				BN254.Pairing.pairingCheck([
+					[BN254.G1.add(proofA, g1), proofB],
+					...pairs.slice(1),
+				]),
+			).toBe(false);
+			expect(
+				BN254.Pairing.pairingCheck([
+					[proofA, BN254.G2.add(proofB, g2)],
+					...pairs.slice(1),
+				]),
+			).toBe(false);
+			expect(
+				BN254.Pairing.pairingCheck([
+					...pairs.slice(0, 3),
+					[BN254.G1.negate(BN254.G1.add(proofC, g1)), vkDelta],
+				]),
+			).toBe(false);
 		});
 
 		it("should compute public input aggregation", async () => {
@@ -178,13 +193,9 @@ describe("docs/crypto/bn254/zk-usage.mdx", () => {
 		/**
 		 * Recursive SNARKs verify proofs within proofs.
 		 * BN254 operations are verified inside the circuit.
-		 *
-		 * API DISCREPANCY: Bilinearity tests are skipped in the main test suite
-		 * (src/crypto/bn254.test.ts) because the pairing implementation is still
-		 * being refined. This test documents expected behavior once complete.
 		 */
 
-		it.skip("should handle nested pairing checks", async () => {
+		it("should handle nested pairing checks", async () => {
 			const { BN254 } = await import("../../../src/crypto/bn254/BN254.js");
 
 			const g1 = BN254.G1.generator();
@@ -304,13 +315,9 @@ describe("docs/crypto/bn254/zk-usage.mdx", () => {
 		/**
 		 * BN254 trusted setup generates powers of tau.
 		 * Each participant adds their randomness multiplicatively.
-		 *
-		 * API DISCREPANCY: Bilinearity tests are skipped in the main test suite
-		 * (src/crypto/bn254.test.ts) because the pairing implementation is still
-		 * being refined. This test documents expected behavior once complete.
 		 */
 
-		it.skip("should demonstrate powers of tau structure", async () => {
+		it("should demonstrate powers of tau structure", async () => {
 			const { BN254 } = await import("../../../src/crypto/bn254/BN254.js");
 			const { FR_MOD } = await import("../../../src/crypto/bn254/constants.js");
 

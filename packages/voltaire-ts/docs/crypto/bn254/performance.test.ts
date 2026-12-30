@@ -105,16 +105,10 @@ describe("docs/crypto/bn254/performance.mdx", () => {
 
 			const result = BN254.Pairing.pair(g1, g2);
 
-			expect(result).toBeDefined();
 			expect(result.value).not.toBe(1n);
 		});
 
-		/**
-		 * API DISCREPANCY: Bilinearity tests are skipped in the main test suite
-		 * (src/crypto/bn254.test.ts) because the pairing implementation is still
-		 * being refined. This test documents expected behavior once complete.
-		 */
-		it.skip("should perform pairing check with 2 pairs", async () => {
+		it("should perform pairing check with 2 pairs", async () => {
 			const { BN254 } = await import("../../../src/crypto/bn254/BN254.js");
 
 			const g1 = BN254.G1.generator();
@@ -152,7 +146,10 @@ describe("docs/crypto/bn254/performance.mdx", () => {
 			];
 
 			const result = BN254.Pairing.multiPairing(pairs);
-			expect(result).toBeDefined();
+			// 2 * 3 + 4 * 5 + 6 * 7 = 68
+			expect(result.value).toBe(
+				BN254.Pairing.pair(BN254.G1.mul(g1, 68n), g2).value,
+			);
 		});
 	});
 

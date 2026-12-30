@@ -19,7 +19,7 @@ describe("SLT (0x12) - Documentation Examples", async () => {
 
 	describe("Positive Values", () => {
 		it("10 < 20 = 1 (both positive)", () => {
-			const frame = createFrame([10n, 20n]);
+			const frame = createFrame([20n, 10n]);
 			const err = SLT(frame);
 
 			expect(err).toBeNull();
@@ -30,7 +30,7 @@ describe("SLT (0x12) - Documentation Examples", async () => {
 	describe("Negative Less Than Positive", () => {
 		it("-1 < 10 = 1 (true)", () => {
 			const NEG_1 = toSigned(-1n);
-			const frame = createFrame([NEG_1, 10n]);
+			const frame = createFrame([10n, NEG_1]);
 			SLT(frame);
 
 			expect(frame.stack).toEqual([1n]);
@@ -40,7 +40,7 @@ describe("SLT (0x12) - Documentation Examples", async () => {
 	describe("Positive Greater Than Negative", () => {
 		it("10 < -1 = 0 (false)", () => {
 			const NEG_1 = toSigned(-1n);
-			const frame = createFrame([10n, NEG_1]);
+			const frame = createFrame([NEG_1, 10n]);
 			SLT(frame);
 
 			expect(frame.stack).toEqual([0n]);
@@ -51,7 +51,7 @@ describe("SLT (0x12) - Documentation Examples", async () => {
 		it("-10 < -5 = 1 (true)", () => {
 			const NEG_10 = toSigned(-10n);
 			const NEG_5 = toSigned(-5n);
-			const frame = createFrame([NEG_10, NEG_5]);
+			const frame = createFrame([NEG_5, NEG_10]);
 			SLT(frame);
 
 			expect(frame.stack).toEqual([1n]);
@@ -61,14 +61,14 @@ describe("SLT (0x12) - Documentation Examples", async () => {
 	describe("Zero Boundary", () => {
 		it("-1 < 0 = 1 (true)", () => {
 			const NEG_1 = toSigned(-1n);
-			const frame = createFrame([NEG_1, 0n]);
+			const frame = createFrame([0n, NEG_1]);
 			SLT(frame);
 
 			expect(frame.stack).toEqual([1n]);
 		});
 
 		it("0 < 1 = 1 (true)", () => {
-			const frame = createFrame([0n, 1n]);
+			const frame = createFrame([1n, 0n]);
 			SLT(frame);
 			expect(frame.stack).toEqual([1n]);
 		});
@@ -78,7 +78,7 @@ describe("SLT (0x12) - Documentation Examples", async () => {
 		it("MIN_INT256 < MAX_INT256 = 1", () => {
 			const MIN_INT256 = 1n << 255n; // -2^255
 			const MAX_INT256 = (1n << 255n) - 1n; // 2^255 - 1
-			const frame = createFrame([MIN_INT256, MAX_INT256]);
+			const frame = createFrame([MAX_INT256, MIN_INT256]);
 			SLT(frame);
 
 			expect(frame.stack).toEqual([1n]);
@@ -88,7 +88,7 @@ describe("SLT (0x12) - Documentation Examples", async () => {
 	describe("Contrast with Unsigned LT", () => {
 		it("SLT: -2^255 < 1 = 1 (signed)", () => {
 			const SIGN_BIT = 1n << 255n;
-			const frame = createFrame([SIGN_BIT, 1n]);
+			const frame = createFrame([1n, SIGN_BIT]);
 			SLT(frame);
 			expect(frame.stack).toEqual([1n]);
 		});
@@ -103,7 +103,7 @@ describe("SLT (0x12) - Documentation Examples", async () => {
 
 		it("0 > -1 (0 is not less than -1)", () => {
 			const NEG_1 = toSigned(-1n);
-			const frame = createFrame([0n, NEG_1]);
+			const frame = createFrame([NEG_1, 0n]);
 			SLT(frame);
 			expect(frame.stack).toEqual([0n]);
 		});
@@ -116,7 +116,7 @@ describe("SLT (0x12) - Documentation Examples", async () => {
 		});
 
 		it("returns OutOfGas when insufficient gas", () => {
-			const frame = createFrame([10n, 20n], 2n);
+			const frame = createFrame([20n, 10n], 2n);
 			const err = SLT(frame);
 
 			expect(err).toEqual({ type: "OutOfGas" });
@@ -126,7 +126,7 @@ describe("SLT (0x12) - Documentation Examples", async () => {
 
 	describe("Gas Cost", () => {
 		it("consumes 3 gas (GasFastestStep)", () => {
-			const frame = createFrame([10n, 20n], 100n);
+			const frame = createFrame([20n, 10n], 100n);
 			const err = SLT(frame);
 
 			expect(err).toBeNull();

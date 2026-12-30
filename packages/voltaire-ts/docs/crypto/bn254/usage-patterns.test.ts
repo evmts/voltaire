@@ -134,12 +134,8 @@ describe("docs/crypto/bn254/usage-patterns.mdx", () => {
 		 * Common zkSNARK verification pattern:
 		 * Verify equation e(A, B) = e(C, D)
 		 * Rewritten as: e(A, B) * e(-C, D) = 1
-		 *
-		 * API DISCREPANCY: Bilinearity tests are skipped in the main test suite
-		 * (src/crypto/bn254.test.ts) because the pairing implementation is still
-		 * being refined. These tests document expected behavior once complete.
 		 */
-		it.skip("should verify proof-like pairing equation", async () => {
+		it("should verify proof-like pairing equation", async () => {
 			const { BN254 } = await import("../../../src/crypto/bn254/BN254.js");
 
 			const g1 = BN254.G1.generator();
@@ -178,12 +174,7 @@ describe("docs/crypto/bn254/usage-patterns.mdx", () => {
 	});
 
 	describe("Batch Verification Pattern", () => {
-		/**
-		 * API DISCREPANCY: Bilinearity tests are skipped in the main test suite
-		 * (src/crypto/bn254.test.ts) because the pairing implementation is still
-		 * being refined. This test documents expected behavior once complete.
-		 */
-		it.skip("should verify multiple equations in single check", async () => {
+		it("should verify multiple equations in single check", async () => {
 			const { BN254 } = await import("../../../src/crypto/bn254/BN254.js");
 
 			const g1 = BN254.G1.generator();
@@ -212,12 +203,7 @@ describe("docs/crypto/bn254/usage-patterns.mdx", () => {
 	});
 
 	describe("Key Derivation Pattern", () => {
-		/**
-		 * API DISCREPANCY: Bilinearity tests are skipped in the main test suite
-		 * (src/crypto/bn254.test.ts) because the pairing implementation is still
-		 * being refined. This test documents expected behavior once complete.
-		 */
-		it.skip("should derive related keys from master secret", async () => {
+		it("should derive related keys from master secret", async () => {
 			const { BN254 } = await import("../../../src/crypto/bn254/BN254.js");
 
 			const g1 = BN254.G1.generator();

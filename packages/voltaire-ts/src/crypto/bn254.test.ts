@@ -4,13 +4,8 @@
  * Comprehensive tests for BN254 elliptic curve operations including:
  * - G1 point operations (add, mul, double, negate)
  * - G2 point operations
- * - Pairing operations and bilinearity
+ * - Pairing checks and products (the pairing laws are in bn254/Pairing/Pairing.test.ts)
  * - Edge cases and known test vectors
- *
- * Tests all three implementations:
- * - Pure TypeScript (Bn254)
- * - WASM native Zig (Bn254Wasm) - skipped until WASM loader ready
- * - WASM Arkworks (Bn254Ark) - skipped until WASM loader ready
  */
 
 import { describe, expect, it } from "vitest";
@@ -20,9 +15,6 @@ import {
 	type G1PointType,
 	type G2PointType,
 } from "./bn254/BN254.js";
-
-// import { Bn254Wasm } from "./bn254.wasm.js";
-// import { Bn254Ark } from "./bn254.ark.js";
 
 describe("Bn254.Fr", () => {
 	it("should perform modular addition", () => {
@@ -327,26 +319,6 @@ describe("Bn254.G2", () => {
 		});
 	});
 
-	describe("Frobenius map", () => {
-		it.skip("should apply Frobenius endomorphism", () => {
-			const gen = Bn254.G2.generator();
-			const point = Bn254.G2.mul(gen, 15n);
-			const frobenius = Bn254.G2.frobenius(point);
-			expect(Bn254.G2.isOnCurve(frobenius)).toBe(true);
-		});
-
-		it.skip("should have order 12", () => {
-			const gen = Bn254.G2.generator();
-			const point = Bn254.G2.mul(gen, 23n);
-			let iter = point;
-			for (let i = 0; i < 12; i++) {
-				iter = Bn254.G2.frobenius(iter);
-				expect(Bn254.G2.isOnCurve(iter)).toBe(true);
-			}
-			expect(Bn254.G2.equal(iter, point)).toBe(true);
-		});
-	});
-
 	describe("Serialization", () => {
 		it("should serialize and deserialize generator", () => {
 			const gen = Bn254.G2.generator();
@@ -379,7 +351,6 @@ describe("Bn254.Pairing", () => {
 			const g1 = Bn254.G1.generator();
 			const g2 = Bn254.G2.generator();
 			const result = Bn254.Pairing.pair(g1, g2);
-			expect(result).toBeDefined();
 			expect(result.value).not.toBe(1n);
 		});
 
@@ -400,66 +371,8 @@ describe("Bn254.Pairing", () => {
 		});
 	});
 
-	describe("Bilinearity", () => {
-		it.skip("should be bilinear in first argument", () => {
-			const g1 = Bn254.G1.generator();
-			const g2 = Bn254.G2.generator();
-			const a = 3n;
-			const b = 5n;
-
-			const p1 = Bn254.G1.mul(g1, a);
-			const p2 = Bn254.G1.mul(g1, b);
-			const p_sum = Bn254.G1.add(p1, p2);
-
-			const e1 = Bn254.Pairing.pair(p1, g2);
-			const e2 = Bn254.Pairing.pair(p2, g2);
-			const e_sum = Bn254.Pairing.pair(p_sum, g2);
-
-			const e_product = Bn254.Fr.mul(e1.value, e2.value);
-
-			expect(e_sum.value).toBe(e_product);
-		});
-
-		it.skip("should be bilinear in second argument", () => {
-			const g1 = Bn254.G1.generator();
-			const g2 = Bn254.G2.generator();
-			const a = 7n;
-			const b = 9n;
-
-			const q1 = Bn254.G2.mul(g2, a);
-			const q2 = Bn254.G2.mul(g2, b);
-			const q_sum = Bn254.G2.add(q1, q2);
-
-			const e1 = Bn254.Pairing.pair(g1, q1);
-			const e2 = Bn254.Pairing.pair(g1, q2);
-			const e_sum = Bn254.Pairing.pair(g1, q_sum);
-
-			const e_product = Bn254.Fr.mul(e1.value, e2.value);
-
-			expect(e_sum.value).toBe(e_product);
-		});
-
-		it.skip("should satisfy e(aP, bQ) = e(P, Q)^(ab)", () => {
-			const g1 = Bn254.G1.generator();
-			const g2 = Bn254.G2.generator();
-			const a = 7n;
-			const b = 11n;
-
-			const p_scaled = Bn254.G1.mul(g1, a);
-			const q_scaled = Bn254.G2.mul(g2, b);
-
-			const e_base = Bn254.Pairing.pair(g1, g2);
-			const e_scaled = Bn254.Pairing.pair(p_scaled, q_scaled);
-
-			const ab = Bn254.Fr.mul(a, b);
-			const e_expected = Bn254.Fr.pow(e_base.value, ab);
-
-			expect(e_scaled.value).toBe(e_expected);
-		});
-	});
-
 	describe("Pairing check", () => {
-		it.skip("should accept valid pairing equation", () => {
+		it("should accept valid pairing equation", () => {
 			const g1 = Bn254.G1.generator();
 			const g2 = Bn254.G2.generator();
 			const a = 2n;
@@ -514,7 +427,10 @@ describe("Bn254.Pairing", () => {
 			];
 
 			const result = Bn254.Pairing.multiPairing(pairs);
-			expect(result).toBeDefined();
+			// 2 * 3 + 5 * 7 = 41
+			expect(result.value).toBe(
+				Bn254.Pairing.pair(Bn254.G1.mul(g1, 41n), g2).value,
+			);
 		});
 	});
 });
