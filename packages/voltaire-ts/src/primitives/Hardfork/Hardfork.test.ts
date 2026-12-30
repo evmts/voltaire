@@ -3,6 +3,7 @@
  */
 
 import { describe, expect, it } from "vitest";
+import * as constants from "./constants.js";
 import * as Hardfork from "./index.js";
 
 // ============================================================================
@@ -555,5 +556,23 @@ describe("Hardfork edge cases", () => {
 	it("comparison operations work across full range", () => {
 		expect(Hardfork.isAtLeast(Hardfork.OSAKA, Hardfork.FRONTIER)).toBe(true);
 		expect(Hardfork.isBefore(Hardfork.FRONTIER, Hardfork.OSAKA)).toBe(true);
+	});
+});
+
+// ============================================================================
+// Namespace Export Tests
+// ============================================================================
+
+describe("import { Hardfork }", () => {
+	const { Hardfork: namespace } = Hardfork;
+
+	it("has every fork constant", () => {
+		expect(namespace).toMatchObject(constants);
+		expect(namespace.PRAGUE).toBe("prague");
+	});
+
+	it("works with its own functions", () => {
+		expect(namespace.isAtLeast(namespace.PRAGUE, namespace.CANCUN)).toBe(true);
+		expect(namespace.fromString("prague")).toBe(namespace.PRAGUE);
 	});
 });
