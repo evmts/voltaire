@@ -4,10 +4,10 @@ import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import "./run-pnpm.cases.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const Home = await import(pathToFileURL(join(root, ".smithers/node_modules/@smthrs/views/dist/esm/Home.js")).href);
 
 describe("Voltaire Smithers Cloud workspace & cache trust boundaries", () => {
   it("keeps a single WORKSPACE.ts root without legacy 0.x clutter", () => {
@@ -187,7 +187,8 @@ describe("Factory projection, QuickJS CI realm contracts, and switchover policy"
 });
 
 describe("Personalized multi-audience Factory Home UI (@smthrs/views)", () => {
-  it("validates against @smthrs/views Home.read with zero skipped blocks and clean audience separation", () => {
+  it("validates against @smthrs/views Home.read with zero skipped blocks and clean audience separation", async () => {
+    const Home = await import("../node_modules/@smthrs/views/dist/esm/Home.js");
     const raw = readFileSync(join(root, ".smithers/home.json"), "utf8");
     const parsed = Home.read(raw);
     assert.equal(parsed._tag, "Declared");
