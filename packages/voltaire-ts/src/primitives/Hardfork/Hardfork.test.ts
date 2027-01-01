@@ -240,6 +240,45 @@ describe("Hardfork.isValidName", () => {
 // Convenience Form Tests
 // ============================================================================
 
+describe.each([
+	{ source: "module", api: Hardfork },
+	{ source: "object", api: Hardfork.Hardfork },
+])("Hardfork $source exports", ({ api }) => {
+	const { BERLIN, LONDON, MERGE, SHANGHAI, CANCUN } = api;
+
+	for (const name of ["gte", "gt", "lt", "lte"] as const) {
+		it(`compares every pair of forks with ${name}`, () => {
+			const compare = api[name];
+			const forks = api.allIds();
+			for (const [i, current] of forks.entries()) {
+				for (const [j, target] of forks.entries()) {
+					const expected = { gte: i >= j, gt: i > j, lt: i < j, lte: i <= j };
+					expect(compare(current, target)).toBe(expected[name]);
+					expect(api[name](current, target)).toBe(expected[name]);
+					expect(compare.call(current, target)).toBe(expected[name]);
+				}
+			}
+		});
+	}
+
+	for (const [name, before, active] of [
+		["supportsEIP1559", BERLIN, LONDON],
+		["supportsPUSH0", MERGE, SHANGHAI],
+		["supportsBlobs", SHANGHAI, CANCUN],
+		["supportsTransientStorage", SHANGHAI, CANCUN],
+	] as const) {
+		it(`checks the activation boundary with ${name}`, () => {
+			const supports = api[name];
+			for (const fork of [before, active]) {
+				const expected = fork === active;
+				expect(supports(fork)).toBe(expected);
+				expect(api[name](fork)).toBe(expected);
+				expect(supports.call(fork)).toBe(expected);
+			}
+		});
+	}
+});
+
 describe("Hardfork.gte (convenience form)", () => {
 	it("returns true when this >= target", () => {
 		const fork = Hardfork.CANCUN;

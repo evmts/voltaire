@@ -58,7 +58,13 @@ export {
 // Re-export type
 export type { HardforkType } from "./HardforkType.js";
 
-// Type definitions for all functions
+// Keep positional parameters required even when the fork can be supplied via .call().
+type ForkPredicate<Args extends HardforkType[]> = {
+	(fork: HardforkType, ...args: Args): boolean;
+	call(fork: HardforkType, ...args: Args): boolean;
+	call(thisArg: unknown, fork: HardforkType, ...args: Args): boolean;
+};
+
 export const fromString: (name: string) => HardforkType | undefined =
 	_fromString;
 // biome-ignore lint/suspicious/noShadowRestrictedNames: toString is the function name in our API
@@ -73,20 +79,19 @@ export const isAfter: (fork: HardforkType, minFork: HardforkType) => boolean =
 export const compare: (a: HardforkType, b: HardforkType) => number = _compare;
 export const min: (forks: HardforkType[]) => HardforkType = _min;
 export const max: (forks: HardforkType[]) => HardforkType = _max;
-export const gte: (a: HardforkType, b: HardforkType) => boolean = _gte;
-export const lt: (a: HardforkType, b: HardforkType) => boolean = _lt;
-export const gt: (a: HardforkType, b: HardforkType) => boolean = _gt;
+export const gte: ForkPredicate<[target: HardforkType]> = _gte;
+export const lt: ForkPredicate<[target: HardforkType]> = _lt;
+export const gt: ForkPredicate<[target: HardforkType]> = _gt;
 export const equals: (a: HardforkType, b: HardforkType) => boolean = _equals;
-export const lte: (a: HardforkType, b: HardforkType) => boolean = _lte;
+export const lte: ForkPredicate<[target: HardforkType]> = _lte;
 export const hasEIP1559: (fork: HardforkType) => boolean = _hasEIP1559;
-export const supportsEIP1559: (fork: HardforkType) => boolean =
-	_supportsEIP1559;
+export const supportsEIP1559: ForkPredicate<[]> = _supportsEIP1559;
 export const hasEIP3855: (fork: HardforkType) => boolean = _hasEIP3855;
-export const supportsPUSH0: (fork: HardforkType) => boolean = _supportsPUSH0;
+export const supportsPUSH0: ForkPredicate<[]> = _supportsPUSH0;
 export const hasEIP4844: (fork: HardforkType) => boolean = _hasEIP4844;
-export const supportsBlobs: (fork: HardforkType) => boolean = _supportsBlobs;
+export const supportsBlobs: ForkPredicate<[]> = _supportsBlobs;
 export const hasEIP1153: (fork: HardforkType) => boolean = _hasEIP1153;
-export const supportsTransientStorage: (fork: HardforkType) => boolean =
+export const supportsTransientStorage: ForkPredicate<[]> =
 	_supportsTransientStorage;
 export const isPostMerge: (fork: HardforkType) => boolean = _isPostMerge;
 export const isPoS: (fork: HardforkType) => boolean = _isPoS;

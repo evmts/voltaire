@@ -51,14 +51,23 @@ Hardfork.range(Hardfork.BERLIN, Hardfork.SHANGHAI);
 // [BERLIN, LONDON, ARROW_GLACIER, GRAY_GLACIER, MERGE, SHANGHAI]
 ```
 
-Import from `@tevm/voltaire` or `@tevm/voltaire/Hardfork`.
+Import `Hardfork` from `@tevm/voltaire` or `@tevm/voltaire/Hardfork`. The subpath also exports individual functions. Pass the current fork first. For comparisons, pass the target fork second.
+
+```typescript
+import { CANCUN, SHANGHAI, gte, supportsBlobs } from '@tevm/voltaire/Hardfork';
+
+gte(CANCUN, SHANGHAI); // true
+supportsBlobs(SHANGHAI); // false
+```
+
+Existing calls that supply the current fork through `.call()` still work for `lt`, `lte`, `gt`, `gte` and all four `supports*` functions. For example, `gte.call(CANCUN, SHANGHAI)` and `supportsBlobs.call(SHANGHAI)` give the same results as the calls above.
 
 ## API Reference
 
 | Category | Methods |
 | --- | --- |
 | Parsing & Listing | `fromString(name)`, `toString(fork)`, `isValidName(name)`, `allNames()`, `allIds()`, `range(start, end)` |
-| Ordering | `compare(a, b)`, `equals(a, b)`, `isAtLeast(fork, min)`, `isBefore(fork, max)`, `isAfter(fork, min)`, `lt`, `lte`, `gt`, `gte`, `min(forks)`, `max(forks)` |
+| Ordering | `compare(a, b)`, `equals(a, b)`, `isAtLeast(fork, min)`, `isBefore(fork, max)`, `isAfter(fork, min)`, `lt(a, b)`, `lte(a, b)`, `gt(a, b)`, `gte(a, b)`, `min(forks)`, `max(forks)` |
 | Feature Predicates | `hasEIP1559` / `supportsEIP1559`, `hasEIP3855` / `supportsPUSH0`, `hasEIP4844` / `supportsBlobs`, `hasEIP1153` / `supportsTransientStorage`, `isPostMerge` / `isPoS` |
 
 ## Related
