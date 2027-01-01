@@ -160,6 +160,7 @@ const pureJsEntries = [
 	"src/crypto/Ed25519/index.js",
 	"src/crypto/EIP712/index.js",
 	"src/crypto/HDWallet/index.ts",
+	"src/crypto/CryptoService.ts",
 	"src/crypto/Keccak256/index.ts",
 	// WASM Keccak256 (./Keccak256/wasm)
 	"src/crypto/keccak256.wasm.ts",

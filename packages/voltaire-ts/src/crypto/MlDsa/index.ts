@@ -15,6 +15,7 @@ export interface MlDsaScheme {
 	readonly signatureLength: number;
 	readonly seedLength: 32;
 	keygen(seed?: Uint8Array): MlDsaKeyPair;
+	getPublicKey(secretKey: Uint8Array): Uint8Array;
 	sign(
 		message: Uint8Array,
 		secretKey: Uint8Array,
@@ -122,6 +123,11 @@ function createMlDsaScheme(
 			}
 			const kp = impl.keygen(seed);
 			return { publicKey: kp.publicKey, secretKey: kp.secretKey };
+		},
+		getPublicKey(secretKey) {
+			if (secretKey.length !== secretKeyLength)
+				throw new RangeError("Invalid ML-DSA secret key length");
+			return impl.getPublicKey(secretKey);
 		},
 		sign(message, secretKey, context, extraEntropy) {
 			return signMlDsa(cfg, message, secretKey, context, extraEntropy);
