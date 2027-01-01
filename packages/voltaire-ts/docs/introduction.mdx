@@ -34,11 +34,11 @@ import { Keccak256 } from '@tevm/voltaire/Keccak256';
 // Addresses — branded 20-byte Uint8Array
 const addr = Address('0x742d35Cc6634C0532925a3b844Bc9e7595f51e3e');
 addr.toHex();                  // "0x742d35cc6634c0532925a3b844bc9e7595f51e3e"
-Address.toChecksummed(addr);   // "0x742d35Cc6634C0532925a3b844Bc9e7595f51e3e"
+Address.toChecksummed(addr);   // "0x742d35CC6634c0532925a3B844bc9e7595f51E3e"
 
 // Denominations — Wei, Gwei, and Ether cannot be mixed at compile time
 const value = Wei(1_000_000_000_000_000_000n);
-Wei.toEther(value);   // 1n (EtherType)
+Wei.toEther(value);   // "1" (EtherType)
 Wei.toGwei(value);    // 1_000_000_000n (GweiType)
 
 // Fixed-size bytes and Keccak-256
@@ -48,7 +48,7 @@ const selector = Keccak256.selector('transfer(address,uint256)');
 // Uint8Array(4) [0xa9, 0x05, 0x9c, 0xbb]
 
 // RLP encoding
-const encoded = Rlp.encode([addr, Hex.toBytes(Hex.fromNumber(42n))]);
+const encoded = Rlp.encode([addr, Hex.toBytes(Hex.fromBigInt(42n))]);
 const decoded = Rlp.decode(encoded);
 
 // ABI encoding
@@ -64,7 +64,7 @@ const transferAbi = {
 } as const;
 
 const calldata = Abi.Function.encodeParams(transferAbi, [
-  '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045',
+  Address('0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045'),
   1_000_000_000_000_000_000n,
 ]);
 ```
