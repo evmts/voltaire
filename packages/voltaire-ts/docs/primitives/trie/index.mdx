@@ -38,6 +38,22 @@ trie = Trie.del(trie, enc.encode('do'));
 
 Import from `@tevm/voltaire` or `@tevm/voltaire/Trie`.
 
+## Insert Many Entries
+
+Use `Trie.putMany` to build a trie from a list or to apply a batch of updates:
+
+```typescript
+import { Trie } from '@tevm/voltaire';
+
+const enc = new TextEncoder();
+const trie = Trie.putMany(Trie.init(), [
+  [enc.encode('do'), enc.encode('verb')],
+  [enc.encode('dog'), enc.encode('puppy')],
+]);
+```
+
+The result is the same as calling `Trie.put` for each entry in order. `Trie.put` copies the whole node table for every key, while `Trie.putMany` copies it once, so it is much faster for long lists. `entries` can be any iterable of `[key, value]` pairs. A key or value that is not a `Uint8Array` throws an error that names the entry, and the input trie never changes.
+
 ## Node Types & Hex-Prefix (HP) Encoding
 
 | Node | Fields | RLP Structure |
@@ -64,6 +80,7 @@ Child references embed raw RLP inline when `rlp(child).length < 32`, and store `
 | --- | --- | --- |
 | `Trie.init` | `() => TrieType` | Create empty trie (root = `EMPTY_ROOT_HASH`) |
 | `Trie.put` | `(trie, key: Uint8Array, value: Uint8Array) => TrieType` | Insert or update key-value pair (returns new trie) |
+| `Trie.putMany` | `(trie, entries: Iterable<[key, value]>) => TrieType` | Insert or update many pairs with one copy (returns new trie) |
 | `Trie.get` | `(trie, key: Uint8Array) => Uint8Array \| null` | Lookup value by key |
 | `Trie.del` | `(trie, key: Uint8Array) => TrieType` | Remove key and compact branch/extension nodes |
 | `Trie.clear` | `(trie) => TrieType` | Reset trie to empty |
@@ -75,7 +92,7 @@ Child references embed raw RLP inline when `rlp(child).length < 32`, and store `
 | `Trie.encodePath` / `decodePath` | Hex-prefix (compact) path encoding/decoding |
 | `Trie.commonPrefixLength` | `(a, b) => number` | Shared nibble prefix length |
 
-Dependency-injected factories for custom crypto/RLP backends: `HashNode`, `Put`, `Del`, `RootHash`, `Prove`, `Verify`.
+Dependency-injected factories for custom crypto/RLP backends: `HashNode`, `Put`, `PutMany`, `Del`, `RootHash`, `Prove`, `Verify`.
 
 ## Related
 

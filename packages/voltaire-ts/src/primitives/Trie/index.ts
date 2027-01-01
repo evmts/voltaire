@@ -29,6 +29,7 @@ import {
 } from "./nibbles.js";
 import { Prove as _Prove } from "./prove.js";
 import { Put as _Put } from "./put.js";
+import { PutMany as _PutMany } from "./putMany.js";
 import { RootHash as _RootHash } from "./rootHash.js";
 import type { TrieProof, Trie as TrieTypeInternal } from "./TrieType.js";
 import { Verify as _Verify } from "./verify.js";
@@ -53,6 +54,8 @@ export const Put: (deps: {
 	key: Uint8Array,
 	value: Uint8Array,
 ) => TrieTypeInternal = _Put;
+
+export const PutMany: typeof _PutMany = _PutMany;
 
 export const Del: (deps: {
 	hashNode: (node: import("./TrieType.js").TrieNode) => Uint8Array;
@@ -88,6 +91,10 @@ export const put: (
 	key: Uint8Array,
 	value: Uint8Array,
 ) => TrieTypeInternal = _Put({ hashNode: _hashNode });
+
+export const putMany: ReturnType<typeof _PutMany> = _PutMany({
+	hashNode: _hashNode,
+});
 
 export const get: (
 	trie: TrieTypeInternal,
@@ -135,6 +142,7 @@ export const decodePath: (encoded: Uint8Array) => {
 export const Trie = {
 	init,
 	put,
+	putMany,
 	get,
 	del,
 	rootHash,
