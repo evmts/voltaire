@@ -6,9 +6,7 @@ export * from "./errors.js";
 export type { ExtractNames, FunctionType, Get } from "./FunctionType.js";
 export * from "./statemutability.js";
 
-// Import crypto dependencies
-import { keccak256String as keccak256StringImpl } from "../../Hash/index.js";
-
+import { withSelectorCache } from "../withSelectorCache.js";
 import { decodeParams as _decodeParams } from "./decodeParams.js";
 import { decodeResult as _decodeResult } from "./decodeResult.js";
 import { encodeParams as _encodeParams } from "./encodeParams.js";
@@ -20,9 +18,7 @@ import { getSignature as _getSignature } from "./getSignature.js";
 export { GetSelector };
 
 // Wrapper export (convenient, backward compat)
-export const getSelector = GetSelector({
-	keccak256String: keccak256StringImpl,
-});
+export const getSelector = withSelectorCache(GetSelector);
 
 // Export individual functions
 export const getSignature = _getSignature;

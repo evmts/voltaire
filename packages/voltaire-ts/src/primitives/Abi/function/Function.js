@@ -2,7 +2,7 @@
  * @typedef {import('./FunctionType.js').FunctionType} FunctionType
  */
 
-import { keccak256String as keccak256StringImpl } from "../../Hash/index.js";
+import { withSelectorCache } from "../withSelectorCache.js";
 import { decodeParams } from "./decodeParams.js";
 import { decodeResult } from "./decodeResult.js";
 import { encodeParams } from "./encodeParams.js";
@@ -40,9 +40,7 @@ function FunctionFactory(fn) {
 }
 
 // Create getSelector with crypto dependency
-const getSelector = GetSelector({
-	keccak256String: keccak256StringImpl,
-});
+const getSelector = withSelectorCache(GetSelector);
 
 // Attach static methods
 FunctionFactory.getSignature = getSignature;
