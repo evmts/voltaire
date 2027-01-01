@@ -3,6 +3,7 @@
  */
 
 import { BlockStreamAbortedError } from "../stream/errors.js";
+import { mapBounded } from "./mapBounded.js";
 import { sleep } from "./sleep.js";
 
 const DEFAULT_MAX_RETRIES = 3;
@@ -36,9 +37,26 @@ function isUnsupportedMethodError(error) {
 }
 
 /**
+ * Check that a receipt is for this transaction in this block. After a reorg
+ * the node can return the receipt from the block that now holds it.
+ * @param {any} receipt
+ * @param {string} txHash
+ * @param {string} blockHash
+ */
+function matchesTransaction(receipt, txHash, blockHash) {
+	return (
+		typeof receipt?.transactionHash === "string" &&
+		receipt.transactionHash.toLowerCase() === txHash.toLowerCase() &&
+		(typeof receipt.blockHash !== "string" ||
+			receipt.blockHash.toLowerCase() === blockHash.toLowerCase())
+	);
+}
+
+/**
  * Fetch a single transaction receipt with retry and abort-aware backoff.
  * @param {*} provider
  * @param {string} txHash
+ * @param {string} blockHash
  * @param {number} maxAttempts
  * @param {number} initialDelay
  * @param {number} maxDelay
@@ -48,6 +66,7 @@ function isUnsupportedMethodError(error) {
 async function fetchSingleReceipt(
 	provider,
 	txHash,
+	blockHash,
 	maxAttempts,
 	initialDelay,
 	maxDelay,
@@ -62,16 +81,19 @@ async function fetchSingleReceipt(
 				method: "eth_getTransactionReceipt",
 				params: [txHash],
 			});
+			// A null receipt means the node has not indexed it yet, so retry it.
+			if (!receipt) throw new Error(`Receipt ${txHash} not found`);
+			if (!matchesTransaction(receipt, txHash, blockHash)) {
+				throw new Error(
+					`Receipt does not match transaction ${txHash} in block ${blockHash}`,
+				);
+			}
 			return receipt;
 		} catch (error) {
 			if (signal?.aborted) throw new BlockStreamAbortedError();
 			attempt++;
 			if (attempt >= maxAttempts) throw error;
-			try {
-				await sleep(delay, signal);
-			} catch {
-				throw new BlockStreamAbortedError();
-			}
+			await sleepAbortable(delay, signal);
 			delay = Math.min(delay * 2, maxDelay);
 		}
 	}
@@ -81,43 +103,39 @@ async function fetchSingleReceipt(
  * Fallback: fetch receipts individually with bounded concurrency to prevent 429 storms.
  * @param {*} provider
  * @param {any[]} transactions
+ * @param {string} blockHash
  * @param {number} maxAttempts
  * @param {number} initialDelay
  * @param {number} maxDelay
  * @param {AbortSignal | undefined} signal
  * @returns {Promise<any[]>}
  */
-async function fetchReceiptsFallback(
+function fetchReceiptsFallback(
 	provider,
 	transactions,
+	blockHash,
 	maxAttempts,
 	initialDelay,
 	maxDelay,
 	signal,
 ) {
-	/** @type {any[]} */
-	const results = new Array(transactions.length);
-	let nextIdx = 0;
-
-	const workerCount = Math.min(RECEIPT_CONCURRENCY, transactions.length);
-	const workers = Array.from({ length: workerCount }, async () => {
-		while (nextIdx < transactions.length) {
-			const idx = nextIdx++;
-			const tx = transactions[idx];
-			const txHash = typeof tx === "string" ? tx : tx.hash;
-			results[idx] = await fetchSingleReceipt(
+	return mapBounded(
+		transactions.length,
+		RECEIPT_CONCURRENCY,
+		(index, readSignal) => {
+			const tx = transactions[index];
+			return fetchSingleReceipt(
 				provider,
-				txHash,
+				typeof tx === "string" ? tx : tx.hash,
+				blockHash,
 				maxAttempts,
 				initialDelay,
 				maxDelay,
-				signal,
+				readSignal,
 			);
-		}
-	});
-
-	await Promise.all(workers);
-	return results.filter(Boolean);
+		},
+		signal,
+	);
 }
 
 /**
@@ -134,14 +152,17 @@ async function sleepAbortable(ms, signal) {
 }
 
 /**
- * Attempt eth_getBlockReceipts with retries; returns null when unsupported.
+ * Attempt eth_getBlockReceipts with retries.
+ *
+ * Returns null when the method is unsupported, and undefined when the node
+ * supports it but has no receipts for this block.
  * @param {*} provider
  * @param {string} blockHash
  * @param {number} maxAttempts
  * @param {number} initialDelay
  * @param {number} maxDelay
  * @param {AbortSignal} [signal]
- * @returns {Promise<any[] | null>}
+ * @returns {Promise<any[] | null | undefined>}
  */
 async function tryFetchBlockReceiptsRpc(
 	provider,
@@ -159,7 +180,7 @@ async function tryFetchBlockReceiptsRpc(
 				method: "eth_getBlockReceipts",
 				params: [blockHash],
 			});
-			return receipts ?? [];
+			return receipts ?? undefined;
 		} catch (error) {
 			if (signal?.aborted) throw new BlockStreamAbortedError();
 			if (isUnsupportedMethodError(error)) return null;
@@ -194,6 +215,8 @@ export function createFetchBlockReceipts(provider) {
 		const initialDelay = retryOptions?.initialDelay ?? DEFAULT_INITIAL_DELAY;
 		const maxDelay = retryOptions?.maxDelay ?? DEFAULT_MAX_DELAY;
 
+		/** @type {any[]} */
+		const transactions = block.body?.transactions ?? block.transactions ?? [];
 		if (isBlockReceiptsSupported) {
 			const rpcReceipts = await tryFetchBlockReceiptsRpc(
 				provider,
@@ -203,14 +226,27 @@ export function createFetchBlockReceipts(provider) {
 				maxDelay,
 				signal,
 			);
-			if (rpcReceipts !== null) return rpcReceipts;
-			isBlockReceiptsSupported = false;
+			// A partial or misordered batch is unusable for this block only.
+			if (
+				Array.isArray(rpcReceipts) &&
+				rpcReceipts.length === transactions.length &&
+				transactions.every((tx, index) =>
+					matchesTransaction(
+						rpcReceipts[index],
+						typeof tx === "string" ? tx : tx.hash,
+						block.hash,
+					),
+				)
+			) {
+				return rpcReceipts;
+			}
+			if (rpcReceipts === null) isBlockReceiptsSupported = false;
 		}
 
-		const transactions = block.body?.transactions ?? block.transactions ?? [];
 		return fetchReceiptsFallback(
 			provider,
 			transactions,
+			block.hash,
 			maxAttempts,
 			initialDelay,
 			maxDelay,

@@ -13,6 +13,8 @@ export type SiweMessageType<
 	TVersion extends string = string,
 	TChainId extends number = number,
 > = {
+	/** RFC 3986 URI scheme of the origin that is requesting the signing (optional) */
+	scheme?: string;
 	/** RFC 4501 dns authority that is requesting the signing */
 	domain: TDomain;
 	/** Ethereum address performing the signing */

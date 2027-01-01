@@ -8,7 +8,7 @@
  */
 import type { ForkProviderOptions } from "./ForkProviderOptions.js";
 import type { Provider } from "./Provider.js";
-import type { ProviderEvent, ProviderEventMap, RequestArguments } from "./types.js";
+import { type ProviderEvent, type ProviderEventMap, type RequestArguments } from "./types.js";
 /**
  * Fork Provider implementation
  *
@@ -20,8 +20,22 @@ import type { ProviderEvent, ProviderEventMap, RequestArguments } from "./types.
  * - **Fork from mainnet** - Clone state at any block from upstream RPC
  * - **State caching** - LRU cache for remote state (balance, storage, code)
  * - **Block caching** - Cache fork blocks in memory
- * - **Local execution** - Execute transactions on forked state
+ * - **Local writes** - Set balance, nonce, code and storage with `anvil_*` methods
  * - **Checkpoints/snapshots** - State rollback capabilities
+ *
+ * ## Execution
+ *
+ * The provider has no local EVM. Upstream executes `eth_call`,
+ * `eth_estimateGas` and `eth_createAccessList` at the fork block and receives
+ * local writes as state overrides, which it has to support. `eth_getProof`,
+ * `eth_simulateV1` and `debug_traceCall` do not see local writes.
+ *
+ * The chain ends at the fork block. Reads at a later block fail with
+ * "Block not found", and lookups of later blocks or transactions return null.
+ * Fee suggestions such as `eth_gasPrice` and node status describe upstream.
+ * Every other method is rejected with code 4200, because upstream would answer
+ * it from the live chain. That covers transactions, signing, subscriptions,
+ * block filters and all `trace_*` methods.
  *
  * @example
  * ```typescript
@@ -56,6 +70,8 @@ export declare class ForkProvider implements Provider {
     private rpcClient;
     private _ffiOptions;
     private _ffiInitialized;
+    private _ffiLoadPromise;
+    private localWrites;
     private eventListeners;
     constructor(options: ForkProviderOptions);
     /**
@@ -64,14 +80,39 @@ export declare class ForkProvider implements Provider {
      */
     private initializeFFI;
     /**
-     * Ensure FFI is loaded (lazy initialization)
-     * Called at start of every request() to load FFI on first access
+     * Ensure FFI is loaded (lazy initialization, deduplicated across concurrent requests).
      */
     private ensureFFILoaded;
+    private loadFFIOnce;
+    private handleBlockRpc;
+    private handleStateRpc;
+    private handleAnvilRpc;
     /**
      * EIP-1193 request method
      */
     request(args: RequestArguments): Promise<unknown>;
+    /** Check for a block number, as a hex quantity, after the fork point. */
+    private isAfterFork;
+    private blockNotFound;
+    private blockError;
+    /** Reject other spellings of a block, which a lenient upstream may accept. */
+    private assertBlockTag;
+    /** Locate a block parameter: a tag, number, hash or EIP-1898 identifier. */
+    private locateBlock;
+    private locateBlockHash;
+    /**
+     * Send a request upstream as if the chain ended at the fork block.
+     * Upstream would otherwise resolve blocks against the live chain.
+     */
+    private requestUpstream;
+    /** Look up a transaction or receipt that the fork has, or answer null. */
+    private lookUpTransaction;
+    /** Ask upstream about a transaction only if the fork has it. */
+    private requestTransactionDetails;
+    private requestLogs;
+    private writesTo;
+    /** Read the current values of local writes as state overrides. */
+    private readLocalWrites;
     /**
      * Resolve block tag to block number
      */

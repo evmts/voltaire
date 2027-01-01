@@ -4,6 +4,7 @@
  * @module contract/backfillEvents
  */
 
+import { validateChunkSizes } from "../block/validateChunkSizes.js";
 import { EventStreamAbortedError } from "../stream/errors.js";
 import { fetchLogsWithRetry } from "./fetchLogsWithRetry.js";
 
@@ -45,19 +46,6 @@ function markSeen(seen, key) {
  */
 
 /**
- * Validate positive safe-integer chunk sizes.
- * @param {number} chunkSize
- * @param {number} minChunkSize
- */
-function validateChunkSizes(chunkSize, minChunkSize) {
-	if (
-		![chunkSize, minChunkSize].every((n) => Number.isSafeInteger(n) && n > 0)
-	) {
-		throw new RangeError("Chunk sizes must be positive safe integers");
-	}
-}
-
-/**
  * Increase adaptive chunk size after enough consecutive successes.
  * @param {number} chunkSize
  * @param {number} maxChunkSize
@@ -69,7 +57,7 @@ function nextChunkOnSuccess(chunkSize, maxChunkSize, successStreak) {
 	}
 	return {
 		chunkSize: Math.min(
-			Math.floor(chunkSize * CHUNK_INCREASE_FACTOR),
+			Math.max(chunkSize + 1, Math.floor(chunkSize * CHUNK_INCREASE_FACTOR)),
 			maxChunkSize,
 		),
 		successStreak: 0,

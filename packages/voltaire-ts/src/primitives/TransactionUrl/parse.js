@@ -1,5 +1,6 @@
 import * as Address from "../Address/internal-index.js";
 import { from as bytesFrom } from "../Bytes/from.js";
+import { normalizeDecimal } from "../Denomination/normalizeDecimal.js";
 import { Hex } from "../Hex/index.js";
 import { InvalidTransactionUrlError } from "./errors.js";
 
@@ -79,10 +80,13 @@ function splitUrlParts(remaining, url) {
  * - gasPrice: gas price in wei
  * - data: hex-encoded calldata (0x...)
  *
+ * Every key can occur once. URLs that pass two arguments of the same ABI type,
+ * such as `/transferFrom?address=...&address=...`, are not supported and throw.
+ *
  * @see https://eips.ethereum.org/EIPS/eip-681
  * @param {string} url - ERC-681 URL
  * @returns {import('./TransactionUrlType.js').ParsedTransactionUrl}
- * @throws {InvalidTransactionUrlError} if URL is malformed
+ * @throws {InvalidTransactionUrlError} if URL is malformed or repeats a key
  *
  * @example
  * ```javascript
@@ -101,7 +105,7 @@ export function parse(url) {
 	}
 
 	const { addressPart, chainId, functionName, queryString } = splitUrlParts(
-		url.slice(9),
+		url.slice(9).replace(/^pay-/, ""),
 		url,
 	);
 
@@ -163,6 +167,8 @@ function parseQueryString(queryString, url) {
 	 * }} */
 	const result = {};
 
+	/** @type {Set<string>} */
+	const seen = new Set();
 	const pairs = queryString.split("&");
 
 	for (const pair of pairs) {
@@ -174,10 +180,27 @@ function parseQueryString(queryString, url) {
 		const key = decodeURIComponent(pair.slice(0, eqIndex));
 		const value = decodeURIComponent(pair.slice(eqIndex + 1));
 
+		// The result holds one value per key. Keeping either one would describe a
+		// different transaction.
+		const name = key === "gasLimit" ? "gas" : key;
+		if (seen.has(name)) {
+			throw new InvalidTransactionUrlError(`Repeated ${key} parameter`, {
+				key,
+				value,
+				url,
+			});
+		}
+		seen.add(name);
+
 		// Handle standard parameters
-		if (key === "value" || key === "gas" || key === "gasPrice") {
+		if (
+			key === "value" ||
+			key === "gas" ||
+			key === "gasLimit" ||
+			key === "gasPrice"
+		) {
 			try {
-				result[key] = parseBigIntParam(value);
+				result[key === "gasLimit" ? "gas" : key] = parseBigIntParam(value);
 			} catch {
 				throw new InvalidTransactionUrlError(`Invalid ${key} parameter`, {
 					key,
@@ -212,16 +235,12 @@ function parseQueryString(queryString, url) {
 }
 
 /**
- * Parse a numeric parameter (supports both decimal and hex with 0x prefix)
+ * Parse a numeric parameter: decimal, hex with 0x prefix, or the scientific
+ * notation of ERC-681 (`2.014e18`). Non-integer results throw.
  *
  * @param {string} value - Numeric string
  * @returns {bigint}
  */
 function parseBigIntParam(value) {
-	// Support hex with 0x prefix
-	if (value.startsWith("0x")) {
-		return BigInt(value);
-	}
-	// Support decimal
-	return BigInt(value);
+	return BigInt(normalizeDecimal(value));
 }

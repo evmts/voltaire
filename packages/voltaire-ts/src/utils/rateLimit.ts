@@ -141,6 +141,8 @@ export function debounce<TArgs extends unknown[], TReturn>(
  */
 export class RateLimiter {
 	private readonly maxRequests: number;
+	/** Bucket size. A request costs one token, so smaller buckets never fill. */
+	private readonly capacity: number;
 	private readonly interval: number;
 	private readonly strategy: "queue" | "reject" | "drop";
 	private tokens: number;
@@ -165,9 +167,10 @@ export class RateLimiter {
 			);
 		}
 		this.maxRequests = options.maxRequests;
+		this.capacity = Math.max(1, options.maxRequests);
 		this.interval = options.interval;
 		this.strategy = options.strategy ?? "queue";
-		this.tokens = options.maxRequests;
+		this.tokens = this.capacity;
 		this.lastRefill = Date.now();
 	}
 
@@ -183,9 +186,9 @@ export class RateLimiter {
 			(elapsed / this.interval) * this.maxRequests,
 		);
 		if (tokensToAdd >= 1) {
-			const nextTokens = Math.min(this.maxRequests, this.tokens + tokensToAdd);
+			const nextTokens = Math.min(this.capacity, this.tokens + tokensToAdd);
 			this.tokens = nextTokens;
-			if (nextTokens >= this.maxRequests) {
+			if (nextTokens >= this.capacity) {
 				this.lastRefill = now;
 			} else {
 				this.lastRefill += (tokensToAdd * this.interval) / this.maxRequests;

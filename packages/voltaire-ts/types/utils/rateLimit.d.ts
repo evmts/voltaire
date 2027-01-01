@@ -95,19 +95,23 @@ export declare function debounce<TArgs extends unknown[], TReturn>(fn: (...args:
  */
 export declare class RateLimiter {
     private readonly maxRequests;
+    /** Bucket size. A request costs one token, so smaller buckets never fill. */
+    private readonly capacity;
     private readonly interval;
     private readonly strategy;
     private tokens;
     private lastRefill;
     private queue;
+    private queueHead;
     private processing;
     constructor(options: RateLimiterOptions);
     /**
-     * Refill tokens based on elapsed time
+     * Refill tokens based on elapsed time while preserving fractional remainder.
      */
     private refill;
+    private dequeue;
     /**
-     * Process queued requests
+     * Process queued requests concurrently up to available token budget.
      */
     private processQueue;
     /**
@@ -137,7 +141,7 @@ export declare class RateLimiter {
      */
     getQueueLength(): number;
     /**
-     * Clear all queued requests
+     * Clear all queued requests and reject waiting callers
      */
     clearQueue(): void;
 }

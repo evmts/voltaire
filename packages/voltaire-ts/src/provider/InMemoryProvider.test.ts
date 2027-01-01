@@ -778,3 +778,62 @@ describe("InMemoryProvider", () => {
 		});
 	});
 });
+
+describe("InMemoryProvider block feeds", () => {
+	it("yields every head mined between two polls", async () => {
+		const provider = new InMemoryProvider({ mining: "manual" });
+		const heads = provider.events.newHeads();
+		const first = heads.next();
+		for (let i = 0; i < 3; i++) await provider.request({ method: "evm_mine" });
+		const numbers = [(await first).value, (await heads.next()).value];
+		numbers.push((await heads.next()).value);
+		expect(numbers.map((head) => (head as { number: string }).number)).toEqual([
+			"0x1",
+			"0x2",
+			"0x3",
+		]);
+		provider.destroy();
+	});
+
+	it("yields replacement heads after evm_revert", async () => {
+		const provider = new InMemoryProvider({ mining: "manual" });
+		const snapshot = await provider.request({ method: "evm_snapshot" });
+		await provider.request({ method: "evm_mine" });
+		const heads = provider.events.newHeads();
+		const next = heads.next();
+		await provider.request({ method: "evm_revert", params: [snapshot] });
+		await provider.request({ method: "evm_mine" });
+		expect(((await next).value as { number: string }).number).toBe("0x1");
+		provider.destroy();
+	});
+
+	it("eth_feeHistory covers the requested blocks plus the next base fee", async () => {
+		const provider = new InMemoryProvider({
+			mining: "manual",
+			blockNumber: 10n,
+			baseFeePerGas: 7n,
+		});
+		for (let i = 0; i < 3; i++) await provider.request({ method: "evm_mine" });
+		expect(
+			await provider.request({
+				method: "eth_feeHistory",
+				params: ["0x2", "0xc", [25, 75]],
+			}),
+		).toEqual({
+			oldestBlock: "0xb",
+			baseFeePerGas: ["0x7", "0x7", "0x7"],
+			gasUsedRatio: [0, 0],
+			reward: [
+				["0x0", "0x0"],
+				["0x0", "0x0"],
+			],
+		});
+		// The range stops at the first block of the chain
+		expect(
+			await provider.request({
+				method: "eth_feeHistory",
+				params: ["0x64", "latest"],
+			}),
+		).toMatchObject({ oldestBlock: "0xa", gasUsedRatio: [0, 0, 0, 0] });
+	});
+});

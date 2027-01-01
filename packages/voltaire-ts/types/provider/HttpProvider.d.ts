@@ -52,12 +52,16 @@ export declare class HttpProvider implements Provider {
     private eventListeners;
     constructor(options: HttpProviderOptions | string);
     /**
+     * Validate HTTP response status and JSON-RPC envelope.
+     */
+    private validateRpcResponse;
+    /**
      * Execute single fetch attempt with timeout
      */
     private executeRequest;
     /**
      * EIP-1193 request method
-     * Submits JSON-RPC request and returns result or throws RpcError
+     * Submits JSON-RPC request and returns result or throws ProviderRpcError
      */
     request(args: RequestArguments): Promise<unknown>;
     /**

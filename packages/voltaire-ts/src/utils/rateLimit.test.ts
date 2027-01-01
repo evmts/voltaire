@@ -308,3 +308,21 @@ describe("RateLimiter", () => {
 		expect(fn).toHaveBeenCalledTimes(2);
 	});
 });
+
+it("drains a queue at a rate below one request per interval", async () => {
+	vi.useFakeTimers();
+	try {
+		const limiter = new RateLimiter({ maxRequests: 0.5, interval: 100 });
+		const fn = vi.fn(async () => "ok");
+		const wrapped = limiter.wrap(fn);
+		const first = wrapped();
+		const next = wrapped();
+		await vi.advanceTimersByTimeAsync(199);
+		expect(fn).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(fn).toHaveBeenCalledTimes(2);
+		expect(await Promise.all([first, next])).toEqual(["ok", "ok"]);
+	} finally {
+		vi.useRealTimers();
+	}
+});

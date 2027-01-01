@@ -13,7 +13,7 @@ Voltaire separates wire-level primitives (`@tevm/voltaire/provider`, `@tevm/volt
 | Primitive representation | Plain strings | Custom classes / strings | Hex strings + `bigint` | Branded `Uint8Array` / `string` (zero wrapper allocation) |
 | Compile-time RPC typing | None | Fixed method signatures | Full schema-driven typing | Full `RpcSchema` / `VoltaireRpcSchema` typing |
 | Tree-shaking | N/A | Partial (class-based) | Full (action functions) | Full (module subpaths + `sideEffects: false`) |
-| Built-in local EVM / fork | None | None | Anvil via external process | `InMemoryProvider`, `ForkProvider`, `fromEvm` |
+| Built-in local state / fork | None | None | Anvil via external process | `InMemoryProvider`, `ForkProvider`, `fromEvm` |
 | Native / WASM crypto | None | JS only | JS (`@noble/*`) | JS, WASM (`@tevm/voltaire/wasm`), and Zig FFI (`@tevm/voltaire/native`) |
 | Multi-language parity | N/A | TypeScript only | TypeScript only | TypeScript, Effect, Zig, Rust, Go, Python, Swift, C |
 | Customization model | Manual | Subclassing | Custom transports / actions | Copyable [Skills](/skills) in your codebase |
@@ -48,7 +48,7 @@ If an existing codebase already uses ethers v6 or viem conventions, adopt Voltai
 
 - You want direct JSON-RPC control without hidden retries, silent multicalls, or opaque nonce caching.
 - You need strict nominal typing so `Address`, `Hash`, `Hex`, and `Bytes32` cannot be swapped at compile time.
-- You need deterministic local EVM execution (`InMemoryProvider`, `ForkProvider`) or optional Zig/WASM acceleration for hashing, secp256k1, BLS12-381, BN254, and KZG.
+- You need in-memory account and block state (`InMemoryProvider`), forked state with local writes (`ForkProvider`) or optional Zig/WASM acceleration for hashing, secp256k1, BLS12-381, BN254, and KZG.
 - You share Ethereum primitives across TypeScript and systems languages (Zig, Rust, Go, Python, Swift, C).
 
 ## Related

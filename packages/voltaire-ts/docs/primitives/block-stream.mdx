@@ -84,14 +84,17 @@ for await (const event of stream.watch({
       for (const block of event.removed) {
         rollbackBlock(block.hash)
       }
-      // Added blocks will come in subsequent events
+      // Apply added blocks (oldest first), no later event repeats them
+      for (const block of event.added) {
+        processBlock(block)
+      }
       break
   }
 }
 ```
 
 **Options:**
-- `fromBlock` - Start watching from this block (default: current)
+- `fromBlock` - First block to yield (inclusive, default: current). The stream waits for a block above the chain head
 - `include` - Content level: `'header'` | `'transactions'` | `'receipts'`
 - `pollingInterval` - Poll interval in ms (default: 1000)
 - `signal` - AbortSignal for cancellation

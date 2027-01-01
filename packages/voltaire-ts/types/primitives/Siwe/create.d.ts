@@ -8,6 +8,7 @@
  * @template {string} TUri
  * @template {number} TChainId
  * @param {Object} params - Message parameters (domain, address, uri, chainId are required)
+ * @param {string} [params.scheme] - RFC 3986 URI scheme of the requesting origin
  * @param {TDomain} params.domain - RFC 4501 dns authority requesting the signing
  * @param {TAddress} params.address - Ethereum address performing the signing
  * @param {TUri} params.uri - RFC 3986 URI referring to the subject of signing
@@ -35,6 +36,7 @@
  * ```
  */
 export function create<TDomain extends string, TAddress extends import("../Address/AddressType.js").AddressType, TUri extends string, TChainId extends number>(params: {
+    scheme?: string | undefined;
     domain: TDomain;
     address: TAddress;
     uri: TUri;

@@ -7,7 +7,7 @@
  * @module provider/WebSocketProvider
  */
 import type { Provider } from "./Provider.js";
-import type { ProviderEvent, ProviderEventMap, ProviderEvents, RequestArguments, RequestOptions, Response } from "./types.js";
+import { type ProviderEvent, type ProviderEventMap, type ProviderEvents, type RequestArguments, type RequestOptions, type Response } from "./types.js";
 /**
  * WebSocket configuration options
  */
@@ -46,10 +46,12 @@ export declare class WebSocketProvider implements Provider {
     private url;
     private protocols?;
     private ws;
+    private connectPromise;
     private requestId;
     private pending;
     private subscriptions;
     private reconnect;
+    private closedByCaller;
     private reconnectDelay;
     private maxReconnectAttempts;
     private reconnectAttempts;
@@ -58,7 +60,24 @@ export declare class WebSocketProvider implements Provider {
     private eventListeners;
     constructor(options: WebSocketProviderOptions | string);
     /**
-     * Connect to WebSocket server
+     * Fail and clear all pending requests (e.g., on close or disconnect).
+     */
+    private failPendingRequests;
+    /**
+     * Close all active subscription generators on disconnect so consumers do not hang.
+     */
+    private closeActiveSubscriptions;
+    private handleSubscriptionMessage;
+    /**
+     * Parse and dispatch an incoming WebSocket message safely.
+     */
+    private handleMessage;
+    /**
+     * Handle WebSocket close for the active socket only.
+     */
+    private handleClose;
+    /**
+     * Connect to WebSocket server (deduplicates concurrent connect calls).
      */
     connect(): Promise<void>;
     /**
@@ -67,7 +86,7 @@ export declare class WebSocketProvider implements Provider {
     disconnect(): void;
     /**
      * EIP-1193 request method (public interface)
-     * Submits JSON-RPC request and returns result or throws RpcError
+     * Submits JSON-RPC request and returns result or throws ProviderRpcError
      */
     request(args: RequestArguments): Promise<unknown>;
     /**
@@ -75,7 +94,11 @@ export declare class WebSocketProvider implements Provider {
      */
     private _request;
     /**
-     * Subscribe to WebSocket event
+     * Subscribe to WebSocket event.
+     *
+     * `onSubscribed` runs while the reply is being handled, before any later
+     * message. Some WebSocket implementations deliver the first notification in
+     * the same tick, before the returned promise settles.
      */
     private subscribe;
     /**
@@ -153,6 +176,10 @@ export declare class WebSocketProvider implements Provider {
     engine_exchangeTransitionConfigurationV1(config: Record<string, unknown>, options?: RequestOptions): Promise<Response<unknown>>;
     engine_getPayloadBodiesByHashV1(blockHashes: string[], options?: RequestOptions): Promise<Response<unknown[]>>;
     engine_getPayloadBodiesByRangeV1(start: string, count: string, options?: RequestOptions): Promise<Response<unknown[]>>;
+    /**
+     * Create a bounded O(1)-dequeue async generator backed by eth_subscribe.
+     */
+    private createSubscriptionStream;
     events: ProviderEvents;
 }
 //# sourceMappingURL=WebSocketProvider.d.ts.map

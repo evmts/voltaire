@@ -1,13 +1,13 @@
 /**
  * In-Memory Provider
  *
- * Provider implementation that executes transactions using Voltaire's built-in EVM.
- * This provider maintains its own blockchain state in memory for testing and development.
+ * Provider implementation that keeps accounts, blocks and receipts in memory for
+ * testing and development. It applies value transfers and does not execute bytecode.
  *
  * @module provider/InMemoryProvider
  */
 import type { Provider } from "./Provider.js";
-import type { ProviderEvent, ProviderEventMap, ProviderEvents, RequestArguments } from "./types.js";
+import { type ProviderEvent, type ProviderEventMap, type ProviderEvents, type RequestArguments } from "./types.js";
 /**
  * In-Memory Provider configuration options
  */
@@ -34,16 +34,27 @@ export interface InMemoryProviderOptions {
 /**
  * In-Memory Provider implementation
  *
- * Provides a fully functional in-memory Ethereum node for testing and development.
- * Uses Voltaire's EVM for transaction execution.
+ * Keeps accounts, blocks and receipts in memory for tests that need no node.
  *
  * ## Features
  *
- * - **Local EVM execution** - Full transaction simulation without external node
+ * - **Value transfers** - Transactions move balances and produce receipts
  * - **State management** - In-memory state with snapshot/revert capabilities
  * - **Instant mining** - Configurable block production (auto/interval/manual)
- * - **Testing utilities** - Set balances, impersonate accounts, manipulate time
+ * - **Testing utilities** - Set balances, code and storage, manipulate time
  * - **Zero latency** - No network requests, instant responses
+ *
+ * ## Limitations
+ *
+ * The provider does not execute bytecode. Use a node such as Anvil through
+ * `HttpProvider` to test contract behavior.
+ *
+ * - `eth_call` to a contract returns `0x`.
+ * - A transaction to a contract succeeds without running its code. A deployment
+ *   stores the transaction data as the contract code and runs no constructor.
+ * - Receipts have no logs. `eth_getLogs` and log filters are always empty.
+ * - Gas amounts depend on the calldata size only.
+ * - `eth_sendRawTransaction` returns the transaction hash and changes no state.
  *
  * @example
  * ```typescript
@@ -52,15 +63,15 @@ export interface InMemoryProviderOptions {
  *   accounts: [
  *     {
  *       address: '0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb0',
- *       balance: '0x10000000000000000000000' // 100000 ETH
+ *       balance: '0x56bc75e2d63100000' // 100 ETH
  *     }
  *   ]
  * });
  *
- * // Execute calls against local EVM
- * const result = await provider.request({
- *   method: 'eth_call',
- *   params: [{ to: '0x...', data: '0x...' }, 'latest']
+ * // Transfer 1 ETH and mine it
+ * const hash = await provider.request({
+ *   method: 'eth_sendTransaction',
+ *   params: [{ from: '0x...', to: '0x...', value: '0xde0b6b3a7640000' }]
  * });
  * ```
  */
@@ -78,12 +89,16 @@ export declare class InMemoryProvider implements Provider {
     private transactions;
     private receipts;
     private pendingTransactions;
+    private nextTransactionId;
+    private genesisBlockNumber;
     private currentBlockNumber;
     private currentTimestamp;
     private nextBlockTimestamp;
     private filters;
     private filterIdCounter;
+    private headQueues;
     private coinbase;
+    private destroyed;
     private snapshots;
     private snapshotIdCounter;
     private eventListeners;
@@ -92,14 +107,15 @@ export declare class InMemoryProvider implements Provider {
      * Get or create account state
      */
     private getOrCreateAccount;
+    private revertSnapshot;
     /**
      * Create a new block
      */
     private createBlock;
     /**
-     * Generate a simple hash (not cryptographically secure - for testing only)
+     * Compute Keccak-256 hash of a UTF-8 string as 0x-prefixed 32-byte hex.
      */
-    private generateHash;
+    private keccakString;
     /**
      * Format block for JSON-RPC response
      */
@@ -117,13 +133,23 @@ export declare class InMemoryProvider implements Provider {
      */
     private mine;
     /**
-     * Execute a transaction
+     * Execute a transaction and record its transaction + receipt in the block.
      */
     private executeTx;
+    private applyTxTransferAndCode;
+    private recordTxOutcome;
     /**
-     * Compute contract address for CREATE
+     * Compute canonical Ethereum CREATE address: keccak256(rlp([sender, nonce]))[12..32].
      */
     private computeContractAddress;
+    private handleAccountRpc;
+    private handleBlockQueryRpc;
+    private handleBlockOrAccountRpc;
+    private handleTxOrGasRpc;
+    private handleEthCall;
+    private handleFeeHistory;
+    private handleFilterRpc;
+    private handleAnvilRpc;
     /**
      * EIP-1193 request method
      */

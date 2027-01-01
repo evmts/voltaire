@@ -161,3 +161,22 @@ describe("CompilerVersion", () => {
 		});
 	});
 });
+
+describe("isCompatible with compound ranges", () => {
+	it.each([
+		["0.8.20", ">=0.8.0 <0.9.0", true],
+		["0.9.5", ">=0.8.0 <0.9.0", false],
+		["0.9.5", ">= 0.8.0 < 0.9.0", false],
+		["0.7.9", ">=0.8.0<0.9.0", false],
+		["0.7.6", "^0.7.0 || ^0.8.0", true],
+		["0.8.1", "^0.7.0 || ^0.8.0", true],
+		["0.6.0", "^0.7.0 || ^0.8.0", false],
+	])("%s in %s is %s", (version, range, expected) => {
+		expect(
+			CompilerVersion.isCompatible(
+				version as Parameters<typeof CompilerVersion.isCompatible>[0],
+				range,
+			),
+		).toBe(expected);
+	});
+});

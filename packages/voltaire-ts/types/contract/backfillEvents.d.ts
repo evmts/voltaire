@@ -1,26 +1,13 @@
 /**
- * @typedef {import('./EventStreamType.js').BackfillOptions} BackfillOptions
- * @typedef {import('../provider/TypedProvider.js').TypedProvider} TypedProvider
- */
-/**
- * @typedef {object} BackfillContext
- * @property {TypedProvider} provider
- * @property {string} addressHex
- * @property {(string | null)[]} topicsHex
- * @property {(log: any) => import('./EventStreamType.js').DecodedEventLog<any>} decodeLog
- * @property {(log: any) => string} getLogKey
- */
-/**
- * Backfill historical events within a block range.
- *
- * Uses dynamic chunking to handle large ranges efficiently.
+ * Backfill historical events within a block range using dynamic chunking.
  *
  * @template {import('../primitives/Abi/event/EventType.js').EventType} TEvent
  * @param {BackfillContext} context
  * @param {BackfillOptions} backfillOptions
+ * @param {bigint} [knownHead] Head already observed by a watcher
  * @returns {AsyncGenerator<import('./EventStreamType.js').EventStreamResult<TEvent>>}
  */
-export function backfillEvents<TEvent extends import("../primitives/Abi/event/EventType.js").EventType>(context: BackfillContext, backfillOptions: BackfillOptions): AsyncGenerator<import("./EventStreamType.js").EventStreamResult<TEvent>>;
+export function backfillEvents<TEvent extends import("../primitives/Abi/event/EventType.js").EventType>(context: BackfillContext, backfillOptions: BackfillOptions, knownHead?: bigint): AsyncGenerator<import("./EventStreamType.js").EventStreamResult<TEvent>>;
 export type BackfillOptions = import("./EventStreamType.js").BackfillOptions;
 export type TypedProvider = import("../provider/TypedProvider.js").TypedProvider;
 export type BackfillContext = {

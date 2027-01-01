@@ -87,6 +87,7 @@ export class WebSocketProvider implements Provider {
 		Set<{ push: (data: unknown) => void; close: () => void }>
 	>();
 	private reconnect: boolean;
+	private closedByCaller = false;
 	private reconnectDelay: number;
 	private maxReconnectAttempts: number;
 	private reconnectAttempts = 0;
@@ -237,10 +238,13 @@ export class WebSocketProvider implements Provider {
 
 		if (
 			this.reconnect &&
+			!this.closedByCaller &&
 			(this.maxReconnectAttempts === 0 ||
 				this.reconnectAttempts < this.maxReconnectAttempts)
 		) {
 			this.reconnectAttempts++;
+			// A failed connect() can close while an earlier retry is still waiting.
+			clearTimeout(this.reconnectTimeout);
 			this.reconnectTimeout = setTimeout(() => {
 				this.connect().catch(() => {
 					// Reconnection failed, next close will retry if attempts remain
@@ -256,7 +260,8 @@ export class WebSocketProvider implements Provider {
 		if (this.isConnected && this.ws) return;
 		if (this.connectPromise) return this.connectPromise;
 
-		this.connectPromise = new Promise<void>((resolve, reject) => {
+		this.closedByCaller = false;
+		const attempt: Promise<void> = new Promise<void>((resolve, reject) => {
 			let settled = false;
 			try {
 				const socket = new WebSocket(this.url, this.protocols);
@@ -315,17 +320,20 @@ export class WebSocketProvider implements Provider {
 				}
 			}
 		}).finally(() => {
-			this.connectPromise = null;
+			if (this.connectPromise === attempt) this.connectPromise = null;
 		});
+		this.connectPromise = attempt;
 
-		return this.connectPromise;
+		return attempt;
 	}
 
 	/**
 	 * Disconnect from WebSocket server
 	 */
 	disconnect(): void {
-		this.reconnect = false;
+		this.closedByCaller = true;
+		this.connectPromise = null;
+		this.reconnectAttempts = 0;
 		if (this.reconnectTimeout) {
 			clearTimeout(this.reconnectTimeout);
 			this.reconnectTimeout = undefined;
@@ -373,6 +381,7 @@ export class WebSocketProvider implements Provider {
 		method: string,
 		params: unknown = [],
 		options?: RequestOptions,
+		onResult?: (result: T) => void,
 	): Promise<Response<T>> {
 		if (!this.isConnected || !this.ws) {
 			return {
@@ -409,7 +418,9 @@ export class WebSocketProvider implements Provider {
 				if (response.error) {
 					resolve({ error: response.error });
 				} else {
-					resolve({ result: response.result as T });
+					const result = response.result as T;
+					onResult?.(result);
+					resolve({ result });
 				}
 			});
 
@@ -432,16 +443,23 @@ export class WebSocketProvider implements Provider {
 	}
 
 	/**
-	 * Subscribe to WebSocket event
+	 * Subscribe to WebSocket event.
+	 *
+	 * `onSubscribed` runs while the reply is being handled, before any later
+	 * message. Some WebSocket implementations deliver the first notification in
+	 * the same tick, before the returned promise settles.
 	 */
 	private async subscribe(
 		method: string,
-		params: readonly unknown[] = [],
+		params: readonly unknown[],
+		onSubscribed: (subscriptionId: string) => void,
 	): Promise<string> {
-		const response = await this._request<string>("eth_subscribe", [
-			method,
-			...params,
-		]);
+		const response = await this._request<string>(
+			"eth_subscribe",
+			[method, ...params],
+			undefined,
+			onSubscribed,
+		);
 		if (response.error) {
 			throw new Error(response.error.message);
 		}
@@ -1001,7 +1019,6 @@ export class WebSocketProvider implements Provider {
 		method: string,
 		params: readonly unknown[] = [],
 	): AsyncGenerator<unknown, void, unknown> {
-		const subscriptionId = await this.subscribe(method, params);
 		const queue: unknown[] = [];
 		let head = 0;
 		let closed = false;
@@ -1030,12 +1047,10 @@ export class WebSocketProvider implements Provider {
 			},
 		};
 
-		let set = this.subscriptions.get(subscriptionId);
-		if (!set) {
-			set = new Set();
-			this.subscriptions.set(subscriptionId, set);
-		}
-		set.add(entry);
+		const set = new Set([entry]);
+		const subscriptionId = await this.subscribe(method, params, (id) => {
+			this.subscriptions.set(id, set);
+		});
 
 		try {
 			while (true) {
@@ -1057,7 +1072,7 @@ export class WebSocketProvider implements Provider {
 		} finally {
 			closed = true;
 			set.delete(entry);
-			if (set.size === 0) {
+			if (this.subscriptions.get(subscriptionId) === set) {
 				this.subscriptions.delete(subscriptionId);
 				if (this.isConnected) {
 					await this.unsubscribe(subscriptionId).catch(() => {});

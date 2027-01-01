@@ -4,7 +4,10 @@
  * @module contract/fetchLogsWithRetry
  */
 
-import { isBlockRangeTooLargeError } from "../block/isBlockRangeTooLargeError.js";
+import {
+	isBlockRangeTooLargeError,
+	isPossibleRateLimitError,
+} from "../block/isBlockRangeTooLargeError.js";
 import { sleep } from "../block/sleep.js";
 import { EventStreamAbortedError } from "../stream/errors.js";
 
@@ -82,8 +85,11 @@ export async function fetchLogsWithRetry(
 
 			// Block range too large - signal to reduce chunk size
 			if (isBlockRangeTooLargeError(error)) {
-				if (toBlock - fromBlock + 1n <= BigInt(minChunkSize)) throw error;
-				return { logs: [], shouldReduceChunk: true };
+				if (toBlock - fromBlock + 1n > BigInt(minChunkSize)) {
+					return { logs: [], shouldReduceChunk: true };
+				}
+				// A smaller range cannot help here, but a rate limit clears with time.
+				if (!isPossibleRateLimitError(error)) throw error;
 			}
 
 			// Retry on other errors

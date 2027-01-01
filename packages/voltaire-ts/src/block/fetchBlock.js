@@ -36,19 +36,15 @@ function resolveRetryConfig(retryOptions) {
 }
 
 /**
- * Fetch a block record with exponential backoff and abort handling.
- * @param {() => Promise<Record<string, unknown> | null>} requestBlock
+ * Send a read with exponential backoff and abort handling. Empty results retry.
+ * @template T
+ * @param {() => Promise<T | null | undefined>} read
  * @param {string} notFoundMessage
  * @param {RetryOptions} [retryOptions]
  * @param {AbortSignal} [signal]
- * @returns {Promise<Record<string, unknown>>}
+ * @returns {Promise<T>}
  */
-async function requestBlockWithRetry(
-	requestBlock,
-	notFoundMessage,
-	retryOptions,
-	signal,
-) {
+async function readWithRetry(read, notFoundMessage, retryOptions, signal) {
 	const { maxAttempts, initialDelay, maxDelay } =
 		resolveRetryConfig(retryOptions);
 	let delay = initialDelay;
@@ -56,9 +52,11 @@ async function requestBlockWithRetry(
 	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
 		if (signal?.aborted) throw new BlockStreamAbortedError();
 		try {
-			const block = await requestBlock();
-			if (!block) throw new Error(notFoundMessage);
-			return block;
+			const result = await read();
+			if (result === null || result === undefined) {
+				throw new Error(notFoundMessage);
+			}
+			return result;
 		} catch (error) {
 			if (signal?.aborted) throw new BlockStreamAbortedError();
 			if (attempt >= maxAttempts) throw error;
@@ -67,6 +65,27 @@ async function requestBlockWithRetry(
 		}
 	}
 	throw new Error(notFoundMessage);
+}
+
+/**
+ * Fetch the chain head number with the same retries as block reads.
+ * @param {*} provider - EIP-1193 provider
+ * @param {RetryOptions} [retryOptions]
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<bigint>}
+ */
+export async function fetchHeadNumber(provider, retryOptions, signal) {
+	const head = await readWithRetry(
+		() =>
+			/** @type {any} */ (provider).request({
+				method: "eth_blockNumber",
+				params: [],
+			}),
+		"eth_blockNumber returned no result",
+		retryOptions,
+		signal,
+	);
+	return BigInt(head);
 }
 
 /**
@@ -89,7 +108,7 @@ export async function fetchBlock(
 	signal,
 ) {
 	const includeTransactions = include !== "header";
-	const block = await requestBlockWithRetry(
+	const block = await readWithRetry(
 		() =>
 			/** @type {any} */ (provider).request({
 				method: "eth_getBlockByNumber",

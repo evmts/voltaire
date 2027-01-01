@@ -54,7 +54,10 @@ export interface PollOptions<T> {
  * Rate limiter configuration
  */
 export interface RateLimiterOptions {
-	/** Maximum number of requests per interval */
+	/**
+	 * Maximum number of requests per interval. A value below one allows one
+	 * request every `interval / maxRequests` milliseconds.
+	 */
 	maxRequests: number;
 	/** Time interval in milliseconds */
 	interval: number;

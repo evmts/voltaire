@@ -36,7 +36,7 @@ const provider = new HttpProvider({
   url: 'https://eth.llamarpc.com',
   headers: { Authorization: 'Bearer token' },
   timeout: 30_000,   // default: 30000 ms
-  retry: 3,          // default: 3 attempts on network errors
+  retry: 3,          // default: 3 retries. Transactions are resent only after HTTP 429
   retryDelay: 1000,  // default: 1000 ms
 });
 
@@ -73,6 +73,8 @@ const provider = new InMemoryProvider({
   ],
 });
 ```
+
+This provider keeps balances, blocks and receipts in memory. It does not execute bytecode, so `eth_call` to a contract returns `0x` and logs are always empty.
   </Tab>
   <Tab title="ForkProvider">
 ```typescript
@@ -87,6 +89,8 @@ const provider = new ForkProvider({
   },
 });
 ```
+
+Change the forked state with `anvil_setBalance`, `anvil_setNonce`, `anvil_setCode` and `anvil_setStorageAt`. The upstream node executes `eth_call` at the fork block and receives these changes as state overrides. Transactions are not supported.
   </Tab>
 </Tabs>
 

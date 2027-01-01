@@ -8,7 +8,7 @@ The Provider module implements the Provider interface for Ethereum JSON-RPC comm
 
 - **HttpProvider** - HTTP transport with fetch API
 - **WebSocketProvider** - WebSocket transport with native pub/sub
-- **InMemoryProvider** - Local EVM execution (placeholder, coming with EVM docs)
+- **InMemoryProvider** - In-memory accounts, transfers and blocks for tests (no bytecode execution)
 
 ## Key Features
 
@@ -63,7 +63,7 @@ src/provider/
 ├── Provider.ts           # Provider interface definition
 ├── HttpProvider.ts       # HTTP implementation
 ├── WebSocketProvider.ts  # WebSocket implementation
-├── InMemoryProvider.ts   # EVM implementation (placeholder)
+├── InMemoryProvider.ts   # In-memory state and blocks
 └── index.ts              # Public exports
 ```
 
@@ -200,7 +200,7 @@ if (!result.error) {
 
 ## Testing
 
-For testing, use InMemoryProvider (once implemented) or HttpProvider with a local node:
+To test contract behavior, use HttpProvider with a local node:
 
 ```typescript
 // Local test node (Anvil, Hardhat, Ganache)
@@ -215,21 +215,23 @@ class MockProvider implements Provider {
 }
 ```
 
-## Future: InMemoryProvider
+## InMemoryProvider
 
-InMemoryProvider will execute transactions using Voltaire's built-in EVM:
+InMemoryProvider tracks balances, nonces, code, storage, blocks and receipts without a node:
 
 ```typescript
-// Coming with EVM documentation
 const provider = new InMemoryProvider({
 	chainId: 1,
-	forkUrl: "https://eth.example.com",
-	forkBlockNumber: 18000000,
+	accounts: [{ address: from, balance: "0x56bc75e2d63100000" }],
 });
 
-// Instant execution, no network
-const result = await provider.eth_call(params);
+const hash = await provider.request({
+	method: "eth_sendTransaction",
+	params: [{ from, to, value: "0xde0b6b3a7640000" }],
+});
 ```
+
+It does not execute bytecode. `eth_call` to a contract returns `0x`, contract transactions succeed without running code, and receipts and `eth_getLogs` contain no logs.
 
 ## Documentation
 

@@ -487,3 +487,42 @@ describe("ERC-681 Transaction URLs", () => {
 		});
 	});
 });
+
+describe("ERC-681 number and prefix syntax", () => {
+	const target = "0x89205A3A3b2A69De6Dbf7f01ED13B2108B2c43e7";
+
+	test("parses the scientific notation example of the specification", () => {
+		expect(parse(`ethereum:${target}?value=2.014e18`).value).toBe(
+			2_014_000_000_000_000_000n,
+		);
+	});
+
+	test("accepts the pay- prefix and the gasLimit key", () => {
+		const parsed = parse(
+			`ethereum:pay-${target}@1?gasLimit=21000&gasPrice=5e9`,
+		);
+		expect(parsed).toMatchObject({
+			chainId: 1n,
+			gas: 21000n,
+			gasPrice: 5_000_000_000n,
+		});
+		expect(parsed.functionParams).toBeUndefined();
+	});
+
+	test.each(["1.5", "1.23e1", "e18", "abc"])("rejects value=%s", (value) => {
+		expect(() => parse(`ethereum:${target}?value=${value}`)).toThrow(
+			"Invalid value parameter",
+		);
+	});
+
+	test.each([
+		["value=1&value=2", "value"],
+		["gas=21000&gasLimit=30000", "gasLimit"],
+		["data=0x01&data=0x02", "data"],
+		[`address=${target}&address=0x01&uint256=1`, "address"],
+	])("rejects the repeated key in %s", (query, key) => {
+		expect(() => parse(`ethereum:${target}/transferFrom?${query}`)).toThrow(
+			`Repeated ${key} parameter`,
+		);
+	});
+});
