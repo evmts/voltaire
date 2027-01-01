@@ -1,3 +1,4 @@
+export * from "./BlobSidecarType.js";
 export * from "./TransactionEIP4844Type.js";
 
 // Import crypto dependencies
@@ -9,13 +10,23 @@ import {
 import { InvalidRangeError } from "../../errors/index.js";
 import { encode as rlpEncode } from "../../Rlp/encode.js";
 import { Type } from "../types.js";
+import { assertBlobCount } from "./assertBlobCount.js";
+import {
+	assertBlobSidecar,
+	OSAKA_WRAPPER_VERSION,
+} from "./assertBlobSidecar.js";
+import { CreateBlobSidecar } from "./createBlobSidecar.js";
 import { deserialize } from "./deserialize.js";
+import { deserializeNetworkWrapper } from "./deserializeNetworkWrapper.js";
 import { getBlobGasCost } from "./getBlobGasCost.js";
 import { getEffectiveGasPrice } from "./getEffectiveGasPrice.js";
 import { getSender } from "./getSender.js";
+import { getSidecarVersionedHashes } from "./getSidecarVersionedHashes.js";
 import { GetSigningHash } from "./getSigningHash.js";
 import { Hash } from "./hash.js";
 import { serialize } from "./serialize.js";
+import { serializeNetworkWrapper } from "./serializeNetworkWrapper.js";
+import { ValidateNetworkWrapper } from "./validateNetworkWrapper.js";
 import { VerifySignature } from "./verifySignature.js";
 
 // Create instantiated methods with crypto
@@ -31,15 +42,23 @@ const verifySignature = VerifySignature({
 // Re-export factories for tree-shaking
 // Export individual functions (instantiated with crypto)
 export {
+	assertBlobCount,
+	assertBlobSidecar,
+	CreateBlobSidecar,
 	deserialize,
+	deserializeNetworkWrapper,
 	GetSigningHash,
 	getBlobGasCost,
 	getEffectiveGasPrice,
 	getSender,
+	getSidecarVersionedHashes,
 	getSigningHash,
 	Hash,
 	hash,
+	OSAKA_WRAPPER_VERSION,
 	serialize,
+	serializeNetworkWrapper,
+	ValidateNetworkWrapper,
 	VerifySignature,
 	verifySignature,
 };
