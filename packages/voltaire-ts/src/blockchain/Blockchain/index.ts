@@ -37,10 +37,15 @@ export interface Block {
 	blobGasUsed?: bigint;
 	excessBlobGas?: bigint;
 	parentBeaconBlockRoot?: Hex;
+	requestsHash?: Hex;
+	blockAccessListHash?: Hex;
 
 	// Body (RLP-encoded for FFI transfer)
+	/** `0x` for fork blocks, which are fetched without transaction bodies. */
 	transactions: Hex;
+	/** `0x` for fork blocks, which are fetched without ommer headers. */
 	ommers: Hex;
+	/** RLP list of withdrawals, or `0x` when the RPC block has no withdrawals array. */
 	withdrawals: Hex;
 
 	// Metadata
@@ -171,6 +176,29 @@ export interface BlockchainOptions {
 }
 
 /**
+ * Never a valid fork response, so the native side rejects it and drops the
+ * pending request.
+ */
+const REJECTED_RESPONSE = new TextEncoder().encode("false");
+
+/**
+ * Key for what a fork request loads: its parameters without the trailing
+ * full-transactions flag.
+ */
+const forkTarget = (params: unknown[]): string =>
+	JSON.stringify(params).toLowerCase();
+
+/**
+ * Serialize an RPC response. `RpcClient` returns blocks with bigint
+ * quantities, which JSON-RPC represents as hex strings.
+ */
+function stringifyRpcResponse(response: unknown): string {
+	return JSON.stringify(response, (_key, value) =>
+		typeof value === "bigint" ? `0x${value.toString(16)}` : value,
+	);
+}
+
+/**
  * Blockchain TypeScript wrapper
  *
  * Manages Zig Blockchain instance for block storage and retrieval.
@@ -197,10 +225,10 @@ export interface BlockchainOptions {
  * ```
  */
 export class Blockchain {
-	private handle: bigint;
+	private readonly nativeHandle: bigint;
 	private forkCacheHandle: bigint | null = null;
 	private destroyed = false;
-	private forkProcessingPromise: Promise<void> | null = null;
+	private forkProcessingPromise: Promise<Map<string, unknown>> | null = null;
 	private readonly textEncoder = new TextEncoder();
 	private readonly textDecoder = new TextDecoder();
 	private methodBuf = new Uint8Array(64);
@@ -243,14 +271,14 @@ export class Blockchain {
 				this.ffi.fork_block_cache_destroy(this.forkCacheHandle);
 				throw new Error("Failed to create Blockchain with fork");
 			}
-			this.handle = handle;
+			this.nativeHandle = handle;
 		} else {
 			// Create in-memory only Blockchain
 			const handle = this.ffi.blockchain_create();
 			if (!handle) {
 				throw new Error("Failed to create Blockchain");
 			}
-			this.handle = handle;
+			this.nativeHandle = handle;
 		}
 	}
 
@@ -260,11 +288,17 @@ export class Blockchain {
 	destroy(): void {
 		if (this.destroyed) return;
 		this.destroyed = true;
-		this.ffi.blockchain_destroy(this.handle);
+		this.ffi.blockchain_destroy(this.nativeHandle);
 		if (this.forkCacheHandle) {
 			this.ffi.fork_block_cache_destroy(this.forkCacheHandle);
 			this.forkCacheHandle = null;
 		}
+	}
+
+	/** Native handle; throws once destroy() has freed it. */
+	private get handle(): bigint {
+		this.assertActive();
+		return this.nativeHandle;
 	}
 
 	private assertActive(): void {
@@ -273,8 +307,21 @@ export class Blockchain {
 		}
 	}
 
-	private async processForkRequests(): Promise<void> {
-		if (!this.forkCacheHandle || this.destroyed) return;
+	/**
+	 * Answer every queued request, then throw if the one that loads `target`
+	 * failed. Reads share the queue, so a failure belongs only to the reads
+	 * waiting on that request.
+	 */
+	private async resolveForkRequest(target: unknown[]): Promise<void> {
+		const failures = await this.processForkRequests();
+		const key = forkTarget(target);
+		if (failures.has(key)) throw failures.get(key);
+	}
+
+	/** Drain the native queue. Returns the errors, keyed by `forkTarget`. */
+	private async processForkRequests(): Promise<Map<string, unknown>> {
+		const failures = new Map<string, unknown>();
+		if (!this.forkCacheHandle || this.destroyed) return failures;
 		if (this.forkProcessingPromise) {
 			return this.forkProcessingPromise;
 		}
@@ -283,18 +330,28 @@ export class Blockchain {
 			for (let i = 0; i < 1000; i++) {
 				this.assertActive();
 				const request = this.readForkRequest(this.textDecoder);
-				if (!request) {
-					return;
+				if (!request) return failures;
+				const target = forkTarget(request.params.slice(0, -1));
+
+				let responseBytes: Uint8Array;
+				try {
+					const response = await this.executeForkRequest(
+						request.method,
+						request.params,
+					);
+					responseBytes = this.textEncoder.encode(
+						stringifyRpcResponse(response),
+					);
+				} catch (error) {
+					this.abandonForkRequest(request.requestId);
+					failures.set(target, error);
+					continue;
 				}
 
-				const response = await this.executeForkRequest(
-					request.method,
-					request.params,
-				);
-				const responseBytes = this.textEncoder.encode(JSON.stringify(response));
-
+				// destroy() may have freed the native handles during the RPC call.
+				this.assertActive();
 				const forkCacheHandle = this.forkCacheHandle;
-				if (!forkCacheHandle) return;
+				if (!forkCacheHandle) return failures;
 				const continueResult = this.ffi.fork_block_cache_continue(
 					forkCacheHandle,
 					request.requestId,
@@ -302,9 +359,12 @@ export class Blockchain {
 					responseBytes.length,
 				);
 
-				if (continueResult !== BLOCKCHAIN_SUCCESS) {
-					throw new Error(
-						`fork_block_cache_continue failed: ${continueResult}`,
+				if (continueResult === BLOCKCHAIN_SUCCESS) {
+					failures.delete(target);
+				} else {
+					failures.set(
+						target,
+						new Error(`fork_block_cache_continue failed: ${continueResult}`),
 					);
 				}
 			}
@@ -314,7 +374,7 @@ export class Blockchain {
 
 		this.forkProcessingPromise = run;
 		try {
-			await run;
+			return await run;
 		} finally {
 			if (this.forkProcessingPromise === run) {
 				this.forkProcessingPromise = null;
@@ -385,6 +445,21 @@ export class Blockchain {
 		};
 	}
 
+	/**
+	 * Release a request whose RPC call failed. The native side keeps a dequeued
+	 * request pending until it is answered, so without this every later read of
+	 * the same block would wait on a request that is never sent again.
+	 */
+	private abandonForkRequest(requestId: bigint): void {
+		if (!this.forkCacheHandle) return;
+		this.ffi.fork_block_cache_continue(
+			this.forkCacheHandle,
+			requestId,
+			REJECTED_RESPONSE,
+			REJECTED_RESPONSE.length,
+		);
+	}
+
 	private async executeForkRequest(
 		method: string,
 		params: unknown[],
@@ -442,7 +517,7 @@ export class Blockchain {
 			}
 
 			if (result === BLOCKCHAIN_ERROR_RPC_PENDING) {
-				await this.processForkRequests();
+				await this.resolveForkRequest([hash]);
 				continue;
 			}
 
@@ -475,7 +550,7 @@ export class Blockchain {
 			}
 
 			if (result === BLOCKCHAIN_ERROR_RPC_PENDING) {
-				await this.processForkRequests();
+				await this.resolveForkRequest([`0x${number.toString(16)}`]);
 				continue;
 			}
 
@@ -652,6 +727,8 @@ export class Blockchain {
 			blobGasUsed: block.blobGasUsed?.toString(),
 			excessBlobGas: block.excessBlobGas?.toString(),
 			parentBeaconBlockRoot: block.parentBeaconBlockRoot,
+			requestsHash: block.requestsHash,
+			blockAccessListHash: block.blockAccessListHash,
 			transactions: block.transactions,
 			ommers: block.ommers,
 			withdrawals: block.withdrawals,
@@ -700,6 +777,10 @@ export class Blockchain {
 			excessBlobGas: obj.excessBlobGas ? BigInt(obj.excessBlobGas) : undefined,
 			parentBeaconBlockRoot: obj.parentBeaconBlockRoot
 				? (obj.parentBeaconBlockRoot as Hex)
+				: undefined,
+			requestsHash: obj.requestsHash ? (obj.requestsHash as Hex) : undefined,
+			blockAccessListHash: obj.blockAccessListHash
+				? (obj.blockAccessListHash as Hex)
 				: undefined,
 			transactions: obj.transactions as Hex,
 			ommers: obj.ommers as Hex,

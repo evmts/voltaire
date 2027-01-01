@@ -35,7 +35,7 @@ export interface StateManagerFFIExports {
     state_manager_commit(handle: bigint): void;
     state_manager_snapshot(handle: bigint, outSnapshotId: BigUint64Array): number;
     state_manager_revert_to_snapshot(handle: bigint, snapshotId: bigint): number;
-    state_manager_clear_caches(handle: bigint): void;
+    state_manager_clear_caches(handle: bigint): number;
     state_manager_clear_fork_cache(handle: bigint): void;
 }
 /**
@@ -125,8 +125,12 @@ export interface StateManagerOptions {
  * ```
  */
 export declare class StateManager {
-    private handle;
+    private readonly nativeHandle;
     private forkBackendHandle;
+    private destroyed;
+    private forkProcessingPromise;
+    private readonly textEncoder;
+    private readonly textDecoder;
     private ffi;
     private rpcClient;
     private rpcProvider;
@@ -134,17 +138,39 @@ export declare class StateManager {
     private maxCacheSize;
     constructor(options: StateManagerOptions);
     /**
-     * Cleanup resources
+     * Cleanup resources (idempotent; prevents double-free)
      */
     destroy(): void;
+    /** Native handle; throws once destroy() has freed it. */
+    private get handle();
+    private assertActive;
     /**
      * Encode string as null-terminated buffer for FFI
      * Workaround for Bun FFI cstring bug in 1.2.20
      */
     private encodeCString;
+    private decodeCString;
+    /**
+     * Answer every queued request, then throw if the one that loads `target`
+     * failed. Reads share the queue, so a failure belongs only to the reads
+     * waiting on that request.
+     */
+    private resolveForkRequest;
+    /** Drain the native queue. Returns the errors, keyed by `forkTarget`. */
     private processForkRequests;
     private createForkRequestBuffers;
     private readForkRequest;
+    /**
+     * Write one account field. A fork account has to be loaded first, so the
+     * write is retried once its pending RPC requests are answered.
+     */
+    private writeAccount;
+    /**
+     * Release a request whose RPC call failed. The native side keeps a dequeued
+     * request pending until it is answered, so without this every later read of
+     * the same account would wait on a request that is never sent again.
+     */
+    private abandonForkRequest;
     private executeForkRequest;
     /**
      * Get account balance
@@ -200,6 +226,8 @@ export declare class StateManager {
     revertToSnapshot(snapshotId: bigint): Promise<void>;
     /**
      * Clear all caches (normal + fork)
+     *
+     * @throws {Error} If an open checkpoint needs memory that cannot be allocated. The caches are unchanged.
      */
     clearCaches(): void;
     /**

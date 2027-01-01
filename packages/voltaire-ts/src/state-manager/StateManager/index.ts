@@ -113,7 +113,7 @@ export interface StateManagerFFIExports {
 	state_manager_revert_to_snapshot(handle: bigint, snapshotId: bigint): number;
 
 	// Cache management
-	state_manager_clear_caches(handle: bigint): void;
+	state_manager_clear_caches(handle: bigint): number;
 	state_manager_clear_fork_cache(handle: bigint): void;
 }
 
@@ -205,6 +205,19 @@ type ForkRequest = {
 };
 
 /**
+ * Never a valid fork response, so the native side rejects it and drops the
+ * pending request.
+ */
+const REJECTED_RESPONSE = new TextEncoder().encode("false");
+
+/**
+ * Key for what a fork request loads: its parameters without the trailing
+ * block tag.
+ */
+const forkTarget = (params: unknown[]): string =>
+	JSON.stringify(params).toLowerCase();
+
+/**
  * StateManager TypeScript wrapper
  *
  * Manages Zig StateManager instance and provides async state operations.
@@ -230,10 +243,10 @@ type ForkRequest = {
  * ```
  */
 export class StateManager {
-	private handle: bigint;
+	private readonly nativeHandle: bigint;
 	private forkBackendHandle: bigint | null = null;
 	private destroyed = false;
-	private forkProcessingPromise: Promise<void> | null = null;
+	private forkProcessingPromise: Promise<Map<string, unknown>> | null = null;
 	private readonly textEncoder = new TextEncoder();
 	private readonly textDecoder = new TextDecoder();
 	private ffi: StateManagerFFIExports;
@@ -274,14 +287,14 @@ export class StateManager {
 				this.ffi.fork_backend_destroy(this.forkBackendHandle);
 				throw new Error("Failed to create StateManager with fork");
 			}
-			this.handle = handle;
+			this.nativeHandle = handle;
 		} else {
 			// Create in-memory only StateManager
 			const handle = this.ffi.state_manager_create();
 			if (!handle) {
 				throw new Error("Failed to create StateManager");
 			}
-			this.handle = handle;
+			this.nativeHandle = handle;
 		}
 	}
 
@@ -291,11 +304,17 @@ export class StateManager {
 	destroy(): void {
 		if (this.destroyed) return;
 		this.destroyed = true;
-		this.ffi.state_manager_destroy(this.handle);
+		this.ffi.state_manager_destroy(this.nativeHandle);
 		if (this.forkBackendHandle) {
 			this.ffi.fork_backend_destroy(this.forkBackendHandle);
 			this.forkBackendHandle = null;
 		}
+	}
+
+	/** Native handle; throws once destroy() has freed it. */
+	private get handle(): bigint {
+		this.assertActive();
+		return this.nativeHandle;
 	}
 
 	private assertActive(): void {
@@ -320,8 +339,21 @@ export class StateManager {
 		);
 	}
 
-	private async processForkRequests(): Promise<void> {
-		if (!this.forkBackendHandle || this.destroyed) return;
+	/**
+	 * Answer every queued request, then throw if the one that loads `target`
+	 * failed. Reads share the queue, so a failure belongs only to the reads
+	 * waiting on that request.
+	 */
+	private async resolveForkRequest(target: unknown[]): Promise<void> {
+		const failures = await this.processForkRequests();
+		const key = forkTarget(target);
+		if (failures.has(key)) throw failures.get(key);
+	}
+
+	/** Drain the native queue. Returns the errors, keyed by `forkTarget`. */
+	private async processForkRequests(): Promise<Map<string, unknown>> {
+		const failures = new Map<string, unknown>();
+		if (!this.forkBackendHandle || this.destroyed) return failures;
 		if (this.forkProcessingPromise) {
 			return this.forkProcessingPromise;
 		}
@@ -331,16 +363,26 @@ export class StateManager {
 			for (let i = 0; i < 1000; i++) {
 				this.assertActive();
 				const request = this.readForkRequest(this.textDecoder, buffers);
-				if (!request) return;
+				if (!request) return failures;
+				const target = forkTarget(request.params.slice(0, -1));
 
-				const response = await this.executeForkRequest(
-					request.method,
-					request.params,
-				);
-				const responseBytes = this.textEncoder.encode(JSON.stringify(response));
+				let responseBytes: Uint8Array;
+				try {
+					const response = await this.executeForkRequest(
+						request.method,
+						request.params,
+					);
+					responseBytes = this.textEncoder.encode(JSON.stringify(response));
+				} catch (error) {
+					this.abandonForkRequest(request.requestId);
+					failures.set(target, error);
+					continue;
+				}
 
+				// destroy() may have freed the native handles during the RPC call.
+				this.assertActive();
 				const forkBackendHandle = this.forkBackendHandle;
-				if (!forkBackendHandle) return;
+				if (!forkBackendHandle) return failures;
 				const continueResult = this.ffi.fork_backend_continue(
 					forkBackendHandle,
 					request.requestId,
@@ -348,8 +390,13 @@ export class StateManager {
 					responseBytes.length,
 				);
 
-				if (continueResult !== STATE_MANAGER_SUCCESS) {
-					throw new Error(`fork_backend_continue failed: ${continueResult}`);
+				if (continueResult === STATE_MANAGER_SUCCESS) {
+					failures.delete(target);
+				} else {
+					failures.set(
+						target,
+						new Error(`fork_backend_continue failed: ${continueResult}`),
+					);
 				}
 			}
 
@@ -358,7 +405,7 @@ export class StateManager {
 
 		this.forkProcessingPromise = run;
 		try {
-			await run;
+			return await run;
 		} finally {
 			if (this.forkProcessingPromise === run) {
 				this.forkProcessingPromise = null;
@@ -436,6 +483,41 @@ export class StateManager {
 		};
 	}
 
+	/**
+	 * Write one account field. A fork account has to be loaded first, so the
+	 * write is retried once its pending RPC requests are answered.
+	 */
+	private async writeAccount(
+		field: string,
+		addressHex: Hex,
+		write: () => number,
+	): Promise<void> {
+		for (let attempt = 0; attempt < 10; attempt++) {
+			const result = write();
+			if (result === STATE_MANAGER_SUCCESS) return;
+			if (result !== STATE_MANAGER_ERROR_RPC_PENDING) {
+				throw new Error(`Failed to set ${field}: error ${result}`);
+			}
+			await this.resolveForkRequest([addressHex, []]);
+		}
+		throw new Error(`Failed to resolve forked ${field}`);
+	}
+
+	/**
+	 * Release a request whose RPC call failed. The native side keeps a dequeued
+	 * request pending until it is answered, so without this every later read of
+	 * the same account would wait on a request that is never sent again.
+	 */
+	private abandonForkRequest(requestId: bigint): void {
+		if (!this.forkBackendHandle) return;
+		this.ffi.fork_backend_continue(
+			this.forkBackendHandle,
+			requestId,
+			REJECTED_RESPONSE,
+			REJECTED_RESPONSE.length,
+		);
+	}
+
 	private async executeForkRequest(
 		method: string,
 		params: unknown[],
@@ -498,7 +580,7 @@ export class StateManager {
 			}
 
 			if (result === STATE_MANAGER_ERROR_RPC_PENDING) {
-				await this.processForkRequests();
+				await this.resolveForkRequest([addressHex, []]);
 				continue;
 			}
 
@@ -515,15 +597,13 @@ export class StateManager {
 		const addressHex = Address.toHex(address);
 		const balanceHex = `0x${balance.toString(16)}`;
 
-		const result = this.ffi.state_manager_set_balance(
-			this.handle,
-			this.encodeCString(addressHex) as unknown as string,
-			this.encodeCString(balanceHex) as unknown as string,
+		await this.writeAccount("balance", addressHex, () =>
+			this.ffi.state_manager_set_balance(
+				this.handle,
+				this.encodeCString(addressHex) as unknown as string,
+				this.encodeCString(balanceHex) as unknown as string,
+			),
 		);
-
-		if (result !== STATE_MANAGER_SUCCESS) {
-			throw new Error(`Failed to set balance: error ${result}`);
-		}
 	}
 
 	/**
@@ -548,7 +628,7 @@ export class StateManager {
 			}
 
 			if (result === STATE_MANAGER_ERROR_RPC_PENDING) {
-				await this.processForkRequests();
+				await this.resolveForkRequest([addressHex, []]);
 				continue;
 			}
 
@@ -564,15 +644,13 @@ export class StateManager {
 	async setNonce(address: AddressType, nonce: bigint): Promise<void> {
 		const addressHex = Address.toHex(address);
 
-		const result = this.ffi.state_manager_set_nonce(
-			this.handle,
-			this.encodeCString(addressHex) as unknown as string,
-			nonce,
+		await this.writeAccount("nonce", addressHex, () =>
+			this.ffi.state_manager_set_nonce(
+				this.handle,
+				this.encodeCString(addressHex) as unknown as string,
+				nonce,
+			),
 		);
-
-		if (result !== STATE_MANAGER_SUCCESS) {
-			throw new Error(`Failed to set nonce: error ${result}`);
-		}
 	}
 
 	/**
@@ -595,7 +673,9 @@ export class StateManager {
 			}
 
 			if (result === STATE_MANAGER_ERROR_RPC_PENDING) {
-				await this.processForkRequests();
+				// The native side sends the slot as 32 bytes.
+				const slotKey = `0x${BigInt(slot).toString(16).padStart(64, "0")}`;
+				await this.resolveForkRequest([addressHex, [slotKey]]);
 				continue;
 			}
 
@@ -638,7 +718,7 @@ export class StateManager {
 			);
 
 			if (lenResult === STATE_MANAGER_ERROR_RPC_PENDING) {
-				await this.processForkRequests();
+				await this.resolveForkRequest([addressHex]);
 				continue;
 			}
 
@@ -661,7 +741,7 @@ export class StateManager {
 			);
 
 			if (codeResult === STATE_MANAGER_ERROR_RPC_PENDING) {
-				await this.processForkRequests();
+				await this.resolveForkRequest([addressHex]);
 				continue;
 			}
 
@@ -767,9 +847,15 @@ export class StateManager {
 
 	/**
 	 * Clear all caches (normal + fork)
+	 *
+	 * @throws {Error} If an open checkpoint needs memory that cannot be allocated. The caches are unchanged.
 	 */
 	clearCaches(): void {
-		this.ffi.state_manager_clear_caches(this.handle);
+		const result = this.ffi.state_manager_clear_caches(this.handle);
+		// Bindings built before this call returned a status yield `undefined`.
+		if (result < STATE_MANAGER_SUCCESS) {
+			throw new Error(`Failed to clear caches: error ${result}`);
+		}
 	}
 
 	/**

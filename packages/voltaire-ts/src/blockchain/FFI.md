@@ -302,6 +302,8 @@ const withdrawalsRlp = encodeRlp(block.withdrawals);
 
 This avoids complex nested struct serialization across FFI.
 
+Blocks read through `blockchain_get_block_by_number` and `blockchain_get_block_by_hash` carry `withdrawals` as an RLP list. Fork blocks are requested without full transactions, so their `transactions` and `ommers` are `0x`; use `transactionsRoot` and `ommersHash` to tell whether the block has any.
+
 ## Fork Mode Flow
 
 ### Setup

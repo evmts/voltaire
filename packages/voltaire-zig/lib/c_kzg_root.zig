@@ -4,6 +4,8 @@ const testing = std.testing;
 const Random = std.Random;
 
 const c = @import("ckzg_c");
+const setup_format = @import("kzg_setup_format.zig");
+const parseTrustedSetupText = setup_format.parseTrustedSetupText;
 
 // Re-export blst functions for use in crypto module
 pub const blst = @import("blst_c");
@@ -42,6 +44,23 @@ pub const embedded_trusted_setup: []const u8 = if (builtin.target.cpu.arch != .w
     @embedFile("trusted_setup.txt")
 else
     "";
+
+pub const TRUSTED_SETUP_LAGRANGE_LEN = setup_format.lagrange_len;
+pub const TRUSTED_SETUP_G2_LEN = setup_format.g2_len;
+pub const TRUSTED_SETUP_MONOMIAL_LEN = setup_format.monomial_len;
+
+/// Compact setup in Lagrange G1, monomial G2, monomial G1 order.
+pub const embedded_trusted_setup_bin: *const [setup_format.binary_len]u8 = @embedFile("trusted_setup_bin");
+
+/// Load the compact setup without runtime hex decoding or intermediate buffers.
+pub fn loadEmbeddedTrustedSetup(precompute: u64) KZGError!void {
+    return loadTrustedSetup(
+        embedded_trusted_setup_bin[setup_format.monomial_offset..],
+        embedded_trusted_setup_bin[0..TRUSTED_SETUP_LAGRANGE_LEN],
+        embedded_trusted_setup_bin[TRUSTED_SETUP_LAGRANGE_LEN..setup_format.monomial_offset],
+        precompute,
+    );
+}
 
 /// Process-wide trusted setup. `lock` guards both `settings` and `loaded`:
 /// load and free take it exclusively; every C call that reads `settings`
@@ -119,33 +138,6 @@ pub fn loadTrustedSetup(
     }
 
     return makeErrorFromRet(ret);
-}
-
-/// Parses trusted-setup text into the three point buffers. Every point line
-/// must fill its window exactly: `std.fmt.hexToBytes` accepts shorter input
-/// and would leave the rest of the buffer uninitialized for c-kzg.
-fn parseTrustedSetupText(text: []const u8, g1_lagrange: []u8, g2_monomial: []u8, g1_monomial: []u8) KZGError!void {
-    var lines = std.mem.splitScalar(u8, text, '\n');
-    if (try parseCount(&lines) != 4096) return KZGError.InternalError;
-    if (try parseCount(&lines) != 65) return KZGError.InternalError;
-    try parsePoints(&lines, g1_lagrange, 48);
-    try parsePoints(&lines, g2_monomial, 96);
-    try parsePoints(&lines, g1_monomial, 48);
-}
-
-fn parseCount(lines: *std.mem.SplitIterator(u8, .scalar)) KZGError!usize {
-    const line = lines.next() orelse return KZGError.InternalError;
-    return std.fmt.parseInt(usize, std.mem.trim(u8, line, " \t\r\n"), 10) catch KZGError.InternalError;
-}
-
-fn parsePoints(lines: *std.mem.SplitIterator(u8, .scalar), out: []u8, comptime point_len: usize) KZGError!void {
-    var i: usize = 0;
-    while (i < out.len) : (i += point_len) {
-        const line = lines.next() orelse return KZGError.InternalError;
-        const trimmed = std.mem.trim(u8, line, " \t\r\n");
-        if (trimmed.len != 2 * point_len) return KZGError.InternalError;
-        _ = std.fmt.hexToBytes(out[i .. i + point_len], trimmed) catch return KZGError.InternalError;
-    }
 }
 
 /// Loads trusted setup from text data. Pass `embedded_trusted_setup` or custom text.

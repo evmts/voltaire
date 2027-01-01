@@ -59,9 +59,26 @@ function makeBlock(
 
 interface PendingForkBlockRequest {
 	requestId: bigint;
+	dequeued?: boolean;
 	method: string;
 	params: unknown[];
 	onResponse: (response: unknown) => void;
+}
+
+/**
+ * Queue a request once. Like the native side, a key stays pending from the
+ * moment it is queued until it is answered, even after it is dequeued.
+ */
+function enqueueForkRequest(
+	cache: { nextRequestId: bigint; pending: PendingForkBlockRequest[] },
+	request: Omit<PendingForkBlockRequest, "requestId">,
+): void {
+	const key = JSON.stringify([request.method, request.params]);
+	const queued = cache.pending.some(
+		(r) => JSON.stringify([r.method, r.params]) === key,
+	);
+	if (queued) return;
+	cache.pending.push({ requestId: cache.nextRequestId++, ...request });
 }
 
 interface ForkCacheState {
@@ -251,7 +268,7 @@ function createBlockchainFFISimulator() {
 		) => {
 			const cache = forkCaches.get(handle);
 			if (!cache) return BLOCKCHAIN_ERROR_INVALID_INPUT;
-			const req = cache.pending[0];
+			const req = cache.pending.find((r) => !r.dequeued);
 			if (!req) return BLOCKCHAIN_ERROR_NO_PENDING_REQUEST;
 
 			const encoder = new TextEncoder();
@@ -267,6 +284,7 @@ function createBlockchainFFISimulator() {
 				return BLOCKCHAIN_ERROR_OUTPUT_TOO_SMALL;
 			}
 
+			req.dequeued = true;
 			outRequestId[0] = req.requestId;
 			outMethod.set(methodBytes, 0);
 			outParams.set(paramsBytes, 0);
@@ -288,7 +306,9 @@ function createBlockchainFFISimulator() {
 			const json = new TextDecoder().decode(
 				responsePtr.subarray(0, responseLen),
 			);
-			req.onResponse(JSON.parse(json));
+			const response: unknown = JSON.parse(json);
+			if (typeof response !== "object") return BLOCKCHAIN_ERROR_INVALID_INPUT;
+			req.onResponse(response);
 			return BLOCKCHAIN_SUCCESS;
 		},
 
@@ -306,9 +326,7 @@ function createBlockchainFFISimulator() {
 			if (chain.forkCacheHandle) {
 				const cache = forkCaches.get(chain.forkCacheHandle);
 				if (cache && !cache.fetchedHashes.has(hashHex)) {
-					const requestId = cache.nextRequestId++;
-					cache.pending.push({
-						requestId,
+					enqueueForkRequest(cache, {
 						method: "eth_getBlockByHash",
 						params: [hashHex, true],
 						onResponse: (resp: unknown) => {
@@ -345,9 +363,7 @@ function createBlockchainFFISimulator() {
 					number <= cache.forkBlockNumber &&
 					!cache.fetchedNumbers.has(number)
 				) {
-					const requestId = cache.nextRequestId++;
-					cache.pending.push({
-						requestId,
+					enqueueForkRequest(cache, {
 						method: "eth_getBlockByNumber",
 						params: [`0x${number.toString(16)}`, true],
 						onResponse: (resp: unknown) => {
@@ -878,6 +894,180 @@ describe("Blockchain fork mode async RPC continuations & error paths", () => {
 		chain.destroy();
 	});
 
+	it("rejects an in-flight fork read once destroyed", async () => {
+		let respond: (response: unknown) => void = () => {};
+		const request = vi.fn(
+			() =>
+				new Promise((resolve) => {
+					respond = resolve;
+				}),
+		);
+		const subject = new Blockchain({
+			ffi: createBlockchainFFISimulator().ffi,
+			rpcClient: { request } as unknown as Provider,
+			forkBlockNumber: 50n,
+		});
+
+		const read = subject.getBlockByNumber(50n);
+		subject.destroy();
+		respond(null);
+		await expect(read).rejects.toThrow("has been destroyed");
+	});
+
+	it("requests a block again after its RPC call fails", async () => {
+		const block = makeBlock({
+			hash: makeHash("77"),
+			parentHash: makeHash("76"),
+			number: 50n,
+		});
+		const request = vi
+			.fn()
+			.mockRejectedValueOnce(new Error("rate limited"))
+			.mockResolvedValue(
+				JSON.parse(new TextDecoder().decode(serializeRawBlockJson(block))),
+			);
+		const chain = new Blockchain({
+			ffi: createBlockchainFFISimulator().ffi,
+			rpcClient: { request } as unknown as Provider,
+			forkBlockNumber: 50n,
+		});
+
+		await expect(chain.getBlockByNumber(50n)).rejects.toThrow("rate limited");
+		expect((await chain.getBlockByNumber(50n))?.hash).toBe(block.hash);
+		expect(request).toHaveBeenCalledTimes(2);
+		chain.destroy();
+	});
+
+	it("rejects only the read whose RPC call failed", async () => {
+		const blockAt = (number: bigint) =>
+			makeBlock({
+				hash: makeHash(number.toString()),
+				parentHash: makeHash("76"),
+				number,
+			});
+		let failing = true;
+		const request = vi.fn(async ({ params }: { params: unknown[] }) => {
+			if (params[0] === "0x32" && failing) throw new Error("rate limited");
+			const raw = serializeRawBlockJson(blockAt(BigInt(params[0] as string)));
+			return JSON.parse(new TextDecoder().decode(raw));
+		});
+		const chain = new Blockchain({
+			ffi: createBlockchainFFISimulator().ffi,
+			rpcClient: { request } as unknown as Provider,
+			forkBlockNumber: 50n,
+		});
+
+		const [failed, read] = await Promise.allSettled([
+			chain.getBlockByNumber(50n),
+			chain.getBlockByNumber(49n),
+		]);
+		expect(failed).toMatchObject({ reason: new Error("rate limited") });
+		expect(read).toMatchObject({ value: { number: 49n } });
+		expect(request).toHaveBeenCalledTimes(2);
+
+		failing = false;
+		expect((await chain.getBlockByNumber(50n))?.number).toBe(50n);
+		chain.destroy();
+	});
+
+	it("answers a failed read from a retry that joins the same drain", async () => {
+		const blockAt = (number: bigint) => {
+			const raw = serializeRawBlockJson(
+				makeBlock({
+					hash: makeHash(number.toString()),
+					parentHash: makeHash("76"),
+					number,
+				}),
+			);
+			return JSON.parse(new TextDecoder().decode(raw));
+		};
+		let finishSlowCall: (block: unknown) => void = () => {};
+		const request = vi
+			.fn()
+			.mockRejectedValueOnce(new Error("rate limited"))
+			.mockReturnValueOnce(
+				new Promise((resolve) => {
+					finishSlowCall = resolve;
+				}),
+			)
+			.mockResolvedValue(blockAt(50n));
+		const chain = new Blockchain({
+			ffi: createBlockchainFFISimulator().ffi,
+			rpcClient: { request } as unknown as Provider,
+			forkBlockNumber: 50n,
+		});
+
+		const first = chain.getBlockByNumber(50n);
+		const slow = chain.getBlockByNumber(49n);
+		await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+		const retry = chain.getBlockByNumber(50n);
+		finishSlowCall(blockAt(49n));
+
+		const blocks = await Promise.all([first, slow, retry]);
+		expect(blocks.map((block) => block?.number)).toEqual([50n, 49n, 50n]);
+		expect(request).toHaveBeenCalledTimes(3);
+		chain.destroy();
+	});
+
+	it("rejects every call after destroy instead of passing a freed handle", async () => {
+		const { ffi } = createBlockchainFFISimulator();
+		const chain = new Blockchain({ ffi });
+		chain.destroy();
+		const native = Object.keys(ffi).map((name) =>
+			vi.spyOn(ffi, name as keyof typeof ffi),
+		);
+
+		const hash = makeHash("11");
+		const block = makeBlock({ hash, parentHash: ZERO_HASH, number: 0n });
+		for (const call of [
+			() => chain.getBlockByHash(hash),
+			() => chain.getBlockByNumber(0n),
+			() => chain.getCanonicalHash(0n),
+			() => chain.getHeadBlockNumber(),
+			() => chain.putBlock(block),
+			() => chain.setCanonicalHead(hash),
+			async () => chain.hasBlock(hash),
+			async () => chain.localBlockCount(),
+			async () => chain.orphanCount(),
+			async () => chain.canonicalChainLength(),
+			async () => chain.isForkBlock(0n),
+		]) {
+			await expect(call()).rejects.toThrow("has been destroyed");
+		}
+		for (const spy of native) expect(spy).not.toHaveBeenCalled();
+	});
+
+	it("accepts typed blocks with bigint quantities from an RpcClient", async () => {
+		const block = makeBlock({
+			hash: makeHash("77"),
+			parentHash: makeHash("76"),
+			number: 50n,
+			nonce: 66n,
+			blobGasUsed: 0n,
+			requestsHash: makeHash("ab"),
+			blockAccessListHash: makeHash("cd"),
+		});
+		const chain = new Blockchain({
+			ffi: createBlockchainFFISimulator().ffi,
+			rpcClient: {
+				getBlockByNumber: async () => block,
+				getBlockByHash: async () => block,
+			},
+			forkBlockNumber: 50n,
+		});
+
+		expect(await chain.getBlockByNumber(50n)).toMatchObject({
+			hash: block.hash,
+			number: 50n,
+			nonce: 66n,
+			gasLimit: 30_000_000n,
+			blobGasUsed: 0n,
+			requestsHash: block.requestsHash,
+			blockAccessListHash: block.blockAccessListHash,
+		});
+		chain.destroy();
+	});
+
 	it("throws descriptive errors on unsupported fork methods, FFI failures, and retry exhaustion", async () => {
 		const sim = createBlockchainFFISimulator();
 		const rpcClient: RpcClient = {
@@ -899,7 +1089,7 @@ describe("Blockchain fork mode async RPC continuations & error paths", () => {
 			cache?.pending.push({
 				requestId: 1n,
 				method: "eth_getUncleByBlockNumberAndIndex",
-				params: [],
+				params: ["0x1", false],
 				onResponse: () => {},
 			});
 			return BLOCKCHAIN_ERROR_RPC_PENDING;
@@ -925,7 +1115,7 @@ describe("Blockchain fork mode async RPC continuations & error paths", () => {
 			cache?.pending.push({
 				requestId: 2n,
 				method: "eth_getBlockByHash",
-				params: [makeHash("11")],
+				params: [makeHash("11"), false],
 				onResponse: () => {},
 			});
 			return BLOCKCHAIN_ERROR_RPC_PENDING;

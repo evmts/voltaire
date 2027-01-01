@@ -413,18 +413,31 @@ pub fn rlpEncodeWithHeader(
     try appendRlpList(allocator, &fields, payload.items);
 
     if (body.withdrawals) |withdrawals| {
-        payload.clearRetainingCapacity();
-        for (withdrawals) |*withdrawal| {
-            const encoded = try rlpEncodeWithdrawal(withdrawal, allocator);
-            defer allocator.free(encoded);
-            try payload.appendSlice(allocator, encoded);
-        }
-        try appendRlpList(allocator, &fields, payload.items);
+        const encoded = try rlpEncodeWithdrawals(withdrawals, allocator);
+        defer allocator.free(encoded);
+        try fields.appendSlice(allocator, encoded);
     }
 
     var result = std.ArrayList(u8).empty;
     defer result.deinit(allocator);
     try appendRlpList(allocator, &result, fields.items);
+    return result.toOwnedSlice(allocator);
+}
+
+/// RLP encode a withdrawals list: `[[index, validatorIndex, address, amount], ...]`.
+/// Caller owns the returned slice.
+pub fn rlpEncodeWithdrawals(withdrawals: []const Withdrawal, allocator: std.mem.Allocator) ![]u8 {
+    var payload = std.ArrayList(u8).empty;
+    defer payload.deinit(allocator);
+    for (withdrawals) |*withdrawal| {
+        const encoded = try rlpEncodeWithdrawal(withdrawal, allocator);
+        defer allocator.free(encoded);
+        try payload.appendSlice(allocator, encoded);
+    }
+
+    var result = std.ArrayList(u8).empty;
+    defer result.deinit(allocator);
+    try appendRlpList(allocator, &result, payload.items);
     return result.toOwnedSlice(allocator);
 }
 
