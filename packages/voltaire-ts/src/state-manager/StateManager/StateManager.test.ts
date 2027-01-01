@@ -505,6 +505,7 @@ function createStateManagerFFISimulator() {
 					fb.resolvedCode.clear();
 				}
 			}
+			return STATE_MANAGER_SUCCESS;
 		},
 
 		state_manager_clear_fork_cache: (handle: bigint) => {
@@ -859,6 +860,22 @@ describe("StateManager checkpoints, snapshots, and caches", () => {
 		const [state] = Array.from(sim.managers.values());
 		expect(state?.clearedForkCacheCount).toBe(1);
 		expect(state?.clearedCachesCount).toBe(1);
+
+		sm.destroy();
+	});
+
+	it("reports a failed cache clear and accepts bindings that return no status", () => {
+		const sim = createStateManagerFFISimulator();
+		const sm = new StateManager({ ffi: sim.ffi });
+
+		sim.ffi.state_manager_clear_caches = () =>
+			STATE_MANAGER_ERROR_OUT_OF_MEMORY;
+		expect(() => sm.clearCaches()).toThrow(
+			`Failed to clear caches: error ${STATE_MANAGER_ERROR_OUT_OF_MEMORY}`,
+		);
+
+		sim.ffi.state_manager_clear_caches = () => undefined as unknown as number;
+		expect(() => sm.clearCaches()).not.toThrow();
 
 		sm.destroy();
 	});
