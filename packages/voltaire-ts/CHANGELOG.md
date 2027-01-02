@@ -4,6 +4,57 @@
 
 - The JSON-RPC HTTP server returns an internal error (`-32603`) with the original request ID when a result or error payload cannot be encoded. Other replies in the batch are preserved.
 
+## 0.8.0
+
+### Minor Changes
+
+- [#449](https://github.com/evmts/voltaire/pull/449) [`8d030fe`](https://github.com/evmts/voltaire/commit/8d030fe0b8d1d82981238c7f440a5666fdb2a8d9) Thanks [@roninjin10](https://github.com/roninjin10)! - Add `@tevm/voltaire/tempo` with `TxEnvelopeTempo`, `SignatureEnvelope`, `KeyAuthorization`, `AuthorizationTempo` and `TokenId` to build, sign, encode and decode Tempo transactions. The types of the Tempo JSON-RPC objects are included, without conversion functions.
+
+- [#448](https://github.com/evmts/voltaire/pull/448) [`9145227`](https://github.com/evmts/voltaire/commit/914522773217d70b9a11b727179cf31ffd3222d1) Thanks [@roninjin10](https://github.com/roninjin10)! - Add `WebCryptoP256` for P-256 keys held by the Web Crypto API, and `WebAuthnP256` to register, sign with and verify passkeys.
+
+### Patch Changes
+
+- [#457](https://github.com/evmts/voltaire/pull/457) [`0f6ea6a`](https://github.com/evmts/voltaire/commit/0f6ea6ab1bee2cb9b0c1c0280daa7af90a9855d7) Thanks [@roninjin10](https://github.com/roninjin10)! - Fix `LT`, `GT`, `SLT` and `SGT` in `@tevm/voltaire/evm`. They compared their operands in reverse, so `LT` returned the result of `GT` and `SLT` the result of `SGT`. The left operand is now the top of the stack, as the EVM specifies and as `SUB`, `DIV` and the other opcodes already did. If you swapped the operands to work around this, remove the swap.
+
+- [`6219efb`](https://github.com/evmts/voltaire/commit/6219efb1b719a08177a123944ca8d32558cc46d6) Thanks [@roninjin10](https://github.com/roninjin10)! - Transaction tracking now checks the requested hash against the transaction and receipt. Pending subscriptions honor their retry budget and stop emitting events after cancellation. Handle an error from the subscription when retries run out.
+  
+  Block backfills reject invalid chunk sizes before contacting the provider. Use positive integers for both chunk options. Block watches report the current chain head even when starting at an older block.
+  
+  Decimal Gwei amounts now support scientific notation. Pass decimal strings instead of hexadecimal amounts to the decimal Ether and Gwei constructors. Converting negative or oversized amounts to Uint256 now throws.
+
+- [#452](https://github.com/evmts/voltaire/pull/452) [`a71fe6f`](https://github.com/evmts/voltaire/commit/a71fe6f44976f8c814231b4e67aded0a2586cd6d) Thanks [@roninjin10](https://github.com/roninjin10)! - Complete the JSDoc of 14 core modules, including Address, Hex, Hash, Rlp, Signature, Secp256k1 and P256. Correct examples and `@throws` tags that did not match the code.
+
+- [#459](https://github.com/evmts/voltaire/pull/459) [`d2e16a2`](https://github.com/evmts/voltaire/commit/d2e16a28c537ae9383cd44b6a3f50188d69a20d6) Thanks [@roninjin10](https://github.com/roninjin10)! - Correct the gas of `CALL`, `CALLCODE`, `DELEGATECALL`, `STATICCALL`, `CREATE`, `CREATE2` and `SELFDESTRUCT` in `@tevm/voltaire/evm`:
+  
+  - From Berlin, calls charge 2600 gas for a cold account and 100 for a warm one. They charged a flat 700. A contract is warm after its creation.
+  - Sending value to an empty account costs 25000 more.
+  - From Prague, a call to an EIP-7702 account also pays to reach its delegate.
+  - From Shanghai, init code over 49152 bytes fails. The charge per init code word no longer applies before Shanghai.
+  - `SELFDESTRUCT` still costs 5000, plus 2600 for a cold beneficiary from Berlin and 25000 to send a balance to an empty account. It is free before Tangerine Whistle, and records the 24000 refund until London.
+  - A call stopped by the depth limit returns its 2300 stipend.
+  - Calls and creations follow the original rules before Tangerine Whistle.
+  
+  A frame without a `hardfork` now uses the latest rules for these opcodes and for `BALANCE`, `EXTCODESIZE`, `EXTCODECOPY` and `EXTCODEHASH`, as the other opcodes already did.
+  
+  If you start execution yourself, add the sender, the recipient and the precompiles to `frame.accessedAddresses` as lowercase `0x` strings, or they count as cold. If your host runs child frames, share that set with them and undo their additions when they fail.
+
+- [#458](https://github.com/evmts/voltaire/pull/458) [`8550ea6`](https://github.com/evmts/voltaire/commit/8550ea6528c3fc3dbde6f426215820e0f282001f) Thanks [@roninjin10](https://github.com/roninjin10)! - Correct gas and opcode rules in `@tevm/voltaire/evm`:
+  
+  - `POP` costs 2 gas, not 3, on every fork.
+  - `SLOAD` costs 50, 200 or 800 gas before Berlin, instead of the Berlin prices.
+  - `SSTORE` follows the original rules before Istanbul, and EIP-1283 in Constantinople.
+  - `EXP` costs 10 gas per exponent byte before Spurious Dragon.
+  - `SELFBALANCE` before Istanbul and `BASEFEE` before London return `InvalidOpcode`.
+  - `DIFFICULTY` returns the difficulty before the Merge even when the frame also has a `prevrandao` value.
+
+- [#455](https://github.com/evmts/voltaire/pull/455) [`9ed96c7`](https://github.com/evmts/voltaire/commit/9ed96c77b4ed67d7de1392ccd786740903740502) Thanks [@roninjin10](https://github.com/roninjin10)! - Add the fork constants to the `Hardfork` object exported from `@tevm/voltaire/Hardfork`. `Hardfork.PRAGUE` and the other forks were `undefined` there, so `execute()` from `@tevm/voltaire/precompiles` rejected every call made with them.
+
+- [#465](https://github.com/evmts/voltaire/pull/465) [`03578e3`](https://github.com/evmts/voltaire/commit/03578e30d097f50dee77774b17991a5980386891) Thanks [@roninjin10](https://github.com/roninjin10)! - Fix the `Hardfork` comparisons `lt`, `lte`, `gt` and `gte` and the feature checks `supportsEIP1559`, `supportsPUSH0`, `supportsBlobs` and `supportsTransientStorage` to use the first argument as the current fork. For example, `Hardfork.supportsBlobs(Hardfork.CANCUN)` now returns `true`. Existing `.call()` usage continues to work and is now accepted by TypeScript.
+
+- [`e9506d3`](https://github.com/evmts/voltaire/commit/e9506d3e229f6f062f8f5b639b31e1e2895a1917) Thanks [@roninjin10](https://github.com/roninjin10)! - Accept hexadecimal RPC amounts in Withdrawal.from and preserve their full precision as decimal Gwei.
+
+- [#447](https://github.com/evmts/voltaire/pull/447) [`25c86a5`](https://github.com/evmts/voltaire/commit/25c86a56a7e1778f6ccc0ed23bd1e7310bff6948) Thanks [@roninjin10](https://github.com/roninjin10)! - Declare the result of `toU256` in the WASM Address module as the branded `Uint256Type`.
+
 ## 0.7.0
 
 ### Minor Changes

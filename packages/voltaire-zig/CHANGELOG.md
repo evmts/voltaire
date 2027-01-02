@@ -1,5 +1,17 @@
 # @tevm/zig
 
+## 0.7.0
+
+### Minor Changes
+
+- [`e4537bf`](https://github.com/evmts/voltaire/commit/e4537bfd00aaac453503cb976576949e7442e844) Thanks [@roninjin10](https://github.com/roninjin10)! - Align StorageValue validation and construction with the full-width hex decoder, including uppercase `0X`. Add `StorageValue.fromStateOverrideHex` for short, `0x`-prefixed state override slots and values.
+
+- [#451](https://github.com/evmts/voltaire/pull/451) [`59ab533`](https://github.com/evmts/voltaire/commit/59ab5334fd95f2d269828625b53eb411d2a62cef) Thanks [@roninjin10](https://github.com/roninjin10)! - Add the `provider` module with HTTP and WebSocket JSON-RPC clients, and the `block` module to fetch blocks, backfill ranges and watch the chain with reorg detection.
+
+### Patch Changes
+
+- [#462](https://github.com/evmts/voltaire/pull/462) [`276b768`](https://github.com/evmts/voltaire/commit/276b76811408cbd3edb9579708b3461dcb8eff27) Thanks [@roninjin10](https://github.com/roninjin10)! - Reject new WebSocket requests with error 4900 after a failed frame write, even when the reader has not finished disconnecting. Requests work again on a new connection.
+
 ## 0.6.0
 
 ### Minor Changes
